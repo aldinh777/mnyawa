@@ -1,0 +1,56 @@
+# mnyawa
+
+![Mnyala Wallet](brand/svg/full-name-light.svg)
+
+**Your keys. Your devices.**
+
+Mnyala Wallet is a planned local-first wallet and personal portfolio tracker. I’m building it because the mobile wallets I tried were always missing one or two networks I use. I want one place to see my balances, their real-time market value and my profit or loss across all my holdings.
+
+I use several devices, so I want to sync my portfolio and preferences between them while keeping my data local and each device usable offline.
+
+The project name and terminal command come from **Mnya**la **Wa**llet.
+
+## Run the watch-only terminal wallet
+
+Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive terminal this opens the full-screen Ratatui interface. The first build may download dependencies.
+
+1. Press **Enter** on **Import watch-only address**. Type a network name or ticker to filter, move with **↑/↓**, and press **Enter** to select.
+2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
+3. Type **y** to save and request the native balance and USD price, or **s** to save offline. The portfolio shows the last successful readings and their ages.
+
+For an XMR quote, select **Monero** in the network list and press **y**. This performs a one-time price lookup without importing or saving an address.
+
+On later launches the portfolio opens offline. Use **i** to add an address or **r** to refresh an account. Press **Esc** to go back or **q** on the home screen to quit. Use a terminal at least 50 columns wide and 21 rows tall. Piped input or output uses line prompts.
+
+Review the listed primary and backup providers before confirming. If the first lookup fails, the wallet can send the same public address to the listed balance backup. Price providers only receive asset requests. To diagnose connectivity using synthetic addresses, run `just providers` and see [provider checks](docs/TESTING.md).
+
+This is an experimental terminal client. The [network guide](docs/CHAINS.md) describes coverage and limits. Local [watch data](docs/STORAGE.md) is unencrypted. The address is visible during confirmation and may remain in terminal scrollback.
+
+## Planned features
+
+- Each device can work independently. No central wallet server is required.
+- You decide which transactions to import. Paste one or more hashes, review transfers and see the fee once per transaction. The wallet also records its own sends.
+- Pairing devices is optional. You choose what to share. Signing keys stay local.
+- Desktop, mobile, browser and terminal share the same Rust wallet rules.
+
+## Start here
+
+| I want to…                                    | Read                                                                              |
+| --------------------------------------------- | --------------------------------------------------------------------------------- |
+| Understand why Mnyala exists                 | [Product goals](docs/PRODUCT.md)                                                  |
+| Build and test the workspace                       | [Development guide](docs/DEVELOPMENT.md)                                          |
+| Understand platforms and module boundaries    | [Architecture](docs/ARCHITECTURE.md)                                              |
+| Review the 31 planned network and coin pairs  | [Chain roadmap](docs/CHAINS.md)                                                   |
+| Implement onboarding, receive, import or send | [Wallet flows](docs/FLOWS.md)                                                     |
+| Store fees, transfers and migration data      | [Data model](docs/STORAGE.md)                                                     |
+| Pair devices and resolve conflicts            | [Peer sync](docs/SYNC.md)                                                         |
+| Review signing, privacy and recovery          | [Security](docs/SECURITY.md)                                                      |
+| Verify a change before shipping               | [Acceptance tests](docs/TESTING.md)                                               |
+| Work as a coding agent                        | [Agent instructions](AGENTS.md)                                                   |
+| Use the visual identity                       | [Brand guide](brand/Brand-guide.md) · [Identity board](brand/Mnyala-Identity.pdf) |
+
+Run `python3 scripts/check_docs.py` from this directory to check the guide links offline.
+
+## Decisions and proposals
+
+Portfolio coverage drives network priorities. Local-first storage, manual history import, optional peer sync and the platform targets are product decisions. The [portfolio targets](docs/CHAINS.md) define the planned coverage. Rollout order remains open. Module names, release stages and transport choices are proposals. Record changes in the relevant guide. No software license has been selected yet.

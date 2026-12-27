@@ -1,0 +1,342 @@
+//! Watch-only native assets. Never infer network identity from a ticker.
+mod address;
+mod provider;
+use Kind::*;
+pub use provider::{Client, Quote, valuation};
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Bitcoin,
+    Private,
+    Evm(u64),
+    Blake,
+    Solana,
+    Zcash,
+    Sui,
+    Near,
+    Spot,
+    Tron,
+    Xrp,
+    Stark,
+    Tao,
+    Stellar,
+    Kaspa,
+    Cardano,
+    Ton,
+    Inj,
+    Dot,
+    Icp,
+    Doge,
+}
+
+#[derive(Clone, Copy)]
+pub struct Network {
+    pub name: &'static str,
+    pub symbol: &'static str,
+    pub decimals: u8,
+    pub host: &'static str,
+    pub slug: &'static str,
+    kind: Kind,
+    coin: &'static str,
+}
+
+impl Network {
+    pub fn scope(&self) -> &'static str {
+        match self.kind {
+            Private => "Price only. Public addresses cannot reveal XMR balances.",
+            Spot => "Spot HYPE only",
+            Zcash => "Transparent t-addresses only",
+            Icp => "64-character ledger account ID",
+            Dot => "Asset Hub free balance",
+            Tao => "Free TAO only",
+            Cardano => "Single addr1 payment address",
+            Bitcoin | Doge | Blake => "Confirmed address balance",
+            Near => "Liquid account amount",
+            Xrp => "Classic address, includes reserve",
+            Ton => "Mainnet friendly address",
+            _ => "Native balance",
+        }
+    }
+    // Only equivalent, mainnet-specific APIs can share an adapter.
+    pub(crate) fn backup(&self) -> Option<Self> {
+        let host = match self.slug {
+            "btc" => "blockstream.info",
+            "xbt" => "mempool.guide",
+            "robinhood" => "rpc.mainnet.chain.robinhood.com",
+            "eth" => "eth.drpc.org",
+            "sol" => "solana-rpc.publicnode.com",
+            "near" => "free.rpc.fastnear.com",
+            "bsc" => "bsc-dataseed.bnbchain.org",
+            "avax" => "api.avax.network/ext/bc/C/rpc",
+            "arb" => "arbitrum-one-rpc.publicnode.com",
+            "op" => "optimism-rpc.publicnode.com",
+            "base" => "base-rpc.publicnode.com",
+            "pol" => "polygon.drpc.org",
+            "mon" => "rpc1.monad.xyz",
+            "xrp" => "xrplcluster.com",
+            "strk" => "mainnet.nodes.starknet.org/rpc/v0_10",
+            "tao" => "bittensor-finney.api.onfinality.io/public",
+            "dot" => "asset-hub.polkadot.rpc.deserve.network",
+            "xlayer" => "xlayerrpc.okx.com",
+            _ => return None,
+        };
+        Some(Self { host, ..*self })
+    }
+    pub fn balance_hosts(&self) -> String {
+        match self.backup() {
+            Some(n) => format!("{} then {} on failure", self.host, n.host),
+            None => self.host.into(),
+        }
+    }
+    pub fn enabled(&self) -> bool {
+        !self.host.is_empty()
+    }
+}
+
+macro_rules! networks {
+ ($(($slug:literal,$name:literal,$sym:literal,$dec:literal,$kind:expr,$host:literal,$coin:literal)),+ $(,)?) => {
+ pub static NETWORKS:&[Network]=&[$(Network{slug:$slug,name:$name,symbol:$sym,decimals:$dec,kind:$kind,host:$host,coin:$coin}),+];
+ };
+}
+
+networks![
+    (
+        "btc",
+        "Bitcoin",
+        "BTC",
+        8,
+        Bitcoin,
+        "mempool.space",
+        "bitcoin"
+    ),
+    ("xmr", "Monero", "XMR", 12, Private, "", "monero"),
+    (
+        "eth",
+        "Ethereum",
+        "ETH",
+        18,
+        Evm(1),
+        "ethereum-rpc.publicnode.com",
+        "ethereum"
+    ),
+    (
+        "xbt",
+        "Bitcoin Blake2b",
+        "XBT",
+        8,
+        Blake,
+        "mempool.kilombino.com",
+        ""
+    ),
+    (
+        "sol",
+        "Solana",
+        "SOL",
+        9,
+        Solana,
+        "api.mainnet-beta.solana.com",
+        "solana"
+    ),
+    ("zec", "Zcash", "ZEC", 8, Zcash, "api.zecblock.com", "zcash"),
+    ("sui", "Sui", "SUI", 9, Sui, "graphql.mainnet.sui.io", "sui"),
+    (
+        "near",
+        "NEAR",
+        "NEAR",
+        24,
+        Near,
+        "rpc.mainnet.near.org",
+        "near"
+    ),
+    (
+        "hypercore",
+        "Hyperliquid",
+        "HYPE",
+        8,
+        Spot,
+        "api.hyperliquid.xyz",
+        "hyperliquid"
+    ),
+    (
+        "hyperevm",
+        "HyperEVM",
+        "HYPE",
+        18,
+        Evm(999),
+        "rpc.hyperliquid.xyz/evm",
+        "hyperliquid"
+    ),
+    ("trx", "TRON", "TRX", 6, Tron, "api.trongrid.io", "tron"),
+    (
+        "bsc",
+        "BNB Smart Chain",
+        "BNB",
+        18,
+        Evm(56),
+        "bsc-rpc.publicnode.com",
+        "binancecoin"
+    ),
+    (
+        "avax",
+        "Avalanche C-Chain",
+        "AVAX",
+        18,
+        Evm(43114),
+        "avalanche-c-chain-rpc.publicnode.com",
+        "avalanche-2"
+    ),
+    (
+        "arb",
+        "Arbitrum One",
+        "ETH",
+        18,
+        Evm(42161),
+        "arb1.arbitrum.io/rpc",
+        "ethereum"
+    ),
+    (
+        "op",
+        "Optimism",
+        "ETH",
+        18,
+        Evm(10),
+        "mainnet.optimism.io",
+        "ethereum"
+    ),
+    (
+        "robinhood",
+        "Robinhood",
+        "ETH",
+        18,
+        Evm(4663),
+        "robinhood-rpc.publicnode.com",
+        "ethereum"
+    ),
+    (
+        "base",
+        "Base",
+        "ETH",
+        18,
+        Evm(8453),
+        "mainnet.base.org",
+        "ethereum"
+    ),
+    (
+        "pol",
+        "Polygon PoS",
+        "POL",
+        18,
+        Evm(137),
+        "polygon-bor-rpc.publicnode.com",
+        "polygon-ecosystem-token"
+    ),
+    (
+        "mon",
+        "Monad",
+        "MON",
+        18,
+        Evm(143),
+        "rpc.monad.xyz",
+        "monad"
+    ),
+    (
+        "xrp",
+        "XRP Ledger",
+        "XRP",
+        6,
+        Xrp,
+        "s1.ripple.com:51234",
+        "ripple"
+    ),
+    (
+        "strk",
+        "Starknet",
+        "STRK",
+        18,
+        Stark,
+        "starknet-rpc.publicnode.com",
+        "starknet"
+    ),
+    (
+        "tao",
+        "Bittensor",
+        "TAO",
+        9,
+        Tao,
+        "entrypoint-finney.opentensor.ai",
+        "bittensor"
+    ),
+    (
+        "xlm",
+        "Stellar",
+        "XLM",
+        7,
+        Stellar,
+        "horizon.stellar.org",
+        "stellar"
+    ),
+    ("kas", "Kaspa", "KAS", 8, Kaspa, "api.kaspa.org", "kaspa"),
+    (
+        "ada",
+        "Cardano",
+        "ADA",
+        6,
+        Cardano,
+        "api.koios.rest",
+        "cardano"
+    ),
+    (
+        "ton",
+        "TON",
+        "GRAM",
+        9,
+        Ton,
+        "toncenter.com",
+        "the-open-network"
+    ),
+    (
+        "inj",
+        "Injective",
+        "INJ",
+        18,
+        Inj,
+        "sentry.lcd.injective.network",
+        "injective-protocol"
+    ),
+    (
+        "dot",
+        "Polkadot",
+        "DOT",
+        10,
+        Dot,
+        "asset-hub-polkadot-rpc.n.dwellir.com",
+        "polkadot"
+    ),
+    (
+        "icp",
+        "Internet Computer",
+        "ICP",
+        8,
+        Icp,
+        "rosetta-api.internetcomputer.org",
+        "internet-computer"
+    ),
+    (
+        "doge",
+        "Dogecoin",
+        "DOGE",
+        8,
+        Doge,
+        "api.blockcypher.com",
+        "dogecoin"
+    ),
+    (
+        "xlayer",
+        "X Layer",
+        "OKB",
+        18,
+        Evm(196),
+        "rpc.xlayer.tech",
+        "okb"
+    ),
+];

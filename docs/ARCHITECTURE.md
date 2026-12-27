@@ -1,0 +1,49 @@
+# Architecture
+
+[Home](../README.md) · [Storage](STORAGE.md) · [Security](SECURITY.md)
+
+Each device owns its wallet state. The shared Rust application layer exposes operations such as preview import, import hash, review send and pair device. A local runtime supplies storage, network access and keys. There is no required wallet HTTP server.
+
+| Client          | Proposed interface              | Runtime and storage                                                              |
+| --------------- | ------------------------------- | -------------------------------------------------------------------------------- |
+| Desktop         | Svelte in Tauri 2               | Native Rust, SQLite, OS-backed secret storage                                    |
+| Android and iOS | Shared Svelte views in Tauri 2  | Native Rust, SQLite, platform keystore adapter                                   |
+| Browser         | Svelte, served as static assets | Rust WASM, worker-hosted SQLite WASM with OPFS, separate browser security review |
+| Terminal        | Ratatui, command name `mnyawa`  | Native Rust, SQLite and native key storage                                       |
+
+## Workspace layout
+
+The workspace contains `crates/domain`, `crates/chains`, `crates/wallet` and the [Ratatui terminal client](../apps/tui/src/tui/mod.rs) in `apps/tui`. Crossterm handles input, paste events and terminal mode. Redirected streams use line prompts. Watch profiles currently use a versioned JSON file. The tree below shows the proposed architecture as the project grows.
+
+```text
+crates/
+  domain/       typed identities, exact amounts, transfer and fee rules
+  wallet/       use cases, permissions, confirmation and state transitions
+  chains/       adapters by protocol family and network capabilities
+  storage/      migrations, record queries and atomic writes
+  vault/        local key operations and lock lifecycle
+  sync/         pairing, changes, conflicts and protocol versions
+apps/
+  ui/           shared Svelte screens and typed client bindings
+  native/       Tauri commands and platform services
+  browser/      WASM bindings, browser worker and storage adapter
+  tui/          terminal rendering and input
+fixtures/       synthetic, public, versioned protocol examples
+```
+
+This is a layout proposal. Add a crate when there is a working consumer. Keep platform imports out of the domain. Share the database schema and behavior tests even when drivers differ.
+
+## Boundaries
+
+1. A client sends typed input. Rust validates it again at the boundary. The selected account and network travel with every operation.
+2. A use case checks permissions and capabilities, then calls an adapter. The adapter validates the remote network and response. No UI parses receipts or picks a fee currency.
+3. Storage writes complete records in one transaction. The UI reads a projection and receives structured errors. The sync service reads only changes allowed by the user's sharing settings.
+4. The vault returns only the result of an authorized operation. Viewing, importing and peer sync never require signing permission. Keep secret export behind a dedicated local flow.
+
+## Platform constraints
+
+- **Browser.** Test persistent storage before creating a profile. [SQLite WASM persistence](https://sqlite.org/wasm/doc/trunk/persistence.md) has different worker and isolation requirements for different drivers. Choose one after a compatibility test. [Clearing site data can remove OPFS files](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system). Explain this before setup. A failed persistence check blocks durable profile creation. Never silently fall back to an ephemeral vault.
+- **RPC access.** A browser endpoint may reject cross-origin requests. Offer a compatible endpoint and show what data leaves the device. No silent proxy. Use explicit timeouts and bounded concurrency.
+- **Native clients.** Restrict [Tauri capabilities](https://v2.tauri.app/security/capabilities/) to the commands each view needs. Coordinate writers on one profile. Start with one writer per profile and a clear busy message for concurrent launches.
+- **Offline.** Show saved history and the age of cached balances. Disable live actions with an explanation. Reconnection alone never sends funds, retries an import or scans history.
+- **Local deletion.** Removing a profile from one device must not silently erase peers. Describe exactly what will be removed before the user confirms.

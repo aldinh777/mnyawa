@@ -1,0 +1,67 @@
+use std::{
+    fs,
+    io::Write,
+    process::{Command, Stdio},
+};
+use tempfile::TempDir;
+fn session(dir: &TempDir, input: &str) -> String {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mnyawa"))
+        .env("MNYAWA_DATA_DIR", dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+#[test]
+fn first_run_import_reopen_duplicate_and_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = format!("0x{}", "ab".repeat(20));
+    let out = session(&dir, "1\n2\nn\n3\ninvalid\n\n");
+    assert!(out.contains("Welcome") && out.contains("Invalid or unsupported"));
+    assert!(out.contains("Fetch USD price?"));
+    assert!(!dir.path().join("watch.json").exists());
+    let out = session(&dir, &format!("1\n3\n{a}\ns\n"));
+    assert!(out.contains("coins.llama.fi") && out.contains("Watch-only account saved."));
+    assert!(out.contains("Unavailable") && !out.contains("Fetching"));
+    let out = session(&dir, "r\nn\n");
+    assert!(!out.contains("Welcome") && !out.contains(&a) && !out.contains("Fetching"));
+    assert!(out.contains("Ethereum"));
+    let out = session(&dir, &format!("i\neth\n{a}\ns\ni\nbase\n{a}\ns\n"));
+    assert!(out.contains("Already watching") && out.contains("2. Base"));
+}
+#[test]
+fn unknown_profile_version_is_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("watch.json");
+    let bytes = br#"{"version":2,"accounts":[]}"#;
+    fs::write(&path, bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mnyawa"))
+        .env("MNYAWA_DATA_DIR", dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+#[test]
+fn rejects_unexpected_input_without_echoing_it() {
+    let output = Command::new(env!("CARGO_BIN_EXE_mnyawa"))
+        .arg("unused-sample")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(
+        !String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("unused-sample")
+    );
+}

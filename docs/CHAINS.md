@@ -1,0 +1,109 @@
+# Chain support roadmap
+
+[Home](../README.md) · [Wallet flows](FLOWS.md) · [Acceptance tests](TESTING.md)
+
+**Terminal watch-only status.** 30 targets have experimental public address adapters. Monero supports one-time USD quotes only. The [offline fixtures](../crates/chains/src/fixtures.rs) exercise each enabled adapter with synthetic data. See the provider audit below for observed coverage. No sending, token discovery or transaction history support is implied.
+
+The [network registry](../crates/chains/src/lib.rs) records the provider, asset, precision and price identifier for each target. The [lookup implementation](../crates/chains/src/provider.rs) defines request methods and response checks.
+
+- [Monero](https://www.getmonero.org/resources/user-guides/view_only.html) requires additional private information for a view-only wallet. Never enter it here. [Zcash](https://zecblock.com/docs) supports transparent t-addresses only.
+- Bitcoin and [Bitcoin Blake2b](https://bitcoin-blake.github.io/awesome-bitcoin-blake/) share address formats. Choose the correct network. XBT uses [Kilombino](https://mempool.kilombino.com/docs/api/rest) then [mempool.guide](https://mempool.guide/docs/api/rest) for balance and USD quotes. BTC uses [mempool.space](https://mempool.space/docs/api/rest) then [Blockstream Esplora](https://github.com/Blockstream/esplora/blob/master/API.md) for balances. BTC and Bitcoin Blake2b never share price or balance providers.
+- Hyperliquid covers spot HYPE. HyperEVM covers native HYPE. DOT uses Asset Hub free balance, TAO uses free balance and NEAR uses the liquid account amount. Staking positions are outside this view.
+- Cardano accepts one mainnet base or enterprise payment address. ICP accepts a ledger account ID, XRP a classic address and TON a friendly mainnet address. Stellar accepts G accounts. Sui and Starknet accept full-length hexadecimal addresses.
+- The original list below preserves the requested labels. The terminal uses OKB for [X Layer](https://www.okx.com/web3/explorer/xlayer), BNB Smart Chain for BNB, Avalanche C-Chain for AVAX, Arbitrum One for Arbitrum and Polygon PoS for POL.
+
+## Provider checks and fallback
+
+The terminal discloses the ordered endpoints before lookup. Eighteen networks have a second balance endpoint in the [registry](../crates/chains/src/lib.rs). A confirmed zero ends the lookup. An invalid address, a chain ID mismatch or an out-of-range balance stops it. Each EVM endpoint must pass its own chain ID check before receiving an address.
+
+All assets except Bitcoin Blake2b use [DefiLlama](https://github.com/DefiLlama/api-docs/blob/main/llms-free.txt) by asset ID first. BTC and XMR can fall back to the latest USD trade from Kraken. The remaining DefiLlama assets can fall back to [CoinGecko](https://docs.coingecko.com/reference/simple-price). Require a positive quote with a source timestamp no older than one hour. Never substitute Kraken’s XBT market for Bitcoin Blake2b.
+
+Across the 2026-12-28 [provider audit](TESTING.md) and its targeted retry, the terminal client received a usable balance for all 30 address-based targets and a USD quote for all 31 targets, including XMR. Shared quotes were requested once per asset.
+
+- Bitcoin succeeded through mempool.space, Bitcoin Blake2b through Kilombino, Robinhood through PublicNode and Zcash through ZecBlock. Some backups timed out, failed TLS or returned rate limits.
+- The full audit returned 26 balances. After switching to public fixtures, `just providers trx xrp xlm ada` returned balances and USD quotes for TRON, XRP, Stellar and Cardano. All providers in that retry passed. A missing account still counts as unknown.
+
+## Portfolio targets
+
+Track these coins together in one portfolio. The order follows the requested list and leaves implementation priority open. Each row preserves the requested name and ticker. Confirm the exact network and asset identifiers before implementing an adapter.
+
+| Network           | Coin |
+| ----------------- | ---- |
+| Bitcoin           | BTC  |
+| Monero            | XMR  |
+| Ethereum          | ETH  |
+| Bitcoin Blake2b   | XBT  |
+| Solana            | SOL  |
+| Zcash             | ZEC  |
+| Sui               | SUI  |
+| Near              | NEAR |
+| Hyperliquid       | HYPE |
+| HyperEVM          | HYPE |
+| TRON              | TRX  |
+| BNB Chain         | BNB  |
+| Avalanche         | AVAX |
+| Arbitrum          | ETH  |
+| Optimism          | ETH  |
+| Robinhood         | ETH  |
+| Base              | ETH  |
+| Polygon           | POL  |
+| Monad             | MON  |
+| XRP               | XRP  |
+| Starknet          | STRK |
+| Bittensor         | TAO  |
+| Stellar           | XLM  |
+| Kaspa             | KAS  |
+| Cardano           | ADA  |
+| TON               | GRAM |
+| Injective         | INJ  |
+| Polkadot          | DOT  |
+| Internet Computer | ICP  |
+| Dogecoin          | DOGE |
+| X Layer           | OKX  |
+
+Keep the five ETH balances separate by network. Likewise, track HYPE on Hyperliquid and HyperEVM separately. Never use a ticker alone to identify an asset.
+
+## Implementation notes
+
+These examples cover selected targets. Confirm network variants such as Avalanche C-Chain before adopting them. Treat test networks such as Ethereum Sepolia as separate environments and exclude them from mainnet holdings.
+
+| Network                                                                     | Example acceptance case                                                                                                                                               |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ethereum Sepolia](https://ethereum.org/en/developers/docs/networks/)       | Import a watched address, ETH payment and ERC-20 receipt. Rehearse a send with test assets only.                                                                      |
+| Ethereum                                                                    | ETH and ERC-20 balances, receive, manual hash import and fee accounting. Gate sending separately.                                                                     |
+| BNB Smart Chain                                                             | Distinguish BNB from tokens and identical contract addresses on other networks.                                                                                       |
+| [Polygon PoS](https://docs.polygon.technology/pos/reference/rpc-endpoints/) | Check fee currency, POL display and legacy symbol metadata.                                                                                                           |
+| Avalanche C-Chain                                                           | Reject addresses and transaction identifiers for other Avalanche chains.                                                                                              |
+| [Base](https://docs.base.org/get-started/connect-to-base), OP Mainnet       | Verify execution, data and applicable operator charges separately per network and upgrade. See [OP fee components](https://docs.optimism.io/stack/transactions/fees). |
+| Arbitrum One                                                                | Confirm which receipt values already include data costs. Test against a known total before enabling fee display.                                                      |
+| Hyperliquid, HyperEVM, Monad                                                | Check which Hyperliquid balances to include alongside HyperEVM without double counting. Identify transfers requiring traces on Monad.                                 |
+
+## Protocol considerations
+
+| Network    | Required investigation                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Bitcoin    | Multiple inputs and outputs, change ownership, UTXO locking, replacement and fee attribution                                                                       |
+| Solana     | Signatures, inner instructions, token accounts, fee payer and failed transactions                                                                                  |
+| TRON       | TRX, TRC-20, receipts, resource usage and actual amounts charged                                                                                                   |
+| TON        | Address forms, contract versions and multi-message transactions                                                                                                    |
+| XRP Ledger | Destination tags, delivered amounts and reserve-aware spending                                                                                                     |
+| Sui        | Verify asset identity and gas accounting                                                                                                                           |
+| Monero     | Separate privacy and recovery design. A public hash alone cannot establish wallet ownership or amounts. Defer until the user approves a compatible local workflow. |
+
+No chain inherits support from the previous project. A custom RPC entry changes the endpoint for a known network. It cannot enable an unknown chain or grant signing capabilities.
+
+## Capability gates
+
+Track each combination of network, platform and capability independently. Suggested states are **proposed**, **fixture-tested**, **testnet-tested**, **verified** and **disabled**. A chain can be read-only. Keep unsupported buttons disabled with an explanation.
+
+| Capability        | Required evidence before marking verified                                                                            |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Watch and receive | Network identity, address validation, QR round trip and any memo or tag requirements                                 |
+| Balance           | Native and token amounts, decimal bounds, zero versus failed lookup, stale timestamp                                 |
+| Hash import       | Valid and malformed IDs, wrong network, unrelated account, pending, failed, duplicate and multiple-transfer fixtures |
+| Fee display       | Actual asset, exact amount, payer or unknown, incomplete receipt, sponsored and zero cases where applicable          |
+| Send              | Reviewed fields match signed bytes, wrong-network rejection, test-network broadcast and uncertain outcome recovery   |
+
+For each proposed addition record the authoritative network reference, ID, supported asset types, finality policy, fee rules, RPC methods, endpoint privacy, browser compatibility, known gaps, fixture paths, tested client versions and verification date. Verify against the selected network before enabling it. A generic EVM response is insufficient evidence for network-specific fees.
+
+When disabling a network, retain local history, asset identity and export capability. Never silently map a retired ID to another network.

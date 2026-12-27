@@ -1,0 +1,22 @@
+[package]
+name = "mnyawa-chains"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mnyawa-domain.workspace = true
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking","rustls-tls-native-roots"] }
+sha3 = "0.10"
+blake2 = "0.10"
+bs58 = { version = "0.5", features = ["check"] }
+bech32 = "0.11"
+hex = "0.4"
+crc32fast = "1"
+data-encoding = "2"
+bitcoin = { version="0.32", default-features = false, features=["std"] }
+num-bigint = "0.4"

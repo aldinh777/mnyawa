@@ -1,0 +1,64 @@
+# Data model and migrations
+
+[Home](../README.md) · [Wallet flows](FLOWS.md) · [Sync](SYNC.md)
+
+## Current watch-only profile
+
+The terminal stores `watch.json` in the OS local data directory under `mnyawa` (normally `~/.local/share/mnyawa` on Linux). An absolute `MNYAWA_DATA_DIR` overrides the directory. Version 1 contains network slugs, public addresses and optional balance and USD price snapshots. Values are decimal integer strings in atomic units and trillionths of a dollar respectively. Times are Unix seconds. Balances use retrieval time and prices use source time.
+
+Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. A failed lookup leaves the previous successful reading intact. Test any future migration with version 1 data before replacing this format.
+
+## Planned SQLite storage
+
+Use one local SQLite database per profile. Native and browser drivers should share the same logical schema. Keep signing material in a separate vault and exclude vault references from sync.
+
+## Proposed records
+
+| Record             | Identity                                                               | Invariant                                                                            |
+| ------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Network            | Stable protocol namespace and network reference                        | Endpoint changes never change network identity                                       |
+| Wallet             | Stable random ID                                                       | Rename and grouping leave identity intact                                            |
+| Account            | Wallet, network, canonical address and applicable derivation context   | Keep chain-specific display form and address type                                    |
+| Asset              | Network plus native marker or canonical contract, mint or denomination | Never identify by ticker alone                                                       |
+| Balance snapshot   | Account and asset                                                      | Keep the last successful amount and timestamp separate from refresh errors.          |
+| Market quote       | Asset, quote currency, source and observation time                     | Store exact decimal prices. Missing quotes remain unknown.                           |
+| Acquisition cost   | Stable record ID linked to a holding or acquisition                    | Preserve quantity, original cost, currency and provenance. Missing cost is unknown.  |
+| Transaction        | Network and canonical hash                                             | One fact record per profile, including status, block identity, time and completeness |
+| Transfer           | Transaction plus stable adapter event location and sub-index           | Preserve repeated equal amounts, direction per account and distinct recipients       |
+| Account link       | Account and transaction                                                | Multiple owned accounts can point to the same transaction                            |
+| Fee component      | Transaction, component ID, asset and payer context                     | Preserve distinct components. Store authoritative totals separately.                 |
+| Local send attempt | Random local ID, optional transaction link                             | Persist uncertain state across crashes. Exclude signing payloads from sync.          |
+| User annotation    | Stable ID and subject reference                                        | Separate labels, notes and visibility from chain facts                               |
+| Sync change        | Device ID and monotonic sequence                                       | Persist record ID, version, operation and deletion markers with the change           |
+
+For EVM logs use a stable location within the transaction receipt. Include a source kind to distinguish a native value, a log and a trace. A block-wide log index can change on re-inclusion. Replace affected projections together when a verified receipt changes.
+
+## Exact amounts and fees
+
+Use nonnegative integer atomic units in the domain and canonical decimal strings at boundaries and in SQLite where values can exceed signed 64-bit range. Validate digits, length and asset precision. Perform arithmetic with bounded integer types appropriate for the chain. Plain SQL text ordering is unsuitable for numeric ranking. Format only for display.
+
+Record the fee asset, payer if known, source, completeness and actual amount. Represent missing values as null. A known zero remains zero. Store estimates separately. Keep fees for failed transactions. Never infer that a recipient paid the sender's fee. Do not add a reported total and its components together or sum amounts across different assets.
+
+For a standard Ethereum execution fee multiply receipt gas used by effective gas price using exact arithmetic. See the [Ethereum receipt fields](https://ethereum.org/en/developers/docs/apis/json-rpc/). This covers execution only. Account for other charges, such as blob or rollup data fees, when applicable. If the total cannot be verified show a partial breakdown and mark the total unavailable.
+
+### Worked fixture
+
+Use synthetic identifiers in the test adapter. The following values describe an ordinary Ethereum execution-only case.
+
+| Field                                       | Expected value                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| Receipt                                     | 65,000 gas used at 2,000,000,000 wei per gas                        |
+| Token transfer at position 0                | 1,000,000 units from Alice to Bob                                   |
+| Token transfer at position 1                | 1,000,000 units from Alice to Bob again                             |
+| Fee                                         | 130,000,000,000,000 wei paid by Alice, or 0.00013 ETH               |
+| Sender view                                 | Two token transfers, one fee                                        |
+| Recipient view                              | Two token transfers, fee paid by Alice, zero debited to Bob for gas |
+| Database after either account imports again | One transaction, two transfers, one execution fee, no extra fetch   |
+
+## Updating and recovering records
+
+- Validate providers before writing. Commit transaction, transfers, fees, account links and any allowed outbox changes together. Use unique constraints and idempotent writes. Never hold the write transaction open during network access.
+- A partial response cannot erase a known fee for the same inclusion. If evidence conflicts, retain provenance and flag it for explicit review. On verified reorganization, invalidate stale inclusion-dependent fees, status and transfers together. Keep user notes.
+- Index account, network, asset and sort keys for history. Paginate transaction identities before joining transfers. Exclude hidden records only from the intended account view.
+- Use numbered migrations and verify foreign keys, row counts, exact amounts and integrity before advancing the schema version. Back up before destructive migrations. Roll back a failure and keep the original accessible. Refuse writes to unknown newer schemas.
+- A new nullable field does not invalidate old transactions. Offer explicit repair by missing field or selected hash. Never require reimporting a wallet to add a column. Treat a history export, a sync replica and a key recovery backup as distinct artifacts.

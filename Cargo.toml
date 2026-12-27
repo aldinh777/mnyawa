@@ -1,0 +1,16 @@
+[workspace]
+members = ["crates/chains", "crates/domain", "crates/wallet", "apps/tui"]
+default-members = ["apps/tui"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+mnyawa-domain = { path = "crates/domain" }
+mnyawa-wallet = { path = "crates/wallet" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

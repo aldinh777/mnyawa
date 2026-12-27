@@ -1,0 +1,9 @@
+:root {
+  --mnyala-charcoal: #171619;
+  --mnyala-rice: #fff5e6;
+  --mnyala-ember: #ff582d;
+  --mnyala-mango: #ffb529;
+  --mnyala-flame: linear-gradient(30deg, #ff4229, #ff7027 56%, #ffc032);
+  --mnyala-sans: "Adwaita Sans", system-ui, sans-serif;
+  --mnyala-mono: "DejaVu Sans Mono", ui-monospace, monospace;
+}
