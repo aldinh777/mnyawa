@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { savedTheme, themes } from './src/themes.js';
 import { bridge, lookup } from './src/bridge.js';
 
 const html = readFileSync(new URL('./dist/index.html', import.meta.url), 'utf8');
@@ -224,4 +225,26 @@ test('full amounts contribute before rounding and exact zero differs from missin
   assert.equal(p.priced, 3);
   assert.equal(p.total, '$0.01');
   assert.equal(p.rows[3].value, null);
+});
+
+test('theme preferences preserve light and dark choices and reject unknown names', () => {
+  for (const { id } of themes) {
+    assert.equal(savedTheme(id), id);
+    assert.ok(html.includes('[data-theme="' + id + '"]'));
+  }
+  assert.equal(savedTheme('light'), 'paper');
+  assert.equal(savedTheme('dark'), 'ember');
+  assert.equal(savedTheme(null), 'paper');
+  assert.equal(savedTheme('unknown'), 'paper');
+});
+
+test('all interface icons are bundled locally without the catalog artwork', () => {
+  const symbols = [...html.matchAll(/<symbol id="mnyala-([a-z-]+)"/g)].map((m) => m[1]);
+  const names = new Set(symbols);
+  assert.equal(symbols.length, names.size);
+  assert.ok(names.size >= 24);
+  assert.ok(!html.includes('Interface icons · 24 px'));
+  const app = readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8');
+  for (const [, name] of app.matchAll(/<Icon\s+name="([^"]+)"/g)) assert.ok(names.has(name), name);
+  for (const name of ['eye', 'hidden', 'check', 'palette']) assert.ok(names.has(name));
 });

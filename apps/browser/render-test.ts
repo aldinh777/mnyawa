@@ -20,6 +20,12 @@ const core = bridge(
 const { body } = render(App, { props: { core } });
 for (const text of [
   'Mnyala Wallet',
+  'Choose theme',
+  'Ember',
+  'Lagoon',
+  'Midnight',
+  'Paper',
+  'Apply theme',
   'Create wallet',
   'Group name',
   'Wallet name',

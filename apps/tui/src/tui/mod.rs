@@ -1,3 +1,4 @@
+mod theme;
 mod view;
 use crate::{Network, Profile, Result, watch_networks};
 use crossterm::{
@@ -8,12 +9,15 @@ use crossterm::{
     execute,
 };
 use mnyawa_wallet::watch::{MAIN, NAME_LIMIT, WATCH_ONLY, valid_name};
+use std::path::Path;
 use std::{io, time::Duration};
+use theme::THEMES;
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
 enum Screen {
     #[default]
     Home,
+    Themes,
     Wallets,
     Groups,
     RenameGroup,
@@ -29,6 +33,7 @@ enum Screen {
 #[derive(Default)]
 struct App {
     screen: Screen,
+    theme: usize,
     account: usize,
     cursor: usize,
     group: String,
@@ -43,6 +48,7 @@ enum Action {
     Stay,
     Exit,
     Fetch,
+    SaveTheme,
 }
 
 fn destinations(p: &Profile, groups_only: bool) -> Vec<((&str, &str), usize)> {
@@ -89,8 +95,18 @@ impl App {
     fn home(&mut self) {
         *self = Self {
             account: self.account,
+            theme: self.theme,
             ..Self::default()
         };
+    }
+    fn save_theme(&mut self, dir: &Path) {
+        if theme::save(dir, self.cursor).is_err() {
+            self.message =
+                "Could not save theme. Check local storage or press Esc to cancel.".into();
+            return;
+        }
+        self.theme = self.cursor;
+        self.home();
     }
     fn input(&mut self, s: &str) {
         if !s.is_ascii() || s.bytes().any(|c| c.is_ascii_control()) {
@@ -138,6 +154,10 @@ impl App {
         match self.screen {
             Screen::Home => match k {
                 Key::Char('q') => return Action::Exit,
+                Key::Char('t') => {
+                    self.cursor = self.theme;
+                    self.screen = Screen::Themes;
+                }
                 Key::Char('n') | Key::Enter if count == 0 || k == Key::Char('n') => {
                     self.creating = true;
                     self.screen = Screen::Group;
@@ -183,6 +203,12 @@ impl App {
                 }
                 Key::Char('d') | Key::Delete if count > 0 => self.screen = Screen::Delete,
                 Key::Char('r') if count > 0 => return Action::Fetch,
+                _ => {}
+            },
+            Screen::Themes => match k {
+                Key::Up => self.cursor = self.cursor.saturating_sub(1),
+                Key::Down if self.cursor + 1 < THEMES.len() => self.cursor += 1,
+                Key::Enter => return Action::SaveTheme,
                 _ => {}
             },
             Screen::Wallets | Screen::Groups => {
@@ -323,17 +349,20 @@ impl App {
     }
 }
 
-pub(super) fn run(mut p: Profile) -> Result<()> {
+pub(super) fn run(mut p: Profile, dir: &Path) -> Result<()> {
     let mut terminal = ratatui::try_init().map_err(|_| "Could not open terminal")?;
-    let result = interactive(&mut terminal, &mut p);
+    let result = interactive(&mut terminal, &mut p, dir);
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result.map_err(|_| "Terminal I/O failed")
 }
 
-fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile) -> io::Result<()> {
+fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) -> io::Result<()> {
     execute!(io::stdout(), EnableBracketedPaste)?;
-    let mut app = App::default();
+    let mut app = App {
+        theme: theme::load(dir),
+        ..App::default()
+    };
     loop {
         t.draw(|f| app.draw(f, p))?;
         if !event::poll(Duration::from_secs(1))? {
@@ -380,6 +409,7 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile) -> io::Result<
         match app.key(key.code, p) {
             Action::Stay => {}
             Action::Exit => break,
+            Action::SaveTheme => app.save_theme(dir),
             Action::Fetch => {
                 app.message = "Fetching balance and USD price…".into();
                 t.draw(|f| app.draw(f, p))?;
@@ -410,6 +440,62 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    #[test]
+    fn themes_preview_cancel_and_persist_without_changing_wallet_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        assert!(render(&app, &p, 50, 21).contains("t Themes"));
+        app.key(Key::Char('t'), &mut p);
+        for (i, theme) in THEMES.iter().enumerate() {
+            let mut terminal = Terminal::new(TestBackend::new(50, 21)).unwrap();
+            terminal.draw(|f| app.draw(f, &p)).unwrap();
+            assert_eq!(terminal.backend().buffer()[(0, 0)].bg, theme.background);
+            let header = &terminal.backend().buffer()[(3, 1)];
+            assert_eq!(header.fg, theme.background);
+            assert_eq!(header.bg, theme.accent);
+            assert_eq!(app.cursor, i);
+            let screen = render(&app, &p, 50, 21);
+            assert!(screen.contains(theme.name) && screen.contains("Enter Save"));
+            app.key(Key::Down, &mut p);
+        }
+        app.key(Key::Esc, &mut p);
+        assert_eq!(app.theme, 0);
+        assert!(!dir.path().join("theme").exists());
+        assert!(!dir.path().join("watch.json").exists());
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        p.import(near, "sample-fixture.near".into()).unwrap();
+        let path = dir.path().join("watch.json");
+        let data = std::fs::read(&path).unwrap();
+        assert!(render(&app, &p, 50, 21).contains("t Theme"));
+        app.key(Key::Char('t'), &mut p);
+        app.key(Key::Down, &mut p);
+        assert!(matches!(app.key(Key::Enter, &mut p), Action::SaveTheme));
+        app.save_theme(dir.path());
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(THEMES[theme::load(dir.path())].name, "Lagoon");
+        app.key(Key::Char('w'), &mut p);
+        app.key(Key::Esc, &mut p);
+        assert_eq!(app.theme, 1);
+        assert_eq!(std::fs::read(path).unwrap(), data);
+    }
+
+    #[test]
+    fn broken_theme_preference_and_failed_save_keep_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("theme"), "invalid").unwrap();
+        assert_eq!(theme::load(dir.path()), 0);
+        let mut app = App {
+            screen: Screen::Themes,
+            cursor: 1,
+            ..App::default()
+        };
+        app.save_theme(&dir.path().join("missing"));
+        assert_eq!(app.screen, Screen::Themes);
+        assert_eq!(app.theme, 0);
+        assert!(app.message.contains("Could not save"));
     }
 
     #[test]

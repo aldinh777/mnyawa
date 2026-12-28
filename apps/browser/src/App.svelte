@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { storage } from './store.js';
   import { lookup } from './bridge.js';
+  import { themes, savedTheme } from './themes.js';
   import Icon from './Icon.svelte';
   import Artwork from './Artwork.svelte';
 
@@ -21,8 +22,12 @@
     storageError = $state(''),
     notice = $state(''),
     quote = $state('');
-  let dark = $state(false),
-    online = $state(true),
+  let theme = $state('paper'),
+    preview = $state(null),
+    themeDialog,
+    themeWarning = $state('');
+  const activeTheme = $derived(preview ?? theme);
+  let online = $state(true),
     clock = $state(Date.now());
   let hidden = $state(false),
     filter = $state(''),
@@ -113,7 +118,7 @@
   };
   onMount(() => {
     try {
-      dark = localStorage.getItem('mnyawa-theme') === 'dark';
+      theme = savedTheme(localStorage.getItem('mnyawa-theme'));
     } catch {}
     const connectivity = () => (online = navigator.onLine);
     connectivity();
@@ -151,9 +156,25 @@
     filter = '';
     notice = '';
   }
+  async function chooseTheme() {
+    preview = theme;
+    await tick();
+    themeDialog.showModal();
+    themeDialog.querySelector('input:checked')?.focus();
+  }
+  function applyTheme(event) {
+    event.preventDefault();
+    theme = preview;
+    try {
+      localStorage.setItem('mnyawa-theme', theme);
+      themeWarning = '';
+    } catch {
+      themeWarning = 'Theme applied for this tab only. Browser preferences could not be saved.';
+    }
+    themeDialog.close();
+  }
   function shortcut(event) {
     if (
-      stage !== 'list' ||
       busy ||
       event.defaultPrevented ||
       event.repeat ||
@@ -164,6 +185,12 @@
       event.target.closest('input, textarea, dialog, [contenteditable]')
     )
       return;
+    if (event.key === 't' && !event.target.closest('select')) {
+      event.preventDefault();
+      chooseTheme();
+      return;
+    }
+    if (stage !== 'list') return;
     if (event.target.closest('select') && !['g', 'w', 'e'].includes(event.key)) return;
     switch (event.key) {
       case 'g':
@@ -306,6 +333,7 @@
         if (results[j].status === 'fulfilled') item[key] = results[j].value;
         else failed.push(key);
       }
+      if (failed.length < 2) await save(accounts.map((a, j) => (i === j ? item : a)));
       if (fromList) {
         index = -1;
         address = '';
@@ -333,7 +361,6 @@
       notice = e.message;
     } finally {
       busy = false;
-      if (failed.length < 2) await save(accounts.map((a, j) => (i === j ? item : a)));
     }
   }
   async function priceOnly() {
@@ -366,7 +393,12 @@
   </dl>
 {/snippet}
 
-<div class="shell" class:dark class:overview={stage === 'list'}>
+<div
+  class="shell"
+  data-theme={activeTheme}
+  class:dark={activeTheme !== 'paper'}
+  class:overview={stage === 'list'}
+>
   {#if stage !== 'list'}
     <aside>
       <div class="wordmark" role="img" aria-label="Mnyala Wallet"></div>
@@ -382,7 +414,7 @@
               ' 700 ' +
               (190 + i * 10)}
             fill="none"
-            stroke="#ff9c52"
+            stroke="var(--highlight)"
           />
         {/each}
       </svg>
@@ -396,16 +428,17 @@
       <div class="tools">
         <span class="mode"><Icon name="eye" size={17} /> Watch only</span>
         <button
-          class="icon"
-          aria-label={dark ? 'Light theme' : 'Dark theme'}
-          onclick={() => {
-            dark = !dark;
-            try {
-              localStorage.setItem('mnyawa-theme', dark ? 'dark' : 'light');
-            } catch {}
-          }}
+          class="theme-button"
+          aria-label="Choose theme"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="t"
+          title="Choose theme (T)"
+          onclick={chooseTheme}
         >
-          <Icon name={dark ? 'sun' : 'moon'} />
+          <Icon name="palette" /><span>{themes.find((t) => t.id === activeTheme).name}</span><Icon
+            name="down"
+            size={15}
+          />
         </button>
         <button class="icon" disabled={busy} aria-label="Help" onclick={() => help.showModal()}>
           <Icon name="help" />
@@ -413,6 +446,7 @@
       </div>
     </header>
     <section>
+      {#if themeWarning}<div class="notice" role="status">{themeWarning}</div>{/if}
       {#if stage === 'list'}
         <div class="row heading portfolio-title">
           <h1 tabindex="-1" bind:this={heading}>Portfolio</h1>
@@ -422,7 +456,7 @@
               aria-keyshortcuts="n"
               title="New wallet (n)"
               disabled={busy}
-              onclick={() => startAdd(true)}>New wallet</button
+              onclick={() => startAdd(true)}><Icon name="wallet" size={18} />New wallet</button
             >
             <button
               class="primary small"
@@ -437,7 +471,9 @@
         </div>
         <div class="summary">
           <div class="row">
-            <span>Total Portfolio · USD · All wallets</span>
+            <span class="caption"
+              ><Icon name="chart" size={17} />Total Portfolio · USD · All wallets</span
+            >
             <button
               class="icon mask"
               aria-label={hidden ? 'Show balances' : 'Hide balances'}
@@ -458,7 +494,7 @@
           >
           <div class="selectors">
             <label
-              >Group
+              ><span class="caption"><Icon name="group" size={16} />Group</span>
               <select
                 disabled={busy}
                 bind:this={groupMenu}
@@ -476,10 +512,10 @@
               aria-keyshortcuts="e"
               title="Edit group (e)"
               disabled={busy}
-              onclick={editGroup}>Edit group</button
+              onclick={editGroup}><Icon name="edit" size={15} />Edit group</button
             >
             <label
-              >Wallet
+              ><span class="caption"><Icon name="wallet" size={16} />Wallet</span>
               <select
                 disabled={busy}
                 bind:this={walletMenu}
@@ -505,7 +541,10 @@
           </div>
         </div>
         <details class="providers">
-          <summary>Refresh providers</summary>
+          <summary
+            ><span class="caption"><Icon name="network" size={16} />Refresh providers</span
+            ></summary
+          >
           <p class="minor">
             Refresh sends the public address to the balance provider and only the asset to the price
             provider. Backups may be used on failure.
@@ -702,6 +741,43 @@
     </footer>
   </main>
   <dialog
+    class="appearance"
+    bind:this={themeDialog}
+    aria-labelledby="theme-heading"
+    onclose={() => (preview = null)}
+  >
+    <div class="row heading">
+      <h2 id="theme-heading">Choose theme</h2>
+      <button class="icon" aria-label="Cancel theme preview" onclick={() => themeDialog.close()}
+        ><Icon name="close" /></button
+      >
+    </div>
+    <form onsubmit={applyTheme}>
+      <div class="themes">
+        {#each themes as option}
+          <label data-theme={option.id} class:chosen={preview === option.id}>
+            <input
+              type="radio"
+              name="appearance"
+              value={option.id}
+              bind:group={preview}
+              aria-label={option.name}
+            />
+            <span class="sample" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </span>
+            <span class="row heading"
+              >{option.name}{#if preview === option.id}<Icon name="check" size={17} />{/if}</span
+            >
+            <small>{option.description}</small>
+          </label>
+        {/each}
+      </div>
+      <button class="primary">Apply theme</button>
+      <button type="button" class="secondary" onclick={() => themeDialog.close()}>Cancel</button>
+    </form>
+  </dialog>
+  <dialog
     bind:this={renameDialog}
     aria-label="Rename group"
     oncancel={(e) => {
@@ -784,7 +860,7 @@
           Show balances and address
         </button>
       {:else}<button class="secondary" onclick={copyAddress}>
-          <Icon name="paste" /> Copy address
+          <Icon name="copy" /> Copy address
         </button>
         <div aria-live="polite">{copied}</div>{/if}
     {/if}
@@ -809,8 +885,8 @@
       Some services block direct requests from browsers.
     </p>
     <p>
-      Portfolio keys · G for group, W for wallet, E to rename the group, N for a new wallet and I to
-      add an account.
+      Press T to choose a theme. Portfolio keys · G for group, W for wallet, E to rename the group,
+      N for a new wallet and I to add an account.
     </p>
     <h2 class="quote-title">Monero price</h2>
     <p>Public addresses cannot reveal Monero balances. This lookup requests only the USD price.</p>

@@ -16,6 +16,9 @@ const hosts = new Set(
 const svg = async (name) =>
   'data:image/svg+xml;base64,' +
   (await readFile('../../brand/svg/' + name + '.svg')).toString('base64');
+const iconSheet = await readFile('../../brand/svg/ui-icons.svg', 'utf8');
+const icons = iconSheet.match(/<defs>[\s\S]+?<\/defs>/)?.[0];
+if (!icons) throw new Error('Missing interface icons');
 const build = await Bun.build({
   entrypoints: ['./src/main.js'],
   target: 'browser',
@@ -43,7 +46,9 @@ if (!build.success) throw new AggregateError(build.logs);
 const script = (await build.outputs[0].text()).replaceAll(/<\/script/gi, '<\\/script');
 const hash = createHash('sha256').update(script).digest('base64');
 let css =
-  (await readFile('../../brand/colors.css', 'utf8')) + (await readFile('./src/app.css', 'utf8'));
+  (await readFile('../../brand/colors.css', 'utf8')) +
+  (await readFile('../../brand/themes.css', 'utf8')) +
+  (await readFile('./src/app.css', 'utf8'));
 for (const name of [
   'full-name-dark',
   'full-name-light',
@@ -63,7 +68,7 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Mnyala Wallet</title>
 <link rel="icon" href="${await svg('mark')}"><style>${css}</style></head>
-<body><div id="app"></div><noscript>Mnyala needs JavaScript and WebAssembly.</noscript>
+<body><svg width="0" height="0" aria-hidden="true" style="position:absolute">${icons}</svg><div id="app"></div><noscript>Mnyala needs JavaScript and WebAssembly.</noscript>
 <script type="application/octet-stream" id="wasm">${bytes.toString('base64')}</script><script>${script}</script><template id="dependency-notices">${notices.join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</template></body></html>`;
 await mkdir('dist', { recursive: true });
 await writeFile('dist/index.html', html);

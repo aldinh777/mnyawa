@@ -37,6 +37,8 @@ Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a
 
 The browser opens saved holdings without contacting providers. Check **Refresh providers** before using a row’s refresh button. It requests that network’s balance and price immediately. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
+Use the palette button or press **t** outside a form field to preview **Ember**, **Lagoon**, **Midnight** or **Paper**. Choose **Apply theme** to save it in this browser. **Esc** cancels the preview.
+
 The experimental browser profile is unencrypted and separate from the terminal wallet. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
 
 ## Run the watch-only terminal wallet
@@ -46,6 +48,8 @@ Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive term
 1. Press **Enter** on **Create wallet**. Name the group and wallet or accept **Main** and **Watch Only**. Confirm the **Watch Only** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save and request the native balance and USD price, or **s** to save offline. The portfolio shows the last successful readings and their ages.
+
+Press **t** on the welcome or portfolio screen to choose a theme. Preview the header and portfolio colors with **↑/↓**, save with **Enter** or cancel with **Esc**. Choose **Ember** (default), **Lagoon** (Hyperliquid-inspired teal and mint), **Midnight** (lilac and blue) or **Paper** (light). The terminal saves your selection locally.
 
 On later launches the portfolio opens offline. Press **g** to switch groups or **e** to rename the current group. Press **n** for a new wallet, **w** to switch wallets or **i** to add an address to the current wallet. Use **↑/↓** for accounts and **←/→** for networks sharing an EVM address. **Total Portfolio** combines cached USD values across all wallets. The table hides addresses and shows each network’s balance, unit price and USD balance. Press **r** to refresh the selected network immediately. Press **d** to review account deletion across all listed networks in this wallet. Confirm with **y**. Press **Esc** to go back or **q** on the home screen to quit. Use a terminal at least 50 columns wide and 21 rows tall. Piped input or output uses line prompts and imports into **Main / Watch Only**.
 

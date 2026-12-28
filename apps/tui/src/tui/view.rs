@@ -1,29 +1,26 @@
+use super::theme::{THEMES, Theme};
 use super::{App, NAME_LIMIT, Profile, Screen, WATCH_ONLY, destinations};
 use ratatui::{
     Frame,
     layout::{Constraint::*, Layout, Rect},
-    style::{Color, Stylize},
+    style::Stylize,
     text::{Line, Text},
     widgets::{
         Block, Borders, Cell, List, ListState, Padding, Paragraph, Row, Table, TableState, Wrap,
     },
 };
 
-const INK: Color = Color::Rgb(23, 22, 25);
-const PANEL: Color = Color::Rgb(48, 45, 50);
-const RICE: Color = Color::Rgb(255, 245, 230);
-const EMBER: Color = Color::Rgb(255, 88, 45);
-const MANGO: Color = Color::Rgb(255, 181, 41);
-const MUTED: Color = Color::Rgb(189, 181, 174);
-
 pub fn fits(w: u16, h: u16) -> bool {
     w >= 50 && h >= 21
 }
 
-fn list(f: &mut Frame, area: Rect, items: Vec<String>, index: usize) {
-    let widget = List::new(items)
-        .highlight_symbol(" › ")
-        .highlight_style(ratatui::style::Style::default().bg(MANGO).fg(INK).bold());
+fn list(f: &mut Frame, area: Rect, items: Vec<String>, index: usize, theme: &Theme) {
+    let widget = List::new(items).highlight_symbol(" › ").highlight_style(
+        ratatui::style::Style::default()
+            .bg(theme.highlight)
+            .fg(theme.background)
+            .bold(),
+    );
     f.render_stateful_widget(
         widget,
         area,
@@ -39,7 +36,14 @@ fn number(value: String, width: usize) -> Text<'static> {
     Text::from(lines).right_aligned()
 }
 
-fn portfolio(f: &mut Frame, area: Rect, p: &Profile, indices: &[usize], selected: usize) {
+fn portfolio(
+    f: &mut Frame,
+    area: Rect,
+    p: &Profile,
+    indices: &[usize],
+    selected: usize,
+    theme: &Theme,
+) {
     let available = area.width;
     let network = (available - 41).clamp(7, 20);
     let numeric = available - network - 9;
@@ -90,8 +94,13 @@ fn portfolio(f: &mut Frame, area: Rect, p: &Profile, indices: &[usize], selected
         Row::new(cells).height(height as u16)
     });
     let table = Table::new(rows, widths)
-        .header(Row::new(header).fg(MUTED).bold())
-        .row_highlight_style(ratatui::style::Style::default().bg(MANGO).fg(INK).bold());
+        .header(Row::new(header).fg(theme.muted).bold())
+        .row_highlight_style(
+            ratatui::style::Style::default()
+                .bg(theme.highlight)
+                .fg(theme.background)
+                .bold(),
+        );
     let mut state =
         TableState::default().with_selected(indices.iter().position(|&i| i == selected));
     f.render_stateful_widget(table, area, &mut state);
@@ -100,7 +109,12 @@ fn portfolio(f: &mut Frame, area: Rect, p: &Profile, indices: &[usize], selected
 impl App {
     pub(super) fn draw(&self, f: &mut Frame, p: &Profile) {
         let area = f.area();
-        f.render_widget(Block::new().bg(INK).fg(RICE), area);
+        let theme = &THEMES[if self.screen == Screen::Themes {
+            self.cursor
+        } else {
+            self.theme
+        }];
+        f.render_widget(Block::new().bg(theme.background).fg(theme.text), area);
         if !fits(area.width, area.height) {
             f.render_widget(
                 Paragraph::new("Resize to 50 × 21 or larger · Esc quit").wrap(Wrap { trim: true }),
@@ -130,8 +144,11 @@ impl App {
         .areas(pane);
         f.render_widget(
             Line::from(vec![
-                " Mnyala Wallet ".fg(INK).bg(EMBER).bold(),
-                "   WATCH ONLY".fg(MUTED),
+                " Mnyala Wallet "
+                    .fg(theme.background)
+                    .bg(theme.accent)
+                    .bold(),
+                "   WATCH ONLY".fg(theme.muted),
             ]),
             head,
         );
@@ -148,20 +165,28 @@ impl App {
                 .areas(body);
                 f.render_widget(Line::from("Welcome to Mnyala").centered().bold(), title);
                 f.render_widget(
-                    Line::from("Your keys. Your devices.").centered().fg(MUTED),
+                    Line::from("Your keys. Your devices.")
+                        .centered()
+                        .fg(theme.muted),
                     tag,
                 );
                 f.render_widget(
-                    Line::from("  ›  Create wallet  ".bg(MANGO).fg(INK).bold()).centered(),
+                    Line::from(
+                        "  ›  Create wallet  "
+                            .bg(theme.highlight)
+                            .fg(theme.background)
+                            .bold(),
+                    )
+                    .centered(),
                     action,
                 );
                 f.render_widget(
                     Paragraph::new("Default group · Main\nImport watch-only address with i.")
                         .centered()
-                        .fg(MUTED),
+                        .fg(theme.muted),
                     detail,
                 );
-                "Enter  Create    i  Quick import    q  Quit"
+                "Enter Create   i Import   t Themes   q Quit"
             }
             Screen::Home => {
                 let (members, pos, network) = self.selection(p);
@@ -169,17 +194,17 @@ impl App {
                 let total = crate::portfolio_total(p);
                 let inner_width = usize::from(body.width - 3);
                 let mut summary = vec![Line::from(vec![
-                    group.fg(MUTED),
-                    "  /  ".fg(EMBER),
-                    wallet.fg(RICE).bold(),
+                    group.fg(theme.muted),
+                    "  /  ".fg(theme.accent),
+                    wallet.fg(theme.text).bold(),
                 ])];
                 if total.len() > inner_width
                     && let Some((amount, partial)) = total.split_once("  Partial")
                 {
-                    summary.push(Line::from(amount).fg(MANGO).bold());
-                    summary.push(Line::from(format!("Partial{partial}")).fg(MUTED));
+                    summary.push(Line::from(amount).fg(theme.highlight).bold());
+                    summary.push(Line::from(format!("Partial{partial}")).fg(theme.muted));
                 } else {
-                    summary.push(Line::from(total.as_str()).fg(MANGO).bold());
+                    summary.push(Line::from(total.as_str()).fg(theme.highlight).bold());
                 }
                 let content_height = summary
                     .iter()
@@ -187,15 +212,15 @@ impl App {
                     .sum::<u16>();
                 let pad = u16::from(body.height >= content_height + 16);
                 let panel = Block::default()
-                    .bg(PANEL)
+                    .bg(theme.panel)
                     .borders(Borders::LEFT)
-                    .border_style(EMBER)
+                    .border_style(theme.accent)
                     .padding(Padding::new(1, 1, pad, pad));
                 let [title, rows, info] =
                     Layout::vertical([Length(content_height + 2 * pad), Min(2), Length(7)])
                         .areas(body);
                 f.render_widget(
-                    Line::from(format!("Account {}/{}", pos + 1, members.len()).fg(MUTED))
+                    Line::from(format!("Account {}/{}", pos + 1, members.len()).fg(theme.muted))
                         .right_aligned(),
                     head,
                 );
@@ -206,7 +231,7 @@ impl App {
                     title,
                 );
                 let indices: Vec<_> = members.iter().flatten().copied().collect();
-                portfolio(f, rows, p, &indices, self.account);
+                portfolio(f, rows, p, &indices, self.account, theme);
                 let a = &p.accounts()[self.account];
                 let n = a.chain();
                 let balance_age = a
@@ -227,15 +252,51 @@ impl App {
                         } else {
                             Line::from(format!("{} · {}", n.name, n.account_type())).bold()
                         },
-                        Line::from(n.scope()).fg(MUTED),
+                        Line::from(n.scope()).fg(theme.muted),
                         Line::raw(format!("Balance {balance_age} · Price {price_age}")),
-                        Line::from(format!("Address → {}", n.balance_hosts())).fg(MUTED),
-                        Line::from(format!("{} price → {}", n.symbol, n.price_host())).fg(MUTED),
+                        Line::from(format!("Address → {}", n.balance_hosts())).fg(theme.muted),
+                        Line::from(format!("{} price → {}", n.symbol, n.price_host()))
+                            .fg(theme.muted),
                     ])
                     .wrap(Wrap { trim: false }),
                     info,
                 );
-                "g Groups  e Edit group  w Wallets  n New\n↑↓  i Add  r Refresh  d Delete account  q Quit"
+                "g Groups e Edit group w Wallets n New t Theme\n↑↓  i Add  r Refresh  d Delete account  q Quit"
+            }
+            Screen::Themes => {
+                let [title, choices, sample] =
+                    Layout::vertical([Length(2), Length(THEMES.len() as u16 + 1), Min(3)])
+                        .areas(body);
+                f.render_widget(Line::from("Choose theme").bold(), title);
+                let items = THEMES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        format!(
+                            "{:<10} {}{}",
+                            t.name,
+                            t.description,
+                            if i == self.theme { " ✓" } else { "" }
+                        )
+                    })
+                    .collect();
+                list(f, choices, items, self.cursor, theme);
+                let preview = Paragraph::new(vec![
+                    Line::from("Portfolio preview").fg(theme.muted),
+                    Line::from("Total Portfolio  $1,234.56 USD")
+                        .fg(theme.highlight)
+                        .bold(),
+                    Line::from("Main  /  Watch Only").fg(theme.text),
+                ])
+                .block(
+                    Block::default()
+                        .bg(theme.panel)
+                        .borders(Borders::LEFT)
+                        .border_style(theme.accent)
+                        .padding(Padding::new(2, 1, 1, 0)),
+                );
+                f.render_widget(preview, sample);
+                "↑↓ Preview    Enter Save    Esc Cancel"
             }
             Screen::Wallets | Screen::Groups => {
                 let groups = self.screen == Screen::Groups;
@@ -263,6 +324,7 @@ impl App {
                         })
                         .collect(),
                     self.cursor,
+                    theme,
                 );
                 "↑↓ Select    Enter Open    Esc Back"
             }
@@ -270,14 +332,15 @@ impl App {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from("Rename group").bold(),
-                        Line::from(format!("Current group · {}", self.location(p).0)).fg(MUTED),
+                        Line::from(format!("Current group · {}", self.location(p).0))
+                            .fg(theme.muted),
                         Line::raw(""),
                         Line::raw("New group name"),
-                        Line::from(format!("{}▏", self.group)).fg(MANGO),
+                        Line::from(format!("{}▏", self.group)).fg(theme.highlight),
                         Line::from(format!(
                             "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
                         ))
-                        .fg(MUTED),
+                        .fg(theme.muted),
                         Line::raw(""),
                         Line::raw("Applies to every wallet in this group."),
                     ])
@@ -301,17 +364,17 @@ impl App {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from("Create wallet").bold(),
-                        Line::from(context).fg(MUTED),
+                        Line::from(context).fg(theme.muted),
                         Line::raw(""),
                         Line::raw(label),
-                        Line::from(format!("{text}▏")).fg(MANGO),
+                        Line::from(format!("{text}▏")).fg(theme.highlight),
                         Line::raw(format!("Leave blank for {default}")),
                         Line::raw(""),
                         Line::from(format!(
                             "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
                         ))
-                        .fg(MUTED),
-                        Line::from("Use a local label. Never enter secrets.").fg(MUTED),
+                        .fg(theme.muted),
+                        Line::from("Use a local label. Never enter secrets.").fg(theme.muted),
                     ])
                     .wrap(Wrap { trim: false }),
                     body,
@@ -324,9 +387,14 @@ impl App {
                         Line::from(format!("{}  /  {}", self.group, self.wallet)).bold(),
                         Line::raw(""),
                         Line::raw("Wallet source"),
-                        Line::from(" › Watch Only ".bg(MANGO).fg(INK).bold()),
-                        Line::from("   Seed Phrase     Unavailable").fg(MUTED),
-                        Line::from("   Private Key     Unavailable").fg(MUTED),
+                        Line::from(
+                            " › Watch Only "
+                                .bg(theme.highlight)
+                                .fg(theme.background)
+                                .bold(),
+                        ),
+                        Line::from("   Seed Phrase     Unavailable").fg(theme.muted),
+                        Line::from("   Private Key     Unavailable").fg(theme.muted),
                         Line::raw(""),
                         Line::raw("Only public addresses are supported."),
                         Line::raw("Save the first account to create the wallet."),
@@ -342,7 +410,7 @@ impl App {
                     Layout::vertical([Length(2), Length(2), Min(1), Length(2)]).areas(body);
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from(format!("{}  /  {}", self.group, self.wallet)).fg(MUTED),
+                        Line::from(format!("{}  /  {}", self.group, self.wallet)).fg(theme.muted),
                         Line::from(format!("Choose network   ·   {} results", results.len()))
                             .bold(),
                     ]),
@@ -350,19 +418,21 @@ impl App {
                 );
                 let start = self.filter.len().saturating_sub(search.width as usize - 11);
                 f.render_widget(
-                    Line::from(format!("Search   {}▏", &self.filter[start..])).fg(MANGO),
+                    Line::from(format!("Search   {}▏", &self.filter[start..])).fg(theme.highlight),
                     search,
                 );
                 let items = results
                     .iter()
                     .map(|n| format!("{:<20} {}", n.name, n.symbol))
                     .collect();
-                list(f, rows, items, self.network);
+                list(f, rows, items, self.network, theme);
                 let text = results
                     .get(self.network)
                     .map_or("No match. Backspace to edit.", |n| n.scope());
                 f.render_widget(
-                    Paragraph::new(text).wrap(Wrap { trim: true }).fg(MUTED),
+                    Paragraph::new(text)
+                        .wrap(Wrap { trim: true })
+                        .fg(theme.muted),
                     scope,
                 );
                 "Type to filter    ↑↓  Select    Enter  Choose    Esc  Back"
@@ -372,13 +442,13 @@ impl App {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(format!("{} · {}", n.name, n.symbol)).bold(),
-                        Line::from(n.account_type()).fg(MANGO),
-                        Line::from(n.scope()).fg(MUTED),
+                        Line::from(n.account_type()).fg(theme.highlight),
+                        Line::from(n.scope()).fg(theme.muted),
                         Line::raw(""),
                         Line::raw("Public address"),
-                        Line::from(format!("{}▏", self.address)).fg(MANGO),
+                        Line::from(format!("{}▏", self.address)).fg(theme.highlight),
                         Line::raw(""),
-                        Line::from("Never paste private keys or recovery words.").fg(MUTED),
+                        Line::from("Never paste private keys or recovery words.").fg(theme.muted),
                     ])
                     .wrap(Wrap { trim: false }),
                     body,
@@ -388,7 +458,9 @@ impl App {
             Screen::Delete => {
                 let [heading, details] = Layout::vertical([Length(1), Min(1)]).areas(body);
                 f.render_widget(
-                    Line::from("Delete watch-only account?").fg(EMBER).bold(),
+                    Line::from("Delete watch-only account?")
+                        .fg(theme.danger)
+                        .bold(),
                     heading,
                 );
                 let summary = crate::deletion_summary(p, self.account).expect("selected account");
@@ -400,12 +472,12 @@ impl App {
                 let (group, wallet) = (&self.group, &self.wallet);
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from(format!("{group}  /  {wallet}")).fg(MUTED),
+                        Line::from(format!("{group}  /  {wallet}")).fg(theme.muted),
                         Line::from(format!("Confirm import · {}", n.name)).bold(),
-                        Line::from(self.address.as_str()).fg(MANGO),
-                        Line::from("Public address sent to").fg(MUTED),
+                        Line::from(self.address.as_str()).fg(theme.highlight),
+                        Line::from("Public address sent to").fg(theme.muted),
                         Line::raw(n.balance_hosts()),
-                        Line::from(format!("{} price only", n.symbol)).fg(MUTED),
+                        Line::from(format!("{} price only", n.symbol)).fg(theme.muted),
                         Line::raw(n.price_host()),
                     ])
                     .wrap(Wrap { trim: false }),
@@ -416,12 +488,14 @@ impl App {
         };
         f.render_widget(
             Paragraph::new(self.message.as_str())
-                .fg(MANGO)
+                .fg(theme.highlight)
                 .wrap(Wrap { trim: true }),
             status,
         );
         f.render_widget(
-            Paragraph::new(hint).wrap(Wrap { trim: true }).fg(MUTED),
+            Paragraph::new(hint)
+                .wrap(Wrap { trim: true })
+                .fg(theme.muted),
             keys,
         );
     }

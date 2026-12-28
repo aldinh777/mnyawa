@@ -169,7 +169,7 @@ fn run() -> Result<()> {
         .ok_or("No absolute local data directory")?;
     let mut p = Profile::open(&dir)?;
     if io::stdin().is_terminal() && io::stdout().is_terminal() {
-        return tui::run(p);
+        return tui::run(p, &dir);
     }
     println!("Mnyala Wallet · Watch only");
     loop {

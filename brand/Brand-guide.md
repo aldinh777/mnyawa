@@ -33,6 +33,16 @@ Use Charcoal lettering on Ember and Mango. Pair state colors with an icon and pl
 
 Use Adwaita Sans or the system sans-serif for interface text, bold for headlines and regular for body copy. Use DejaVu Sans Mono or the platform monospace for commands, amounts and addresses. Fonts are not bundled.
 
+## Interface themes and icons
+
+[Browser theme colors](themes.css) define the surfaces, text, controls and highlights for Ember, Lagoon, Midnight and Paper. Keep the flame in its original colors. Use the dark-background wordmark for the three dark themes and the light-background wordmark for Paper.
+
+The [interface icon sheet](svg/ui-icons.svg) doubles as an SVG sprite. Open it to browse all 24 names. The browser build embeds its symbols so icons work offline. Use the same symbol for the same action across screens.
+
+- Draw on a 24 × 24 grid with a 1.8-unit stroke, rounded caps and rounded joins. Use `currentColor` so themes control contrast.
+- Use 16 px beside labels and 20 px in buttons. Give icon-only buttons an accessible name and hide decorative SVGs from screen readers.
+- Keep interface symbols separate from network logos and the Mnyala flame.
+
 ## Voice
 
 Keep the personality in the name and the illustrations. Use clear verbs and exact amounts around money. Say what changed, where it happened and what the user can do next.
