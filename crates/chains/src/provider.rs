@@ -7,6 +7,12 @@ use serde_json::{Value, json};
 use std::{io::Read, time::Duration};
 
 type Result<T> = std::result::Result<T, &'static str>;
+/// A backup is attempted only after a failed primary lookup.
+pub struct Lookup<T> {
+    pub result: Result<T>,
+    pub used_backup: bool,
+}
+
 const INVALID: &str = "Unexpected provider response";
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Client(reqwest::blocking::Client);
@@ -92,10 +98,94 @@ impl Client {
         serde_json::from_slice(&buf).map_err(|_| INVALID)
     }
     pub fn balance(&self, n: &Network, a: &str) -> Result<AtomicAmount> {
-        n.balance_with_backup(a, |url, body| self.request(url, body))
+        self.balance_lookup(n, a).result
+    }
+    pub fn balance_lookup(&self, n: &Network, a: &str) -> Lookup<AtomicAmount> {
+        n.balance_lookup(a, |url, body| self.request(url, body))
     }
     pub fn price(&self, n: &Network) -> Result<(Quote, u64)> {
-        n.price_with_backup(|url| self.request(url, None))
+        self.price_lookup(n).result
+    }
+    pub fn price_lookup(&self, n: &Network) -> Lookup<(Quote, u64)> {
+        n.price_lookup(|url| self.request(url, None))
+    }
+    /// Request only a public market identifier from the successful price provider.
+    pub fn previous_price(
+        &self,
+        n: &Network,
+        timestamp: u64,
+        backup: bool,
+    ) -> Option<(Quote, u64)> {
+        n.previous_price(timestamp, backup, |url| self.request(url, None))
+            .ok()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Network {
+    fn previous_price(
+        &self,
+        timestamp: u64,
+        backup: bool,
+        request: impl FnOnce(&str) -> Result<Value>,
+    ) -> Result<(Quote, u64)> {
+        let target = timestamp.checked_sub(86_400).ok_or(INVALID)?;
+        let (price, time) = if matches!(self.kind, Blake) {
+            let (first, second) = self.price_providers();
+            let host = if backup { second } else { first };
+            let v = request(&format!(
+                "https://{host}/api/v1/historical-price?currency=USD&timestamp={target}"
+            ))?;
+            let item = &v["prices"][0];
+            (quote(&item["USD"])?, item["time"].as_u64().ok_or(INVALID)?)
+        } else if !backup {
+            let key = format!("coingecko:{}", self.coin);
+            let v = request(&format!(
+                "https://coins.llama.fi/prices/historical/{target}/{key}"
+            ))?;
+            let item = &v["coins"][&key];
+            (
+                quote(&item["price"])?,
+                item["timestamp"].as_u64().ok_or(INVALID)?,
+            )
+        } else if let Some((pair, key)) = self.kraken_pair() {
+            let since = target.saturating_sub(600);
+            let v = request(&format!(
+                "https://api.kraken.com/0/public/OHLC?pair={pair}&interval=5&since={since}"
+            ))?;
+            if !v["error"].as_array().is_some_and(Vec::is_empty) {
+                return Err(INVALID);
+            }
+            let (time, candle) = v["result"][key]
+                .as_array()
+                .ok_or(INVALID)?
+                .iter()
+                .filter_map(|row| Some((row[0].as_u64()?.checked_add(300)?, row)))
+                .min_by_key(|(time, _)| time.abs_diff(target))
+                .ok_or(INVALID)?;
+            let close =
+                serde_json::from_str(candle[4].as_str().ok_or(INVALID)?).map_err(|_| INVALID)?;
+            (quote(&close)?, time)
+        } else {
+            let from = target.saturating_sub(3600);
+            let to = target + 3600;
+            let v = request(&format!(
+                "https://api.coingecko.com/api/v3/coins/{}/market_chart/range?vs_currency=usd&from={from}&to={to}",
+                self.coin
+            ))?;
+            let (time, point) = v["prices"]
+                .as_array()
+                .ok_or(INVALID)?
+                .iter()
+                .filter_map(|row| Some((row[0].as_u64()? / 1000, row)))
+                .min_by_key(|(time, _)| time.abs_diff(target))
+                .ok_or(INVALID)?;
+            (quote(&point[1])?, time)
+        };
+        if target.abs_diff(time) > 1800 {
+            return Err("No price near the 24-hour comparison time");
+        }
+        Ok((price, time))
     }
 }
 
@@ -105,6 +195,13 @@ impl Network {
         a: &str,
         request: impl Fn(&str, Option<Value>) -> Result<Value>,
     ) -> Result<AtomicAmount> {
+        self.balance_lookup(a, request).result
+    }
+    pub(crate) fn balance_lookup(
+        &self,
+        a: &str,
+        request: impl Fn(&str, Option<Value>) -> Result<Value>,
+    ) -> Lookup<AtomicAmount> {
         match self.fetch(a, &request) {
             Err(e)
                 if let Some(backup) = self.backup()
@@ -114,9 +211,15 @@ impl Network {
                     ) =>
             {
                 // Repeat all identity checks at the second endpoint before sending the account.
-                backup.fetch(a, request)
+                Lookup {
+                    result: backup.fetch(a, request),
+                    used_backup: true,
+                }
             }
-            result => result,
+            result => Lookup {
+                result,
+                used_backup: false,
+            },
         }
     }
 
@@ -124,9 +227,21 @@ impl Network {
         &self,
         request: impl Fn(&str) -> Result<Value>,
     ) -> Result<(Quote, u64)> {
+        self.price_lookup(request).result
+    }
+    pub(crate) fn price_lookup(
+        &self,
+        request: impl Fn(&str) -> Result<Value>,
+    ) -> Lookup<(Quote, u64)> {
         match self.fetch_price(&request) {
-            Err(_) => self.alternate_price(request),
-            result => result,
+            Err(_) => Lookup {
+                result: self.alternate_price(request),
+                used_backup: true,
+            },
+            result => Lookup {
+                result,
+                used_backup: false,
+            },
         }
     }
     // Kraken calls Bitcoin XBT. That market must never price Bitcoin Blake2b.
@@ -267,7 +382,7 @@ pub fn valuation(amount: AtomicAmount, decimals: u8, q: &Quote) -> String {
     format_cents(numerator, divisor)
 }
 
-fn format_cents(numerator: BigUint, divisor: BigUint) -> String {
+pub(crate) fn format_cents(numerator: BigUint, divisor: BigUint) -> String {
     let cents = (numerator + &divisor / 2u8) / divisor;
     let mut digits = format!("{cents:03}");
     digits.insert(digits.len() - 2, '.');
@@ -305,14 +420,18 @@ fn decimal(v: &Value, dec: u8) -> Result<u128> {
 }
 
 impl Network {
-    pub fn price_host(&self) -> &'static str {
+    pub fn price_providers(&self) -> (&'static str, &'static str) {
         if matches!(self.kind, Blake) {
-            "mempool.kilombino.com then mempool.guide on failure"
+            (self.host, self.backup().expect("Blake backup").host)
         } else if self.kraken_pair().is_some() {
-            "coins.llama.fi then api.kraken.com on failure"
+            ("coins.llama.fi", "api.kraken.com")
         } else {
-            "coins.llama.fi then api.coingecko.com on failure"
+            ("coins.llama.fi", "api.coingecko.com")
         }
+    }
+    pub fn price_host(&self) -> String {
+        let (primary, backup) = self.price_providers();
+        format!("{primary} then {backup} on failure")
     }
     fn fetch(
         &self,

@@ -15,6 +15,10 @@ pub(super) struct Theme {
     pub accent: Color,
     pub highlight: Color,
     pub danger: Color,
+    pub success: Color,
+    pub failure: Color,
+    pub selected_success: Color,
+    pub selected_failure: Color,
 }
 
 const INK: Color = Rgb(23, 22, 25);
@@ -31,6 +35,10 @@ pub(super) const THEMES: &[Theme] = &[
         accent: EMBER,
         highlight: Rgb(255, 181, 41),
         danger: EMBER,
+        success: Rgb(109, 224, 151),
+        selected_success: Rgb(0, 69, 30),
+        selected_failure: Rgb(120, 0, 17),
+        failure: Rgb(255, 110, 116),
     },
     Theme {
         name: "Lagoon",
@@ -42,6 +50,10 @@ pub(super) const THEMES: &[Theme] = &[
         accent: Rgb(80, 210, 193),
         highlight: Rgb(151, 252, 228),
         danger: Rgb(255, 116, 133),
+        success: Rgb(109, 224, 151),
+        selected_success: Rgb(0, 69, 30),
+        selected_failure: Rgb(120, 0, 17),
+        failure: Rgb(255, 116, 133),
     },
     Theme {
         name: "Midnight",
@@ -53,6 +65,10 @@ pub(super) const THEMES: &[Theme] = &[
         accent: Rgb(191, 155, 255),
         highlight: Rgb(133, 207, 255),
         danger: Rgb(255, 137, 165),
+        success: Rgb(109, 224, 151),
+        selected_success: Rgb(0, 69, 30),
+        selected_failure: Rgb(120, 0, 17),
+        failure: Rgb(255, 137, 165),
     },
     Theme {
         name: "Paper",
@@ -64,6 +80,10 @@ pub(super) const THEMES: &[Theme] = &[
         accent: Rgb(165, 53, 17),
         highlight: Rgb(11, 88, 89),
         danger: Rgb(164, 30, 49),
+        success: Rgb(0, 111, 53),
+        selected_success: Rgb(157, 255, 184),
+        selected_failure: Rgb(255, 177, 177),
+        failure: Rgb(164, 30, 49),
     },
 ];
 

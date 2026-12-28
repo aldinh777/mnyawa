@@ -4,7 +4,7 @@
 
 ## Today
 
-The workspace pins Rust 1.100.0 with rustfmt and Clippy. Run `just run` or `cargo run --locked` for the terminal wallet. After fetching dependencies, Cargo can build offline. Cargo’s offline flag affects dependency downloads only. The terminal requests balances and quotes when you confirm an import with fetch or press **r** to refresh.
+The workspace pins Rust 1.100.0 with rustfmt and Clippy. Run `just run` or `cargo run --locked` for the terminal wallet. After fetching dependencies, Cargo can build offline. Cargo’s offline flag affects dependency downloads only. The interactive terminal requests balances and prices on wallet open, switch, confirmed import and **r**. Use a disposable profile for development. The TUI uses up to four concurrent requests for asset updates and never polls on a timer.
 
 The domain crate defines exact atomic amounts. The chains crate validates addresses, builds HTTPS requests and decodes provider responses. The wallet crate manages the local watch profile. Use a dedicated temporary directory via `MNYAWA_DATA_DIR` for manual development with synthetic accounts.
 

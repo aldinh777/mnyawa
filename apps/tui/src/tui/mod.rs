@@ -1,3 +1,4 @@
+mod live;
 mod theme;
 mod view;
 use crate::{Network, Profile, Result, watch_networks};
@@ -47,7 +48,8 @@ struct App {
 enum Action {
     Stay,
     Exit,
-    Fetch,
+    FetchWallet(Vec<usize>),
+    FetchNew(usize),
     SaveTheme,
 }
 
@@ -202,7 +204,9 @@ impl App {
                     };
                 }
                 Key::Char('d') | Key::Delete if count > 0 => self.screen = Screen::Delete,
-                Key::Char('r') if count > 0 => return Action::Fetch,
+                Key::Char('r' | 'R') if count > 0 => {
+                    return Action::FetchWallet(wallet_indices(self, p));
+                }
                 _ => {}
             },
             Screen::Themes => match k {
@@ -219,10 +223,17 @@ impl App {
                     Key::Down if self.cursor + 1 < entries.len() => self.cursor += 1,
                     Key::Enter => {
                         let (location, index) = entries[self.cursor];
-                        if !groups || location.0 != self.location(p).0 {
-                            self.account = index;
-                        }
+                        let current = self.location(p);
+                        let changed = if groups {
+                            location.0 != current.0
+                        } else {
+                            location != current
+                        };
                         self.home();
+                        if changed {
+                            self.account = index;
+                            return Action::FetchWallet(wallet_indices(self, p));
+                        }
                     }
                     _ => {}
                 }
@@ -306,7 +317,7 @@ impl App {
                 _ => {}
             },
             Screen::Review => {
-                if let Key::Char(c @ ('y' | 's')) = k {
+                if k == Key::Char('y') {
                     match p.import_into(
                         self.selected(),
                         self.address.clone(),
@@ -316,10 +327,7 @@ impl App {
                         Ok(i) => {
                             self.account = i;
                             self.home();
-                            if c == 'y' {
-                                return Action::Fetch;
-                            }
-                            self.message = "Saved offline".into()
+                            return Action::FetchNew(i);
                         }
                         Err(e) => self.message = e.into(),
                     }
@@ -338,6 +346,9 @@ impl App {
                                 rows.get(row).or_else(|| rows.last()).map_or(0, |r| r[0]);
                             self.home();
                             self.message = "Account deleted from this device".into();
+                            if rows.is_empty() {
+                                return Action::FetchWallet(wallet_indices(self, p));
+                            }
                         }
                         Err(e) => self.message = e.into(),
                     }
@@ -357,15 +368,25 @@ pub(super) fn run(mut p: Profile, dir: &Path) -> Result<()> {
     result.map_err(|_| "Terminal I/O failed")
 }
 
+fn wallet_indices(app: &App, p: &Profile) -> Vec<usize> {
+    p.wallet_rows(app.location(p))
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) -> io::Result<()> {
     execute!(io::stdout(), EnableBracketedPaste)?;
     let mut app = App {
         theme: theme::load(dir),
         ..App::default()
     };
+    let mut live = live::Live::default();
+    live.begin(p, wallet_indices(&app, p));
     loop {
+        live.poll(p, &mut app);
         t.draw(|f| app.draw(f, p))?;
-        if !event::poll(Duration::from_secs(1))? {
+        if !event::poll(Duration::from_millis(if live.busy() { 100 } else { 1000 }))? {
             continue;
         }
         let event = event::read()?;
@@ -408,17 +429,10 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
         }
         match app.key(key.code, p) {
             Action::Stay => {}
+            Action::FetchNew(i) => live.add(p, i),
             Action::Exit => break,
             Action::SaveTheme => app.save_theme(dir),
-            Action::Fetch => {
-                app.message = "Fetching balance and USD price…".into();
-                t.draw(|f| app.draw(f, p))?;
-                app.message = match p.refresh(app.account) {
-                    Ok(errors) if errors.is_empty() => "Balance and price updated".into(),
-                    Ok(errors) => errors.join(" · "),
-                    Err(e) => e.into(),
-                };
-            }
+            Action::FetchWallet(indices) => live.begin(p, indices),
         }
     }
     Ok(())
@@ -447,7 +461,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
-        assert!(render(&app, &p, 50, 21).contains("t Themes"));
+        assert!(render(&app, &p, 50, 21).contains("[t] Themes"));
         app.key(Key::Char('t'), &mut p);
         for (i, theme) in THEMES.iter().enumerate() {
             let mut terminal = Terminal::new(TestBackend::new(50, 21)).unwrap();
@@ -458,7 +472,7 @@ mod tests {
             assert_eq!(header.bg, theme.accent);
             assert_eq!(app.cursor, i);
             let screen = render(&app, &p, 50, 21);
-            assert!(screen.contains(theme.name) && screen.contains("Enter Save"));
+            assert!(screen.contains(theme.name) && screen.contains("[Enter] Save"));
             app.key(Key::Down, &mut p);
         }
         app.key(Key::Esc, &mut p);
@@ -469,7 +483,7 @@ mod tests {
         p.import(near, "sample-fixture.near".into()).unwrap();
         let path = dir.path().join("watch.json");
         let data = std::fs::read(&path).unwrap();
-        assert!(render(&app, &p, 50, 21).contains("t Theme"));
+        assert!(render(&app, &p, 50, 21).contains("[t] Theme"));
         app.key(Key::Char('t'), &mut p);
         app.key(Key::Down, &mut p);
         assert!(matches!(app.key(Key::Enter, &mut p), Action::SaveTheme));
@@ -513,6 +527,15 @@ mod tests {
             assert_eq!(logo.fg, Color::Rgb(23, 22, 25));
             assert_eq!(logo.bg, Color::Rgb(255, 88, 45));
             let buffer = terminal.backend().buffer();
+            let key = buffer
+                .content
+                .windows(3)
+                .position(|cells| cells.iter().map(|c| c.symbol()).eq(["[", "g", "]"]))
+                .unwrap();
+            for cell in &buffer.content[key..key + 3] {
+                assert_eq!(cell.fg, THEMES[0].highlight);
+            }
+            assert_eq!(buffer.content[key + 4].fg, THEMES[0].text);
             let panel = buffer[(4, 2)].bg;
             assert_ne!(panel, buffer[(0, 2)].bg);
             assert_eq!(buffer[(4, 2)].symbol(), "M");
@@ -544,18 +567,47 @@ mod tests {
         let review = render(&app, &p, 50, 21);
         assert!(review.contains("coins.llama.fi") && review.contains("rpc.mainnet.near.org"));
         assert!(p.accounts().is_empty());
-        assert!(matches!(app.key(Key::Char('s'), &mut p), Action::Stay));
+        assert!(matches!(
+            app.key(Key::Char('y'), &mut p),
+            Action::FetchNew(_)
+        ));
         assert_eq!(p.accounts().len(), 1);
         let home = render(&app, &p, 80, 24);
-        assert!(home.contains("Total Portfolio  Unavailable") && !home.contains("sample"));
+        assert!(
+            home.contains("Total Portfolio  Unavailable") && home.contains("sample-fixture.near")
+        );
+        for width in [50, 80, 130] {
+            let screen = render(&app, &p, width, 21);
+            assert!(screen.contains("[r] Refresh Wallet") && !screen.contains("Refresh Asset"));
+            assert!(
+                screen.contains("[free.rpc.fastnear.com]")
+                    && screen.contains("[api.coingecko.com]")
+            );
+        }
         assert!(home.contains("rpc.mainnet.near.org") && home.contains("coins.llama.fi"));
         assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
-        assert!(matches!(app.key(Key::Char('r'), &mut p), Action::Fetch));
+        assert!(matches!(
+            app.key(Key::Char('r'), &mut p),
+            Action::FetchWallet(_)
+        ));
         assert_eq!(app.screen, Screen::Home);
     }
 
     #[test]
-    fn table_shows_cached_amounts_prices_and_missing_quotes() {
+    fn narrow_details_show_the_entire_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        let address = format!("{}.near", "a".repeat(59));
+        p.import(near, address.clone()).unwrap();
+        let screen = render(&App::default(), &p, 50, 21);
+        let compact: String = screen.chars().filter(|c| !matches!(c, ' ' | '│')).collect();
+        assert!(compact.contains(&format!("Address{address}")));
+        assert!(screen.contains("api.coingecko.com") && screen.contains("[q] Quit"));
+    }
+
+    #[test]
+    fn table_never_shows_legacy_snapshots_as_live() {
         let dir = tempfile::tempdir().unwrap();
         let old = br#"{"version":1,"accounts":[{"network":"near","address":"first-fixture.near","balance":{"value":"1250000000000000000000000","time":10},"price":{"value":"2500000000000","time":20}},{"network":"near","address":"second-fixture.near","balance":{"value":"0","time":10}},{"network":"near","address":"third-fixture.near","balance":{"value":"123456789012345678901234","time":10}}]}"#;
         std::fs::write(dir.path().join("watch.json"), old).unwrap();
@@ -563,12 +615,9 @@ mod tests {
         let mut app = App::default();
         for width in [50, 80, 130] {
             let screen = render(&app, &p, width, 24);
+            assert!(screen.contains("Total Portfolio  Unavailable") && !screen.contains("$3.13"));
             assert!(
-                screen.contains("Total Portfolio  $3.13 USD")
-                    && screen.contains("Partial, 2 missing")
-            );
-            assert!(
-                !screen.contains("first-")
+                screen.contains("first-fixture.near")
                     && !screen.contains("second")
                     && !screen.contains("…near")
             );
@@ -582,20 +631,11 @@ mod tests {
             assert!(lines.iter().any(|line| line.starts_with("  Network")
                 && line.contains("Price USD")
                 && line.ends_with("USD Balance  ")));
-            assert!(lines.iter().any(|line| line.contains("1.25")
-                && line.contains("$2.50")
-                && line.ends_with("$3.13  ")));
-            assert!(lines.iter().any(|line| {
-                line.contains("NEAR")
-                    && line
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .ends_with(&["0", "-", "-"])
-            }));
+            assert!(!screen.contains("1.25") && !screen.contains("$2.50"));
         }
         app.account = 2;
         let narrow = render(&app, &p, 50, 21);
-        assert!(narrow.contains("0.1234") && !narrow.contains("0.12345"));
+        assert!(narrow.contains("third-fixture.near") && !narrow.contains("0.1234"));
     }
 
     #[test]
@@ -613,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn switch_and_rename_groups_offline() {
+    fn switch_refreshes_and_rename_stays_local() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
         let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
@@ -627,13 +667,15 @@ mod tests {
         let mut app = App::default();
         let home = render(&app, &p, 50, 21);
         assert!(
-            home.contains("g Groups") && home.contains("e Edit group") && home.contains("q Quit")
+            home.contains("[g] Groups")
+                && home.contains("[e] Edit Group")
+                && home.contains("[q] Quit")
         );
         app.key(Key::Char('g'), &mut p);
         let picker = render(&app, &p, 50, 21);
         assert_eq!(picker.matches("Main").count(), 1);
         app.key(Key::Down, &mut p);
-        app.key(Key::Enter, &mut p);
+        assert!(matches!(app.key(Key::Enter, &mut p), Action::FetchWallet(ids) if ids == [2]));
         assert_eq!(app.location(&p), ("Travel", "First"));
         app.key(Key::Char('e'), &mut p);
         app.input("s");
@@ -678,7 +720,10 @@ mod tests {
         app.input("second-fixture.near");
         app.key(Key::Enter, &mut p);
         assert!(render(&app, &p, 50, 21).contains("Savings  /  Travel"));
-        assert!(matches!(app.key(Key::Char('s'), &mut p), Action::Stay));
+        assert!(matches!(
+            app.key(Key::Char('y'), &mut p),
+            Action::FetchNew(_)
+        ));
         assert_eq!(p.accounts()[1].location(), ("Savings", "Travel"));
         app.key(Key::Char('i'), &mut p);
         assert!(render(&app, &p, 50, 21).contains("Savings  /  Travel"));
@@ -687,13 +732,13 @@ mod tests {
         let picker = render(&app, &p, 50, 21);
         assert!(picker.contains("Main  /  Watch Only") && picker.contains("Savings  /  Travel"));
         app.key(Key::Up, &mut p);
-        app.key(Key::Enter, &mut p);
+        assert!(matches!(app.key(Key::Enter, &mut p), Action::FetchWallet(ids) if ids == [0]));
         assert_eq!(app.account, 0);
         assert!(render(&app, &p, 50, 21).contains("Account 1/1"));
     }
 
     #[test]
-    fn evm_network_selection_keeps_refresh_scoped_to_one_entry() {
+    fn evm_network_selection_and_wallet_refresh() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
@@ -712,10 +757,40 @@ mod tests {
         app.key(Key::Right, &mut p);
         let selected = render(&app, &p, 50, 21);
         assert!(selected.contains("2/2   Base") && selected.contains("mainnet.base.org"));
-        assert!(matches!(app.key(Key::Char('r'), &mut p), Action::Fetch));
+        assert!(matches!(
+            app.key(Key::Char('r'), &mut p),
+            Action::FetchWallet(_)
+        ));
         assert_eq!(app.account, 2);
         app.key(Key::Down, &mut p);
         assert_eq!(app.account, 1);
+    }
+
+    #[test]
+    fn wallet_refresh_includes_shared_networks_and_skips_other_wallets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        assert!(matches!(app.key(Key::Char('R'), &mut p), Action::Stay));
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        p.import_into(near, "other.near".into(), MAIN, "Other")
+            .unwrap();
+        for slug in ["eth", "base"] {
+            let network = NETWORKS.iter().find(|n| n.slug == slug).unwrap();
+            p.import(network, format!("0x{}", "ab".repeat(20))).unwrap();
+        }
+        p.import_into(near, "outside.near".into(), "Other", WATCH_ONLY)
+            .unwrap();
+        p.import(near, "inside.near".into()).unwrap();
+        app.account = 2;
+        let Action::FetchWallet(indices) = app.key(Key::Char('R'), &mut p) else {
+            panic!("expected wallet refresh");
+        };
+        assert_eq!(app.account, 2);
+        assert_eq!(indices, [1, 2, 4]);
+        assert!(
+            matches!(app.key(Key::Char('r'), &mut p),Action::FetchWallet(ids) if ids == indices)
+        );
     }
 
     #[test]
@@ -727,7 +802,7 @@ mod tests {
         for n in NETWORKS.iter().filter(|n| n.is_evm()) {
             p.import(n, address.clone()).unwrap();
         }
-        assert!(render(&app, &p, 50, 21).contains("d Delete account"));
+        assert!(render(&app, &p, 50, 21).contains("[d] Delete Account"));
         let before = std::fs::read(dir.path().join("watch.json")).unwrap();
         for cancel in [Key::Esc, Key::Enter, Key::Char('n')] {
             app.key(Key::Char('d'), &mut p);
@@ -746,7 +821,9 @@ mod tests {
             );
         }
         app.key(Key::Delete, &mut p);
-        assert!(matches!(app.key(Key::Char('y'), &mut p), Action::Stay));
+        assert!(
+            matches!(app.key(Key::Char('y'), &mut p), Action::FetchWallet(ids) if ids.is_empty())
+        );
         assert!(render(&app, &p, 50, 21).contains("Create wallet"));
         drop(p);
         assert!(Profile::open(dir.path()).unwrap().accounts().is_empty());

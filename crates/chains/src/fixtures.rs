@@ -181,7 +181,7 @@ fn bitcoin_retries_one_confirmed_balance_lookup_without_history() {
     let btc = &NETWORKS[0];
     let a = address(btc);
     let calls = std::cell::Cell::new(0);
-    let result = btc.balance_with_backup(&a, |url, body| {
+    let lookup = btc.balance_lookup(&a, |url, body| {
         calls.set(calls.get() + 1);
         assert!(body.is_none());
         if calls.get() == 1 {
@@ -191,13 +191,15 @@ fn bitcoin_retries_one_confirmed_balance_lookup_without_history() {
         assert_eq!(url, format!("https://blockstream.info/api/address/{a}"));
         Ok(json!({"address":a,"chain_stats":{"funded_txo_sum":70,"spent_txo_sum":30}}))
     });
-    assert_eq!(result, Ok(AtomicAmount(40)));
+    assert!(lookup.used_backup);
+    assert_eq!(lookup.result, Ok(AtomicAmount(40)));
     assert_eq!(calls.get(), 2);
-    let result = btc.balance_with_backup(&a, |url, _| {
+    let lookup = btc.balance_lookup(&a, |url, _| {
         assert!(url.starts_with("https://mempool.space/"));
         Ok(json!({"address":a,"chain_stats":{"funded_txo_sum":0,"spent_txo_sum":0}}))
     });
-    assert_eq!(result, Ok(AtomicAmount(0)));
+    assert!(!lookup.used_backup);
+    assert_eq!(lookup.result, Ok(AtomicAmount(0)));
 }
 
 #[test]
@@ -220,7 +222,7 @@ fn alternate_prices_require_fresh_asset_specific_usd() {
         .unwrap()
         .as_secs();
     for n in NETWORKS {
-        let result=n.price_with_backup(|url|{
+        let lookup=n.price_lookup(|url|{
             if n.slug=="xbt"{
                 if url=="https://mempool.kilombino.com/api/v1/prices"{return Err("offline")}
                 assert_eq!(url,"https://mempool.guide/api/v1/prices");
@@ -235,6 +237,8 @@ fn alternate_prices_require_fresh_asset_specific_usd() {
             assert_eq!(url,format!("https://api.coingecko.com/api/v3/simple/price?ids={}&vs_currencies=usd&include_last_updated_at=true",n.coin));
             Ok(json!({(n.coin):{"usd":22,"last_updated_at":now}}))
         });
+        assert!(lookup.used_backup);
+        let result = lookup.result;
         if n.slug == "xbt" {
             assert!(result.is_err())
         } else {
@@ -563,4 +567,54 @@ fn live_providers() {
         "Incomplete lookups for {}",
         failed.join(", ")
     );
+}
+
+#[test]
+fn historical_quotes_are_asset_only_and_match_the_current_provider() {
+    let btc = &NETWORKS[0];
+    let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+    let blake = NETWORKS.iter().find(|n| n.slug == "xbt").unwrap();
+    let now = 1_700_086_400;
+    for (network, backup, expected, data) in [
+        (
+            btc,
+            false,
+            "https://coins.llama.fi/prices/historical/1700000000/coingecko:bitcoin",
+            json!({"coins":{"coingecko:bitcoin":{"price":42,"timestamp":1700000000}}}),
+        ),
+        (
+            btc,
+            true,
+            "https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=5&since=1699999400",
+            json!({"error":[],"result":{"XXBTZUSD":[[1699999700,"","","","42"],[1700000900,"","","","7"]]}}),
+        ),
+        (
+            near,
+            true,
+            "https://api.coingecko.com/api/v3/coins/near/market_chart/range?vs_currency=usd&from=1699996400&to=1700003600",
+            json!({"prices":[[1699997000000_u64,5],[1700000000000_u64,42]]}),
+        ),
+        (
+            blake,
+            true,
+            "https://mempool.guide/api/v1/historical-price?currency=USD&timestamp=1700000000",
+            json!({"prices":[{"time":1700000000,"USD":42}]}),
+        ),
+    ] {
+        let (price, time) = network
+            .previous_price(now, backup, |url| {
+                assert_eq!(url, expected);
+                Ok(data)
+            })
+            .unwrap();
+        assert_eq!(time, 1_700_000_000);
+        assert_eq!(price.unit_price(), "$42.00");
+    }
+    for data in [
+        json!({"coins":{"coingecko:bitcoin":{"price":42,"timestamp":1700001801}}}),
+        json!({"coins":{"coingecko:bitcoin":{"price":0,"timestamp":1700000000}}}),
+        json!({"coins":{"coingecko:ethereum":{"price":42,"timestamp":1700000000}}}),
+    ] {
+        assert!(btc.previous_price(now, false, |_| Ok(data)).is_err());
+    }
 }

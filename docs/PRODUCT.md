@@ -26,11 +26,11 @@ Show profit or loss per coin and for the portfolio. Current balances and prices 
 
 ## My data on my devices
 
-Mnyala is decentralized in the sense that each device stores its own data and works without a central wallet account or server. I should be able to review saved holdings and history offline on Android, desktop, browser and terminal.
+Mnyala is decentralized in the sense that each device stores its own data and works without a central wallet account or server. The terminal stores wallet organization and watched addresses locally and fetches live balances and prices. Offline review remains a goal for Android, desktop and browser.
 
 I want to pair my own devices and sync the full set of portable portfolio records and preferences I choose, including watch addresses, asset selections, labels, history, acquisition costs and display settings. The [sharing policy](SYNC.md) keeps signing keys, credentials and local trust decisions on each device.
 
-The first terminal implementation uses on-demand USD quotes. Continuous updates and profit or loss are still planned.
+The interactive terminal refreshes on open, wallet switch and manual refresh. It shows 24-hour market movement at current quantities. Continuous updates and cost-basis profit or loss are still planned.
 
 ## Open decisions
 

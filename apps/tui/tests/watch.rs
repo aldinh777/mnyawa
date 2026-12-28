@@ -31,19 +31,34 @@ fn first_run_import_reopen_duplicate_and_cancel() {
     assert_eq!(out.matches("Select one of the listed networks.").count(), 3);
     assert!(!dir.path().join("watch.json").exists());
     let out = session(&dir, &format!("1\n3\n{a}\ns\n"));
-    assert!(out.contains("coins.llama.fi") && out.contains("Watch-only account saved."));
-    assert!(out.contains("Unavailable") && !out.contains("Fetching"));
+    assert!(out.contains("coins.llama.fi") && !out.contains("Save offline"));
+    assert!(!dir.path().join("watch.json").exists());
+    let mut profile = mnyawa_wallet::watch::Profile::open(dir.path()).unwrap();
+    for slug in ["eth", "base"] {
+        let n = mnyawa_chains::NETWORKS
+            .iter()
+            .find(|n| n.slug == slug)
+            .unwrap();
+        profile.import(n, a.clone()).unwrap();
+    }
+    drop(profile);
     let out = session(&dir, "\n");
     assert!(!out.contains("Welcome") && !out.contains(&a) && !out.contains("Fetching"));
     assert!(out.contains("Ethereum") && out.contains("Total Portfolio  Unavailable"));
     assert!(!out.contains("0xabab"));
-    let out = session(&dir, &format!("i\neth\n{a}\ns\ni\nbase\n{a}\ns\n"));
+    let out = session(&dir, &format!("i\neth\n{a}\ny\n"));
     assert!(out.contains("Already watching") && out.contains("2. Base"));
 }
 #[test]
 fn delete_prompt_defaults_to_cancel() {
     let dir = tempfile::tempdir().unwrap();
-    session(&dir, "1\nnear\nsample-fixture.near\ns\n");
+    let mut profile = mnyawa_wallet::watch::Profile::open(dir.path()).unwrap();
+    let near = mnyawa_chains::NETWORKS
+        .iter()
+        .find(|n| n.slug == "near")
+        .unwrap();
+    profile.import(near, "sample-fixture.near".into()).unwrap();
+    drop(profile);
     let out = session(&dir, "d\n\n");
     assert!(out.contains("Delete account?") && !out.contains("Account deleted."));
     assert!(session(&dir, "d\ny\n").contains("Account deleted."));

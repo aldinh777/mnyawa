@@ -1,10 +1,12 @@
 //! Watch-only native assets. Never infer network identity from a ticker.
 mod address;
+mod market;
+pub use market::MarketChange;
 mod provider;
 use Kind::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use provider::Client;
-pub use provider::{Quote, total_usd, usd_balance, valuation};
+pub use provider::{Lookup, Quote, total_usd, usd_balance, valuation};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -97,6 +99,9 @@ impl Network {
             _ => return None,
         };
         Some(Self { host, ..*self })
+    }
+    pub fn balance_providers(&self) -> (&'static str, Option<&'static str>) {
+        (self.host, self.backup().map(|n| n.host))
     }
     pub fn balance_hosts(&self) -> String {
         match self.backup() {

@@ -4,11 +4,11 @@
 
 ## Current watch-only profile
 
-The terminal stores `watch.json` in the OS local data directory under `mnyawa` (normally `~/.local/share/mnyawa` on Linux). An absolute `MNYAWA_DATA_DIR` overrides the directory. Version 2 stores a group and wallet name on each watched entry. Both versions contain network slugs, public addresses and optional balance and USD price snapshots. Values are decimal integer strings in atomic units and trillionths of a dollar respectively. Times are Unix seconds. Balances use retrieval time and prices use source time.
+The terminal stores `watch.json` in the OS local data directory under `mnyawa` (normally `~/.local/share/mnyawa` on Linux). An absolute `MNYAWA_DATA_DIR` overrides the directory. Version 2 stores a group and wallet name on each watched entry. Both versions contain network slugs and public addresses. The terminal validates and discards legacy balance and price snapshots on open. The next profile edit omits them. Balance, price, 24-hour comparisons and status survive only in memory. Values are decimal integer strings in atomic units and trillionths of a dollar respectively. Times are Unix seconds. Balances use retrieval time and prices use source time.
 
-Opening version 1 assigns **Main / Watch Only** in memory. The next successful save or refresh writes version 2. Older clients cannot open version 2. Names are case-sensitive and allow 1–18 ASCII letters, digits, spaces, dots, underscores or hyphens without leading or trailing spaces. These labels stay local.
+Opening version 1 assigns **Main / Watch Only** in memory. The next successful profile edit writes version 2. Refreshes do not write the profile. Older clients cannot open version 2. Names are case-sensitive and allow 1–18 ASCII letters, digits, spaces, dots, underscores or hyphens without leading or trailing spaces. These labels stay local.
 
-Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. A failed lookup leaves the previous successful reading intact. Test any future migration with version 1 and 2 data before replacing this format.
+Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. A failed terminal lookup clears the affected in-memory reading. Test any future migration with version 1 and 2 data before replacing this format.
 
 The interactive terminal stores its color preference in a separate `theme` file beside `watch.json`. It contains only the theme name. Missing, unrecognized or unreadable preferences fall back to Ember. Changing themes leaves wallet data untouched.
 

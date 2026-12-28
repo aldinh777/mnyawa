@@ -91,10 +91,17 @@ fn show(i: usize, a: &Account) {
         .unwrap_or("Unavailable".into());
     let price = a
         .price()
-        .map(|(v, t)| format!("${v} ({})", age(t)))
+        .map(|(_, t)| format!("{} ({})", a.unit_price().unwrap(), age(t)))
         .unwrap_or("Unavailable".into());
     let value = a.usd_balance().unwrap_or("Unavailable".into());
     println!("   Balance  {balance}\n   USD price  {price}    USD balance  {value}");
+    if let Some(change) = a.change() {
+        println!(
+            "   24h change  {}  {}",
+            change.percent,
+            change.usd.as_deref().unwrap_or("Unavailable")
+        );
+    }
     disclosure(n);
 }
 fn disclosure(n: &Network) {
@@ -141,17 +148,15 @@ fn import(p: &mut Profile) -> Result<Option<usize>> {
             }
             println!("\n{} · {}\n{address}", n.name, n.scope());
             disclosure(n);
-            let answer = prompt(
-                "[y] Import and fetch balance + USD price   [s] Save offline   [Enter] Cancel",
-            )?;
+            let answer = prompt("[y] Import and fetch balance + USD price   [Enter] Cancel")?;
             let fetch = matches!(answer.to_lowercase().as_str(), "y" | "yes");
-            if !fetch && !answer.eq_ignore_ascii_case("s") {
+            if !fetch {
                 return Ok(None);
             }
             return match p.import(n, address) {
                 Ok(i) => {
                     println!("Watch-only account saved.");
-                    Ok(fetch.then_some(i))
+                    Ok(Some(i))
                 }
                 Err(e) => {
                     println!("{e}");
