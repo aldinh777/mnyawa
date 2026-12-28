@@ -4,9 +4,21 @@
 
 ## Onboarding and portfolio
 
-On first launch the terminal offers **Import watch-only address**. Confirming **Import and fetch** saves the address before requesting the native balance and USD quote. **Save offline** skips both requests. Reopening loads local snapshots. An explicit refresh requests both values for one account and never requests history. Quotes older than an hour are rejected on receipt. Cached quotes keep their original timestamps.
+On first launch the interactive terminal offers **Create wallet**. The first group defaults to **Main**. Accept the suggested group, enter an existing name or type a new one. Give the wallet a name unique within that group. The only available source is **Watch Only**. Creating a group or wallet takes effect when you save its first address. Cancelling creates neither.
 
-The review screen lists any backup that may receive the address or asset ID on failure. Saving offline never invokes either provider. Choosing Monero opens a price-only screen without an address field. Confirm to fetch the quote or go back to cancel.
+Press **g** to choose a group with the arrow keys and **Enter**. Switching groups opens the first wallet alphabetically. Press **e** to rename the current group across all its wallets. Use **Ctrl+U** to clear the name, **Enter** to save or **Esc** to cancel. Existing group names are rejected to prevent accidental merges. Both operations stay local.
+
+Press **w** to switch wallets, **n** to create another or **i** to import into the current wallet. Quick import on an empty profile uses **Main / Watch Only**. Piped prompts list each network entry separately and import into that default wallet. Browser profiles still use a flat list.
+
+Within one wallet, importing the same EVM address on another network adds a network to the account. Use **←/→** to switch networks. **↑/↓** selects an account. The same network and address cannot be imported twice across wallets.
+
+Press **d** to review the selected account. The interactive terminal also accepts **Delete**. Confirm with **y** or press **Enter** to cancel. Deletion removes local addresses and snapshots for every network listed in that wallet. Empty wallets and groups disappear. Other wallets and on-chain funds remain unchanged.
+
+Confirming **Save & fetch** saves the address before requesting the native balance and USD quote. **Save offline** skips both requests. Reopening loads local snapshots. The terminal portfolio hides addresses. **Total Portfolio** sums saved holdings across all wallets before rounding to cents. The table covers the current wallet. Missing balances or prices make the total partial. If no holdings have both readings, the total is unavailable.
+
+Each terminal row shows the balance, USD unit price and USD balance. Display up to four fractional digits for coin amounts, trimming extra digits and trailing zeros. Calculate USD balances from the full saved amount and price, then round to cents. Show positive amounts below the display thresholds as **<0.0001** or **<$0.01**. A dash means unavailable. Review the selected providers before pressing **r**. Refresh immediately requests both values for one address on one network and never requests history. Piped input selects an entry by number when several exist. Neither terminal mode asks for a second confirmation. Quotes older than an hour are rejected on receipt. Cached quotes keep their original timestamps.
+
+The review screen lists any backup that may receive the address or asset ID on failure. Saving offline never invokes either provider. The terminal lists only networks that support public address lookups.
 
 Start with watch-only. Choose the network, validate the address locally and show it for confirmation. For later signing wallets, create or restore locally in a dedicated flow. Show the derivation path and address preview before saving. No RPC requests while the user types a secret. Never use past transaction activity to select addresses automatically.
 

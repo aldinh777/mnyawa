@@ -121,6 +121,16 @@ fn wrong_network_never_receives_address() {
 }
 
 #[test]
+fn usd_balance_uses_full_units_and_distinguishes_subcent_values() {
+    let dollar = Quote(1_000_000_000_000);
+    assert_eq!(usd_balance(AtomicAmount(0), 6, &dollar), "$0.00");
+    assert_eq!(usd_balance(AtomicAmount(9_999), 6, &dollar), "<$0.01");
+    assert_eq!(usd_balance(AtomicAmount(10_000), 6, &dollar), "$0.01");
+    let price = Quote(100_000_000_000_000_000);
+    assert_eq!(usd_balance(AtomicAmount(1234), 8, &price), "$1.23");
+}
+
+#[test]
 fn exact_quote_and_value() {
     let q = quote(&serde_json::from_str("123.456789123456").unwrap()).unwrap();
     assert_eq!(q.display(), "123.456789123456");

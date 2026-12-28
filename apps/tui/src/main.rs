@@ -44,28 +44,71 @@ fn age(t: u64) -> String {
         Some(s) => format!("{}d ago", s / 86400),
     }
 }
-fn show(i: usize, a: &Account) {
-    let n = a.chain();
-    let addr = a.address();
-    let masked = if addr.len() > 12 {
+fn masked_address(addr: &str) -> String {
+    if addr.len() > 12 {
         format!("{}…{}", &addr[..6], &addr[addr.len() - 4..])
     } else {
         "••••".into()
+    }
+}
+fn deletion_summary(p: &Profile, index: usize) -> Result<String> {
+    let entries = p.account_entries(index)?;
+    let a = &p.accounts()[index];
+    let (group, wallet) = a.location();
+    let networks = entries
+        .iter()
+        .map(|&i| p.accounts()[i].chain().name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let last = if p.wallet_rows(a.location()).len() == 1 {
+        "\nThis wallet will also disappear."
+    } else {
+        ""
     };
-    println!("\n{}. {} · {} · {masked}", i + 1, n.name, n.scope());
+    Ok(format!(
+        "{group}  /  {wallet}\n{}\n\n{networks}\n\nRemove this address and saved balances from this device for every network shown.{last}\nFunds stay on-chain.",
+        masked_address(a.address())
+    ))
+}
+fn compact_balance(units: &str) -> String {
+    let Some((whole, fraction)) = units.split_once('.') else {
+        return units.into();
+    };
+    let digits = fraction[..fraction.len().min(4)].trim_end_matches('0');
+    if !digits.is_empty() {
+        format!("{whole}.{digits}")
+    } else if whole == "0" && fraction.bytes().any(|b| b != b'0') {
+        "<0.0001".into()
+    } else {
+        whole.into()
+    }
+}
+fn portfolio_total(p: &Profile) -> String {
+    let (value, missing) = p.portfolio_usd();
+    match value {
+        Some(total) if missing > 0 => {
+            format!("Total Portfolio  {total} USD  Partial, {missing} missing")
+        }
+        Some(total) => format!("Total Portfolio  {total} USD"),
+        None => "Total Portfolio  Unavailable".into(),
+    }
+}
+fn show(i: usize, a: &Account) {
+    let n = a.chain();
+    let (group, wallet) = a.location();
+    println!("\n{group} / {wallet} · {}", n.account_type());
+    println!("{}. {} · {}", i + 1, n.name, n.scope());
     let balance = a
         .balance()
-        .map(|(v, t)| format!("{v} {} ({})", n.symbol, age(t)))
+        .map(|(v, t)| format!("{} {} ({})", compact_balance(&v), n.symbol, age(t)))
         .unwrap_or("Unavailable".into());
     let price = a
         .price()
         .map(|(v, t)| format!("${v} ({})", age(t)))
         .unwrap_or("Unavailable".into());
-    let value = a
-        .value()
-        .map(|v| format!("${v}"))
-        .unwrap_or("Unavailable".into());
-    println!("   Balance  {balance}\n   USD price  {price}    Value  {value}");
+    let value = a.usd_balance().unwrap_or("Unavailable".into());
+    println!("   Balance  {balance}\n   USD price  {price}    USD balance  {value}");
+    disclosure(n);
 }
 fn disclosure(n: &Network) {
     println!(
@@ -75,15 +118,16 @@ fn disclosure(n: &Network) {
         n.symbol
     );
 }
-fn price_only(n: &Network) -> String {
-    match mnyawa_chains::Client::new().and_then(|c| c.price(n)) {
-        Ok((quote, time)) => format!("{}  ${} USD · {}", n.symbol, quote.display(), age(time)),
-        Err(e) => format!("{} price unavailable · {e}", n.symbol),
-    }
+fn watch_networks() -> impl Iterator<Item = (usize, &'static Network)> {
+    // Keep existing network numbers stable for piped input.
+    NETWORKS.iter().enumerate().filter(|(_, n)| n.enabled())
 }
+
 fn import(p: &mut Profile) -> Result<Option<usize>> {
-    println!("\nOnly enter a public address. Never enter recovery words or private keys.");
-    for (i, n) in NETWORKS.iter().enumerate() {
+    println!(
+        "\nMain / Watch Only · Only enter a public address. Never enter recovery words or private keys."
+    );
+    for (i, n) in watch_networks() {
         println!("{:2}. {} ({})  {}", i + 1, n.name, n.symbol, n.scope());
     }
     loop {
@@ -91,21 +135,14 @@ fn import(p: &mut Profile) -> Result<Option<usize>> {
         if choice.is_empty() {
             return Ok(None);
         }
-        let Some(n) = index(&choice).and_then(|i| NETWORKS.get(i)).or_else(|| {
-            NETWORKS.iter().find(|n| {
-                n.slug.eq_ignore_ascii_case(&choice) || n.name.eq_ignore_ascii_case(&choice)
-            })
+        let Some((_, n)) = watch_networks().find(|(i, n)| {
+            index(&choice) == Some(*i)
+                || n.slug.eq_ignore_ascii_case(&choice)
+                || n.name.eq_ignore_ascii_case(&choice)
         }) else {
             println!("Select one of the listed networks.");
             continue;
         };
-        if !n.enabled() {
-            println!("{} Quote via {}.", n.scope(), n.price_host());
-            if prompt("Fetch USD price? [y/N]")?.eq_ignore_ascii_case("y") {
-                println!("{}", price_only(n));
-            }
-            continue;
-        }
         loop {
             let address = prompt("Public address (Enter to cancel):")?;
             if address.is_empty() {
@@ -157,16 +194,18 @@ fn run() -> Result<()> {
                 _ => continue,
             }
         } else {
-            println!("\nPortfolio · Last saved snapshots · USD");
+            println!("\n{}", portfolio_total(&p));
             for (i, a) in p.accounts().iter().enumerate() {
                 show(i, a)
             }
-            match prompt("\n[i] Import watch-only address   [r] Refresh   [Enter] Quit")?
-                .to_lowercase()
-                .as_str()
+            match prompt(
+                "\n[i] Import watch-only address   [r] Refresh   [d] Delete account   [Enter] Quit",
+            )?
+            .to_lowercase()
+            .as_str()
             {
                 "i" => import(&mut p)?,
-                "r" => {
+                action @ ("r" | "d") => {
                     let i = if p.accounts().len() == 1 {
                         0
                     } else {
@@ -175,13 +214,18 @@ fn run() -> Result<()> {
                         };
                         i
                     };
-                    let Some(a) = p.accounts().get(i) else {
+                    if i >= p.accounts().len() {
                         continue;
-                    };
-                    disclosure(a.chain());
-                    prompt("Fetch balance and USD price? [y/N]")?
-                        .eq_ignore_ascii_case("y")
-                        .then_some(i)
+                    }
+                    if action == "d" {
+                        println!("{}", deletion_summary(&p, i)?);
+                        if prompt("Delete account? [y/N]")?.eq_ignore_ascii_case("y") {
+                            p.delete_account(i)?;
+                            println!("Account deleted.");
+                        }
+                        continue;
+                    }
+                    Some(i)
                 }
                 "" | "q" => break,
                 _ => continue,

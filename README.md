@@ -41,13 +41,11 @@ The experimental browser profile is unencrypted and separate from the terminal w
 
 Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive terminal this opens the full-screen Ratatui interface. The first build may download dependencies.
 
-1. Press **Enter** on **Import watch-only address**. Type a network name or ticker to filter, move with **↑/↓**, and press **Enter** to select.
+1. Press **Enter** on **Create wallet**. Name the group and wallet or accept **Main** and **Watch Only**. Confirm the **Watch Only** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save and request the native balance and USD price, or **s** to save offline. The portfolio shows the last successful readings and their ages.
 
-For an XMR quote, select **Monero** in the network list and press **y**. This performs a one-time price lookup without importing or saving an address.
-
-On later launches the portfolio opens offline. Use **i** to add an address or **r** to refresh an account. Press **Esc** to go back or **q** on the home screen to quit. Use a terminal at least 50 columns wide and 21 rows tall. Piped input or output uses line prompts.
+On later launches the portfolio opens offline. Press **g** to switch groups or **e** to rename the current group. Press **n** for a new wallet, **w** to switch wallets or **i** to add an address to the current wallet. Use **↑/↓** for accounts and **←/→** for networks sharing an EVM address. **Total Portfolio** combines cached USD values across all wallets. The table hides addresses and shows each network’s balance, unit price and USD balance. Press **r** to refresh the selected network immediately. Press **d** to review account deletion across all listed networks in this wallet. Confirm with **y**. Press **Esc** to go back or **q** on the home screen to quit. Use a terminal at least 50 columns wide and 21 rows tall. Piped input or output uses line prompts and imports into **Main / Watch Only**.
 
 Review the listed primary and backup providers before confirming. If the first lookup fails, the wallet can send the same public address to the listed balance backup. Price providers only receive asset requests. To diagnose connectivity using synthetic addresses, run `just providers` and see [provider checks](docs/TESTING.md).
 

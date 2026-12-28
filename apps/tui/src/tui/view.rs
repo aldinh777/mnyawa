@@ -1,13 +1,16 @@
-use super::{App, Profile, Screen};
+use super::{App, NAME_LIMIT, Profile, Screen, WATCH_ONLY, destinations};
 use ratatui::{
     Frame,
     layout::{Constraint::*, Layout, Rect},
     style::{Color, Stylize},
-    text::Line,
-    widgets::{Block, List, ListState, Paragraph, Wrap},
+    text::{Line, Text},
+    widgets::{
+        Block, Borders, Cell, List, ListState, Padding, Paragraph, Row, Table, TableState, Wrap,
+    },
 };
 
 const INK: Color = Color::Rgb(23, 22, 25);
+const PANEL: Color = Color::Rgb(48, 45, 50);
 const RICE: Color = Color::Rgb(255, 245, 230);
 const EMBER: Color = Color::Rgb(255, 88, 45);
 const MANGO: Color = Color::Rgb(255, 181, 41);
@@ -27,6 +30,73 @@ fn list(f: &mut Frame, area: Rect, items: Vec<String>, index: usize) {
         &mut ListState::default().with_selected(Some(index)),
     );
 }
+fn number(value: String, width: usize) -> Text<'static> {
+    let lines = value
+        .as_bytes()
+        .chunks(width)
+        .map(|part| Line::from(std::str::from_utf8(part).expect("ASCII decimal").to_owned()))
+        .collect::<Vec<_>>();
+    Text::from(lines).right_aligned()
+}
+
+fn portfolio(f: &mut Frame, area: Rect, p: &Profile, indices: &[usize], selected: usize) {
+    let available = area.width;
+    let network = (available - 41).clamp(7, 20);
+    let numeric = available - network - 9;
+    let balance = (numeric - 2) / 3;
+    let price = balance;
+    let usd = numeric - balance - price;
+    let widths = vec![
+        Length(network),
+        Length(5),
+        Length(balance),
+        Length(price),
+        Length(usd),
+    ];
+    let header = vec![
+        Cell::from("Network"),
+        Cell::from("Asset"),
+        Cell::from(Line::from("Balance").right_aligned()),
+        Cell::from(Line::from("Price USD").right_aligned()),
+        Cell::from(Line::from("USD Balance").right_aligned()),
+    ];
+    let rows = indices.iter().map(|&i| {
+        let a = &p.accounts()[i];
+        let n = a.chain();
+        let amount = number(
+            a.balance()
+                .map_or_else(|| "-".into(), |(v, _)| crate::compact_balance(&v)),
+            balance.into(),
+        );
+        let value = number(a.usd_balance().unwrap_or_else(|| "-".into()), usd.into());
+        let quote = number(
+            a.price()
+                .map_or_else(|| "-".into(), |(v, _)| format!("${v}")),
+            price.into(),
+        );
+        let height = amount.height().max(quote.height()).max(value.height());
+        let name = if n.name.len() > network as usize {
+            n.slug
+        } else {
+            n.name
+        };
+        let cells = vec![
+            Cell::from(name),
+            Cell::from(n.symbol),
+            Cell::from(amount),
+            Cell::from(quote),
+            Cell::from(value),
+        ];
+        Row::new(cells).height(height as u16)
+    });
+    let table = Table::new(rows, widths)
+        .header(Row::new(header).fg(MUTED).bold())
+        .row_highlight_style(ratatui::style::Style::default().bg(MANGO).fg(INK).bold());
+    let mut state =
+        TableState::default().with_selected(indices.iter().position(|&i| i == selected));
+    f.render_stateful_widget(table, area, &mut state);
+}
+
 impl App {
     pub(super) fn draw(&self, f: &mut Frame, p: &Profile) {
         let area = f.area();
@@ -39,9 +109,25 @@ impl App {
             return;
         }
         let width = area.width.min(92);
-        let pane = Rect::new((area.width - width) / 2 + 2, 1, width - 4, area.height - 2);
-        let [head, body, status, keys] =
-            Layout::vertical([Length(2), Min(0), Length(3), Length(2)]).areas(pane);
+        let mut pane = Rect::new((area.width - width) / 2 + 2, 1, width - 4, area.height - 2);
+        let status_height = if self.screen == Screen::Home && !p.accounts().is_empty() {
+            pane = Rect::new(area.x + 2, area.y + 1, area.width - 4, area.height - 1);
+            1
+        } else {
+            3
+        };
+        let header_height = if pane.height == 20 && status_height == 1 {
+            1
+        } else {
+            2
+        };
+        let [head, body, status, keys] = Layout::vertical([
+            Length(header_height),
+            Min(0),
+            Length(status_height),
+            Length(2),
+        ])
+        .areas(pane);
         f.render_widget(
             Line::from(vec![
                 " Mnyala Wallet ".fg(INK).bg(EMBER).bold(),
@@ -66,76 +152,200 @@ impl App {
                     tag,
                 );
                 f.render_widget(
-                    Line::from("  ›  Import watch-only address  ".bg(MANGO).fg(INK).bold())
-                        .centered(),
+                    Line::from("  ›  Create wallet  ".bg(MANGO).fg(INK).bold()).centered(),
                     action,
                 );
-                f.render_widget(Paragraph::new("Track a public address on this device.\nNo private keys or recovery words needed.").centered().fg(MUTED),detail);
-                "Enter  Import     q  Quit"
+                f.render_widget(
+                    Paragraph::new("Default group · Main\nImport watch-only address with i.")
+                        .centered()
+                        .fg(MUTED),
+                    detail,
+                );
+                "Enter  Create    i  Quick import    q  Quit"
             }
             Screen::Home => {
+                let (members, pos, network) = self.selection(p);
+                let (group, wallet) = self.location(p);
+                let total = crate::portfolio_total(p);
+                let inner_width = usize::from(body.width - 3);
+                let mut summary = vec![Line::from(vec![
+                    group.fg(MUTED),
+                    "  /  ".fg(EMBER),
+                    wallet.fg(RICE).bold(),
+                ])];
+                if total.len() > inner_width
+                    && let Some((amount, partial)) = total.split_once("  Partial")
+                {
+                    summary.push(Line::from(amount).fg(MANGO).bold());
+                    summary.push(Line::from(format!("Partial{partial}")).fg(MUTED));
+                } else {
+                    summary.push(Line::from(total.as_str()).fg(MANGO).bold());
+                }
+                let content_height = summary
+                    .iter()
+                    .map(|line| line.width().div_ceil(inner_width) as u16)
+                    .sum::<u16>();
+                let pad = u16::from(body.height >= content_height + 16);
+                let panel = Block::default()
+                    .bg(PANEL)
+                    .borders(Borders::LEFT)
+                    .border_style(EMBER)
+                    .padding(Padding::new(1, 1, pad, pad));
                 let [title, rows, info] =
-                    Layout::vertical([Length(2), Min(1), Length(8)]).areas(body);
-                let all = p.accounts();
+                    Layout::vertical([Length(content_height + 2 * pad), Min(2), Length(7)])
+                        .areas(body);
                 f.render_widget(
-                    Line::from(format!(
-                        "Portfolio   {}/{}    ·    USD",
-                        self.account + 1,
-                        all.len()
-                    ))
-                    .bold(),
+                    Line::from(format!("Account {}/{}", pos + 1, members.len()).fg(MUTED))
+                        .right_aligned(),
+                    head,
+                );
+                f.render_widget(
+                    Paragraph::new(summary)
+                        .block(panel)
+                        .wrap(Wrap { trim: false }),
                     title,
                 );
-                let items = all
-                    .iter()
-                    .map(|a| {
-                        let addr = a.address();
-                        let label = if addr.len() > 12 {
-                            format!("{}…{}", &addr[..6], &addr[addr.len() - 4..])
-                        } else {
-                            addr.to_string()
-                        };
-                        format!("{:<20} {:<5} {label}", a.chain().name, a.chain().symbol)
-                    })
-                    .collect();
-                list(f, rows, items, self.account);
-                let a = &all[self.account];
+                let indices: Vec<_> = members.iter().flatten().copied().collect();
+                portfolio(f, rows, p, &indices, self.account);
+                let a = &p.accounts()[self.account];
                 let n = a.chain();
-                let balance = a
+                let balance_age = a
                     .balance()
-                    .map(|(v, t)| format!("{v} {} ({})", n.symbol, crate::age(t)))
-                    .unwrap_or("Unavailable".into());
-                let price = a
-                    .price()
-                    .map(|(v, t)| format!("${v} ({})", crate::age(t)))
-                    .unwrap_or("Unavailable".into());
-                let value = a
-                    .value()
-                    .map(|v| format!("${v}"))
-                    .unwrap_or("Unavailable".into());
+                    .map_or_else(|| "—".into(), |(_, t)| crate::age(t));
+                let price_age = a.price().map_or_else(|| "—".into(), |(_, t)| crate::age(t));
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::raw(""),
+                        if members[pos].len() > 1 {
+                            Line::from(format!(
+                                "← →  {}/{}   {} · {}",
+                                network + 1,
+                                members[pos].len(),
+                                n.name,
+                                n.symbol
+                            ))
+                            .bold()
+                        } else {
+                            Line::from(format!("{} · {}", n.name, n.account_type())).bold()
+                        },
                         Line::from(n.scope()).fg(MUTED),
-                        Line::raw(format!("Balance   {balance}")),
-                        Line::raw(format!("Price     {price}")),
-                        Line::from(format!("Value     {value}")).bold().fg(MANGO),
+                        Line::raw(format!("Balance {balance_age} · Price {price_age}")),
+                        Line::from(format!("Address → {}", n.balance_hosts())).fg(MUTED),
+                        Line::from(format!("{} price → {}", n.symbol, n.price_host())).fg(MUTED),
                     ])
                     .wrap(Wrap { trim: false }),
                     info,
                 );
-                "↑↓  Select    i  Import    r  Refresh    q  Quit"
+                "g Groups  e Edit group  w Wallets  n New\n↑↓  i Add  r Refresh  d Delete account  q Quit"
+            }
+            Screen::Wallets | Screen::Groups => {
+                let groups = self.screen == Screen::Groups;
+                let [title, rows] = Layout::vertical([Length(2), Min(1)]).areas(body);
+                f.render_widget(
+                    Line::from(if groups {
+                        "Switch group"
+                    } else {
+                        "Group  /  Wallet"
+                    })
+                    .bold(),
+                    title,
+                );
+                list(
+                    f,
+                    rows,
+                    destinations(p, groups)
+                        .into_iter()
+                        .map(|((g, w), _)| {
+                            if groups {
+                                g.to_owned()
+                            } else {
+                                format!("{g}  /  {w}")
+                            }
+                        })
+                        .collect(),
+                    self.cursor,
+                );
+                "↑↓ Select    Enter Open    Esc Back"
+            }
+            Screen::RenameGroup => {
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from("Rename group").bold(),
+                        Line::from(format!("Current group · {}", self.location(p).0)).fg(MUTED),
+                        Line::raw(""),
+                        Line::raw("New group name"),
+                        Line::from(format!("{}▏", self.group)).fg(MANGO),
+                        Line::from(format!(
+                            "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
+                        ))
+                        .fg(MUTED),
+                        Line::raw(""),
+                        Line::raw("Applies to every wallet in this group."),
+                    ])
+                    .wrap(Wrap { trim: false }),
+                    body,
+                );
+                "Enter Save    Ctrl+U Clear    Esc Cancel"
+            }
+            Screen::Group | Screen::Wallet => {
+                let group = self.screen == Screen::Group;
+                let (label, text, default) = if group {
+                    ("Group name", &self.group, self.location(p).0)
+                } else {
+                    ("Wallet name", &self.wallet, WATCH_ONLY)
+                };
+                let context = if group {
+                    "Use an existing group or name a new one.".to_string()
+                } else {
+                    format!("Group · {}", self.group)
+                };
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from("Create wallet").bold(),
+                        Line::from(context).fg(MUTED),
+                        Line::raw(""),
+                        Line::raw(label),
+                        Line::from(format!("{text}▏")).fg(MANGO),
+                        Line::raw(format!("Leave blank for {default}")),
+                        Line::raw(""),
+                        Line::from(format!(
+                            "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
+                        ))
+                        .fg(MUTED),
+                        Line::from("Use a local label. Never enter secrets.").fg(MUTED),
+                    ])
+                    .wrap(Wrap { trim: false }),
+                    body,
+                );
+                "Enter Continue    Ctrl+U Clear    Esc Back"
+            }
+            Screen::Source => {
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from(format!("{}  /  {}", self.group, self.wallet)).bold(),
+                        Line::raw(""),
+                        Line::raw("Wallet source"),
+                        Line::from(" › Watch Only ".bg(MANGO).fg(INK).bold()),
+                        Line::from("   Seed Phrase     Unavailable").fg(MUTED),
+                        Line::from("   Private Key     Unavailable").fg(MUTED),
+                        Line::raw(""),
+                        Line::raw("Only public addresses are supported."),
+                        Line::raw("Save the first account to create the wallet."),
+                    ])
+                    .wrap(Wrap { trim: false }),
+                    body,
+                );
+                "Enter Choose network    Esc Back"
             }
             Screen::Networks => {
                 let results = self.results();
                 let [title, search, rows, scope] =
                     Layout::vertical([Length(2), Length(2), Min(1), Length(2)]).areas(body);
                 f.render_widget(
-                    Line::from(format!(
-                        "01   Choose network   ·   {} results",
-                        results.len()
-                    ))
-                    .bold(),
+                    Paragraph::new(vec![
+                        Line::from(format!("{}  /  {}", self.group, self.wallet)).fg(MUTED),
+                        Line::from(format!("Choose network   ·   {} results", results.len()))
+                            .bold(),
+                    ]),
                     title,
                 );
                 let start = self.filter.len().saturating_sub(search.width as usize - 11);
@@ -145,14 +355,7 @@ impl App {
                 );
                 let items = results
                     .iter()
-                    .map(|n| {
-                        format!(
-                            "{:<20} {} {}",
-                            n.name,
-                            n.symbol,
-                            if n.enabled() { "" } else { "· price only" }
-                        )
-                    })
+                    .map(|n| format!("{:<20} {}", n.name, n.symbol))
                     .collect();
                 list(f, rows, items, self.network);
                 let text = results
@@ -164,28 +367,12 @@ impl App {
                 );
                 "Type to filter    ↑↓  Select    Enter  Choose    Esc  Back"
             }
-            Screen::Price => {
-                let n = self.selected();
-                f.render_widget(
-                    Paragraph::new(vec![
-                        Line::from(format!("{} · {} / USD", n.name, n.symbol)).bold(),
-                        Line::raw(""),
-                        Line::raw(n.scope()),
-                        Line::raw("No wallet address or keys are requested."),
-                        Line::raw(""),
-                        Line::from("USD quote providers").fg(MUTED),
-                        Line::raw(n.price_host()),
-                    ])
-                    .wrap(Wrap { trim: false }),
-                    body,
-                );
-                "y  Fetch price    Esc  Back"
-            }
             Screen::Address => {
                 let n = self.selected();
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from(format!("02   {} · {}", n.name, n.symbol)).bold(),
+                        Line::from(format!("{} · {}", n.name, n.symbol)).bold(),
+                        Line::from(n.account_type()).fg(MANGO),
                         Line::from(n.scope()).fg(MUTED),
                         Line::raw(""),
                         Line::raw("Public address"),
@@ -198,24 +385,24 @@ impl App {
                 );
                 "Enter  Review    Ctrl+U  Clear    Esc  Back"
             }
-            Screen::Review | Screen::Refresh => {
-                let import = self.screen == Screen::Review;
-                let (n, address) = if import {
-                    (self.selected(), self.address.as_str())
-                } else {
-                    let a = &p.accounts()[self.account];
-                    (a.chain(), a.address())
-                };
-                let title = if import {
-                    "03   Confirm import"
-                } else {
-                    "Confirm refresh"
-                };
+            Screen::Delete => {
+                let [heading, details] = Layout::vertical([Length(1), Min(1)]).areas(body);
+                f.render_widget(
+                    Line::from("Delete watch-only account?").fg(EMBER).bold(),
+                    heading,
+                );
+                let summary = crate::deletion_summary(p, self.account).expect("selected account");
+                f.render_widget(Paragraph::new(summary).wrap(Wrap { trim: true }), details);
+                "y Delete account    Esc / Enter Cancel"
+            }
+            Screen::Review => {
+                let n = self.selected();
+                let (group, wallet) = (&self.group, &self.wallet);
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from(format!("{title} · {}", n.name)).bold(),
-                        Line::from(address).fg(MANGO),
-                        Line::raw(""),
+                        Line::from(format!("{group}  /  {wallet}")).fg(MUTED),
+                        Line::from(format!("Confirm import · {}", n.name)).bold(),
+                        Line::from(self.address.as_str()).fg(MANGO),
                         Line::from("Public address sent to").fg(MUTED),
                         Line::raw(n.balance_hosts()),
                         Line::from(format!("{} price only", n.symbol)).fg(MUTED),
@@ -224,11 +411,7 @@ impl App {
                     .wrap(Wrap { trim: false }),
                     body,
                 );
-                if import {
-                    "y  Save & fetch    s  Save offline    Esc  Back"
-                } else {
-                    "y  Fetch balance & price    Esc  Cancel"
-                }
+                "y  Save & fetch    s  Save offline    Esc  Back"
             }
         };
         f.render_widget(

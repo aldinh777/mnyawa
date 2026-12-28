@@ -4,7 +4,7 @@ mod provider;
 use Kind::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use provider::Client;
-pub use provider::{Quote, valuation};
+pub use provider::{Quote, total_usd, usd_balance, valuation};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -43,6 +43,20 @@ pub struct Network {
 }
 
 impl Network {
+    pub fn is_evm(&self) -> bool {
+        matches!(self.kind, Evm(_))
+    }
+
+    pub fn account_type(&self) -> &'static str {
+        match self.kind {
+            Bitcoin | Blake | Zcash | Kaspa | Cardano | Doge => "HD · single address",
+            Evm(_) => "EVM",
+            Private => "Privacy",
+            Stark | Ton => "Smart contract",
+            _ => "Persistent",
+        }
+    }
+
     pub fn scope(&self) -> &'static str {
         match self.kind {
             Private => "Price only. Public addresses cannot reveal XMR balances.",

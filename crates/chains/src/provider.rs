@@ -232,9 +232,43 @@ fn quote(v: &Value) -> Result<Quote> {
     }
     Ok(Quote(n))
 }
-pub fn valuation(amount: AtomicAmount, decimals: u8, q: &Quote) -> String {
+fn cent_ratio(amount: AtomicAmount, decimals: u8, q: &Quote) -> (BigUint, BigUint) {
     let divisor = BigUint::from(10u8).pow(u32::from(decimals) + 10);
-    let cents = (BigUint::from(amount.0) * q.0 + &divisor / 2u8) / divisor;
+    (BigUint::from(amount.0) * q.0, divisor)
+}
+
+pub fn usd_balance(amount: AtomicAmount, decimals: u8, q: &Quote) -> String {
+    format_usd(cent_ratio(amount, decimals, q))
+}
+
+/// Align powers of ten before adding, then round the portfolio once.
+pub fn total_usd(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> Option<String> {
+    holdings
+        .map(|(amount, decimals, price)| cent_ratio(amount, decimals, &price))
+        .reduce(|(sum, scale), (value, divisor)| {
+            if scale < divisor {
+                (sum * (&divisor / scale) + value, divisor)
+            } else {
+                (sum + value * (&scale / divisor), scale)
+            }
+        })
+        .map(format_usd)
+}
+
+fn format_usd((numerator, divisor): (BigUint, BigUint)) -> String {
+    if numerator != BigUint::default() && numerator < divisor {
+        return "<$0.01".into();
+    }
+    format!("${}", format_cents(numerator, divisor))
+}
+
+pub fn valuation(amount: AtomicAmount, decimals: u8, q: &Quote) -> String {
+    let (numerator, divisor) = cent_ratio(amount, decimals, q);
+    format_cents(numerator, divisor)
+}
+
+fn format_cents(numerator: BigUint, divisor: BigUint) -> String {
+    let cents = (numerator + &divisor / 2u8) / divisor;
     let mut digits = format!("{cents:03}");
     digits.insert(digits.len() - 2, '.');
     digits

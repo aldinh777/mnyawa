@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Wallet flows](FLOWS.md) · [Acceptance tests](TESTING.md)
 
-**Terminal watch-only status.** 30 targets have experimental public address adapters. Monero supports one-time USD quotes only. The [offline fixtures](../crates/chains/src/fixtures.rs) exercise each enabled adapter with synthetic data. See the provider audit below for observed coverage. No sending, token discovery or transaction history support is implied.
+**Terminal watch-only status.** 30 targets have experimental public address adapters. The [terminal selector](../apps/tui/src/main.rs) excludes Monero because it lacks a public address balance lookup. The [offline fixtures](../crates/chains/src/fixtures.rs) exercise each enabled adapter with synthetic data. See the provider audit below for observed coverage. No sending, token discovery or transaction history support is implied.
 
 **Browser watch-only status.** The WASM build exposes the same 30 balance targets and 31 price targets. [Synthetic browser checks](../apps/browser/test.mjs) cover the registry, Bitcoin fallback, EVM chain checks and XMR quote scope. Live browser compatibility remains unverified. Native availability does not establish cross-origin access. A blocked request can use only a listed backup, with no proxy.
 
@@ -69,6 +69,8 @@ Keep the five ETH balances separate by network. Likewise, track HYPE on Hyperliq
 
 In the [wallet structure](../README.md#wallet-structure), the wallet source determines what information is available. The account type describes how addresses relate to holdings. The balance lookup method depends on both. For example, a single Bitcoin address lets you watch that address alone, even if it came from a wallet with thousands of addresses.
 
+The [terminal tests](../apps/tui/src/tui/mod.rs) verify that Ethereum and Base entries with the same address share an account within a wallet and refresh in separate network rows. HD networks still track one public address per entry. [Offline valuation tests](../crates/chains/src/fixtures.rs) cover zero, sub-cent balances and full-precision amounts below the terminal display threshold.
+
 These five types describe the planned design across all 31 targets. They can overlap. An EVM account can also come from a hierarchical deterministic (HD) wallet.
 
 | Account type | Portfolio targets | How to track holdings |
@@ -87,7 +89,7 @@ Bitcoin’s four common single-key formats are legacy, nested SegWit, native Seg
 
 For Bitcoin recovery, [BIP44](https://bips.dev/44/) stops external address discovery after 20 consecutive unused addresses. A batch of 16 is a possible request size, independent of that stopping rule. A previously used address with zero balance still counts as used. Include change when totaling unspent outputs. Treat failed lookups as unknown and mark incomplete totals. [Kaspa](https://kaspa.aspectron.org/wallets/primitives/derivations.html) and [Cardano](https://cips.cardano.org/cip/CIP-1852) also distinguish receiving and change branches. Check their recovery rules separately.
 
-[Monero view-only recovery](https://www.getmonero.org/resources/user-guides/view_only.html) needs a private view key and public spend key. Scanning from a suitable restore height finds incoming payments. Without up-to-date key images, spent outputs can inflate the balance. [Shielded Zcash](https://zcash.github.io/librustzcash/rustdoc/latest/zcash_client_backend/data_api/index.html) has its own scanning rules. Current clients support transparent Zcash addresses and Monero price quotes only.
+[Monero view-only recovery](https://www.getmonero.org/resources/user-guides/view_only.html) needs a private view key and public spend key. Scanning from a suitable restore height finds incoming payments. Without up-to-date key images, spent outputs can inflate the balance. [Shielded Zcash](https://zcash.github.io/librustzcash/rustdoc/latest/zcash_client_backend/data_api/index.html) has its own scanning rules. Both clients support transparent Zcash addresses. Only the browser offers Monero price quotes in the UI.
 
 Discovery is a proposal. Keep it separate from refreshing known balances and importing transactions. Never start it during onboarding, sync or background refresh. Any future discovery action must explain which addresses providers could link and require explicit user consent. Keep private viewing material local.
 

@@ -1,5 +1,5 @@
 mod view;
-use crate::{NETWORKS, Network, Profile, Result};
+use crate::{Network, Profile, Result, watch_networks};
 use crossterm::{
     event::{
         self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode as Key, KeyEventKind,
@@ -7,23 +7,33 @@ use crossterm::{
     },
     execute,
 };
+use mnyawa_wallet::watch::{MAIN, NAME_LIMIT, WATCH_ONLY, valid_name};
 use std::{io, time::Duration};
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
 enum Screen {
     #[default]
     Home,
+    Wallets,
+    Groups,
+    RenameGroup,
+    Group,
+    Wallet,
+    Source,
     Networks,
     Address,
     Review,
-    Refresh,
-    Price,
+    Delete,
 }
 
 #[derive(Default)]
 struct App {
     screen: Screen,
     account: usize,
+    cursor: usize,
+    group: String,
+    wallet: String,
+    creating: bool,
     network: usize,
     filter: String,
     address: String,
@@ -33,15 +43,37 @@ enum Action {
     Stay,
     Exit,
     Fetch,
-    Quote,
+}
+
+fn destinations(p: &Profile, groups_only: bool) -> Vec<((&str, &str), usize)> {
+    let mut locations = std::collections::BTreeMap::new();
+    for (i, account) in p.accounts().iter().enumerate() {
+        locations.entry(account.location()).or_insert(i);
+    }
+    let mut entries: Vec<_> = locations.into_iter().collect();
+    if groups_only {
+        entries.dedup_by_key(|((group, _), _)| *group);
+    }
+    entries
 }
 
 impl App {
+    fn location<'a>(&self, p: &'a Profile) -> (&'a str, &'a str) {
+        p.accounts()
+            .get(self.account)
+            .map_or((MAIN, WATCH_ONLY), |a| a.location())
+    }
+
+    fn selection(&self, p: &Profile) -> (Vec<Vec<usize>>, usize, usize) {
+        let rows = p.wallet_rows(self.location(p));
+        let row = rows.iter().position(|r| r.contains(&self.account)).unwrap();
+        let network = rows[row].iter().position(|&i| i == self.account).unwrap();
+        (rows, row, network)
+    }
+
     fn results(&self) -> Vec<&'static Network> {
         let query = self.filter.to_ascii_lowercase();
-        NETWORKS
-            .iter()
-            .enumerate()
+        watch_networks()
             .filter(|(i, n)| {
                 (i + 1).to_string() == query
                     || [n.name, n.slug, n.symbol]
@@ -65,7 +97,13 @@ impl App {
             self.message = "Use a single line of text".into();
             return;
         }
+        let naming = matches!(
+            self.screen,
+            Screen::Group | Screen::Wallet | Screen::RenameGroup
+        );
         let target = match self.screen {
+            Screen::Group | Screen::RenameGroup => &mut self.group,
+            Screen::Wallet => &mut self.wallet,
             Screen::Networks => {
                 self.network = 0;
                 &mut self.filter
@@ -73,7 +111,7 @@ impl App {
             Screen::Address => &mut self.address,
             _ => return,
         };
-        if target.len() + s.len() <= 128 {
+        if target.len() + s.len() <= if naming { NAME_LIMIT } else { 128 } {
             target.push_str(s)
         } else {
             self.message = "Input too long".into()
@@ -85,11 +123,13 @@ impl App {
         if k == Key::Esc {
             match self.screen {
                 Screen::Home => return Action::Exit,
+                Screen::Wallet => self.screen = Screen::Group,
+                Screen::Source => self.screen = Screen::Wallet,
+                Screen::Networks if self.creating => self.screen = Screen::Source,
                 Screen::Address => {
                     self.address.clear();
                     self.screen = Screen::Networks
                 }
-                Screen::Price => self.screen = Screen::Networks,
                 Screen::Review => self.screen = Screen::Address,
                 _ => self.home(),
             }
@@ -98,25 +138,126 @@ impl App {
         match self.screen {
             Screen::Home => match k {
                 Key::Char('q') => return Action::Exit,
-                Key::Char('i' | '1') => self.screen = Screen::Networks,
-                Key::Enter if count == 0 => self.screen = Screen::Networks,
-                Key::Up => self.account = self.account.saturating_sub(1),
-                Key::Down if self.account + 1 < count => self.account += 1,
-                Key::Char('r') | Key::Enter if count > 0 => self.screen = Screen::Refresh,
+                Key::Char('n') | Key::Enter if count == 0 || k == Key::Char('n') => {
+                    self.creating = true;
+                    self.screen = Screen::Group;
+                }
+                Key::Char('e') if count > 0 => {
+                    self.group = self.location(p).0.into();
+                    self.screen = Screen::RenameGroup;
+                }
+                Key::Char(c @ ('w' | 'g')) if count > 0 => {
+                    let groups = c == 'g';
+                    let current = self.location(p);
+                    self.cursor = destinations(p, groups)
+                        .iter()
+                        .position(|(loc, _)| {
+                            if groups {
+                                loc.0 == current.0
+                            } else {
+                                *loc == current
+                            }
+                        })
+                        .unwrap_or(0);
+                    self.screen = if groups {
+                        Screen::Groups
+                    } else {
+                        Screen::Wallets
+                    };
+                }
+                Key::Char('i' | '1') => {
+                    let (group, wallet) = self.location(p);
+                    self.group = group.into();
+                    self.wallet = wallet.into();
+                    self.screen = Screen::Networks;
+                }
+                Key::Up | Key::Down | Key::Left | Key::Right if count > 0 => {
+                    let (rows, row, network) = self.selection(p);
+                    self.account = match k {
+                        Key::Up if row > 0 => rows[row - 1][0],
+                        Key::Down if row + 1 < rows.len() => rows[row + 1][0],
+                        Key::Left if network > 0 => rows[row][network - 1],
+                        Key::Right if network + 1 < rows[row].len() => rows[row][network + 1],
+                        _ => self.account,
+                    };
+                }
+                Key::Char('d') | Key::Delete if count > 0 => self.screen = Screen::Delete,
+                Key::Char('r') if count > 0 => return Action::Fetch,
                 _ => {}
             },
+            Screen::Wallets | Screen::Groups => {
+                let groups = self.screen == Screen::Groups;
+                let entries = destinations(p, groups);
+                match k {
+                    Key::Up => self.cursor = self.cursor.saturating_sub(1),
+                    Key::Down if self.cursor + 1 < entries.len() => self.cursor += 1,
+                    Key::Enter => {
+                        let (location, index) = entries[self.cursor];
+                        if !groups || location.0 != self.location(p).0 {
+                            self.account = index;
+                        }
+                        self.home();
+                    }
+                    _ => {}
+                }
+            }
+            Screen::RenameGroup => match k {
+                Key::Backspace => {
+                    self.group.pop();
+                }
+                Key::Char(c) => self.input(&c.to_string()),
+                Key::Enter => {
+                    let old = self.location(p).0.to_owned();
+                    match p.rename_group(&old, &self.group) {
+                        Ok(()) => self.home(),
+                        Err(error) => self.message = error.into(),
+                    }
+                }
+                _ => {}
+            },
+            Screen::Group | Screen::Wallet => {
+                let group = self.screen == Screen::Group;
+                let default_group = self.location(p).0;
+                let name = if group {
+                    &mut self.group
+                } else {
+                    &mut self.wallet
+                };
+                match k {
+                    Key::Backspace => {
+                        name.pop();
+                    }
+                    Key::Char(c) => self.input(&c.to_string()),
+                    Key::Enter => {
+                        if name.is_empty() {
+                            *name = if group { default_group } else { WATCH_ONLY }.into();
+                        }
+                        if !valid_name(name) {
+                            self.message = "Use letters, numbers, spaces, dots, - or _. Remove spaces at the ends.".into();
+                        } else if group {
+                            self.screen = Screen::Wallet;
+                        } else if p
+                            .accounts()
+                            .iter()
+                            .any(|a| a.location() == (&self.group, &self.wallet))
+                        {
+                            self.message = "Wallet already exists. Choose another name or use i to add an account.".into();
+                        } else {
+                            self.screen = Screen::Source;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Screen::Source => {
+                if k == Key::Enter {
+                    self.screen = Screen::Networks;
+                }
+            }
             Screen::Networks => match k {
                 Key::Up => self.network = self.network.saturating_sub(1),
                 Key::Down if self.network + 1 < self.results().len() => self.network += 1,
-                Key::Enter => {
-                    if let Some(n) = self.results().get(self.network) {
-                        if n.enabled() {
-                            self.screen = Screen::Address
-                        } else {
-                            self.screen = Screen::Price
-                        }
-                    }
-                }
+                Key::Enter if self.network < self.results().len() => self.screen = Screen::Address,
                 Key::Backspace => {
                     self.filter.pop();
                     self.network = 0
@@ -124,11 +265,6 @@ impl App {
                 Key::Char(c) => self.input(&c.to_string()),
                 _ => {}
             },
-            Screen::Price => {
-                if k == Key::Char('y') {
-                    return Action::Quote;
-                }
-            }
             Screen::Address => match k {
                 Key::Enter => {
                     if self.selected().validate(&self.address) {
@@ -145,7 +281,12 @@ impl App {
             },
             Screen::Review => {
                 if let Key::Char(c @ ('y' | 's')) = k {
-                    match p.import(self.selected(), self.address.clone()) {
+                    match p.import_into(
+                        self.selected(),
+                        self.address.clone(),
+                        &self.group,
+                        &self.wallet,
+                    ) {
                         Ok(i) => {
                             self.account = i;
                             self.home();
@@ -158,12 +299,25 @@ impl App {
                     }
                 }
             }
-            Screen::Refresh => {
-                if k == Key::Char('y') {
-                    self.home();
-                    return Action::Fetch;
+            Screen::Delete => match k {
+                Key::Char('n') | Key::Enter => self.home(),
+                Key::Char('y') => {
+                    let (group, wallet) = self.location(p);
+                    let location = (group.to_owned(), wallet.to_owned());
+                    let (_, row, _) = self.selection(p);
+                    match p.delete_account(self.account) {
+                        Ok(()) => {
+                            let rows = p.wallet_rows((&location.0, &location.1));
+                            self.account =
+                                rows.get(row).or_else(|| rows.last()).map_or(0, |r| r[0]);
+                            self.home();
+                            self.message = "Account deleted from this device".into();
+                        }
+                        Err(e) => self.message = e.into(),
+                    }
                 }
-            }
+                _ => {}
+            },
         }
         Action::Stay
     }
@@ -198,6 +352,12 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile) -> io::Result<
             match key.code {
                 Key::Char('c') => break,
                 Key::Char('u') => {
+                    if matches!(app.screen, Screen::Group | Screen::RenameGroup) {
+                        app.group.clear();
+                    }
+                    if app.screen == Screen::Wallet {
+                        app.wallet.clear();
+                    }
                     if app.screen == Screen::Address {
                         app.address.clear();
                     }
@@ -220,11 +380,6 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile) -> io::Result<
         match app.key(key.code, p) {
             Action::Stay => {}
             Action::Exit => break,
-            Action::Quote => {
-                app.message = "Fetching USD price…".into();
-                t.draw(|f| app.draw(f, p))?;
-                app.message = crate::price_only(app.selected());
-            }
             Action::Fetch => {
                 app.message = "Fetching balance and USD price…".into();
                 t.draw(|f| app.draw(f, p))?;
@@ -242,6 +397,7 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NETWORKS;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn render(app: &App, profile: &Profile, w: u16, h: u16) -> String {
@@ -257,12 +413,38 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_import_and_refresh_confirmation() {
+    fn portfolio_panel_has_its_own_background_and_preserves_logo_colors() {
+        use ratatui::style::Color;
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        p.import(near, "sample-fixture.near".into()).unwrap();
+        for width in [50, 80, 130] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 21)).unwrap();
+            terminal.draw(|f| App::default().draw(f, &p)).unwrap();
+            let logo = &terminal.backend().buffer()[(3, 1)];
+            assert_eq!(logo.symbol(), "M");
+            assert_eq!(logo.fg, Color::Rgb(23, 22, 25));
+            assert_eq!(logo.bg, Color::Rgb(255, 88, 45));
+            let buffer = terminal.backend().buffer();
+            let panel = buffer[(4, 2)].bg;
+            assert_ne!(panel, buffer[(0, 2)].bg);
+            assert_eq!(buffer[(4, 2)].symbol(), "M");
+            assert_eq!(buffer[(4, 3)].symbol(), "T");
+            assert_eq!(buffer[(4, 3)].bg, panel);
+            assert_eq!(buffer[(width - 3, 3)].bg, panel);
+        }
+    }
+
+    #[test]
+    fn keyboard_import_and_direct_refresh() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
         assert!(render(&app, &p, 80, 24).contains("Import watch-only address"));
-        app.key(Key::Enter, &mut p);
+        for _ in 0..4 {
+            app.key(Key::Enter, &mut p);
+        }
         app.input("near");
         app.key(Key::Enter, &mut p);
         app.input("invalid input");
@@ -279,13 +461,209 @@ mod tests {
         assert!(matches!(app.key(Key::Char('s'), &mut p), Action::Stay));
         assert_eq!(p.accounts().len(), 1);
         let home = render(&app, &p, 80, 24);
-        assert!(home.contains("Portfolio") && !home.contains("sample-fixture.near"));
-        app.key(Key::Char('r'), &mut p);
-        assert_eq!(app.screen, Screen::Refresh);
-        app.key(Key::Esc, &mut p);
+        assert!(home.contains("Total Portfolio  Unavailable") && !home.contains("sample"));
+        assert!(home.contains("rpc.mainnet.near.org") && home.contains("coins.llama.fi"));
+        assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
+        assert!(matches!(app.key(Key::Char('r'), &mut p), Action::Fetch));
         assert_eq!(app.screen, Screen::Home);
-        app.key(Key::Char('r'), &mut p);
-        assert!(matches!(app.key(Key::Char('y'), &mut p), Action::Fetch));
+    }
+
+    #[test]
+    fn table_shows_cached_amounts_prices_and_missing_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = br#"{"version":1,"accounts":[{"network":"near","address":"first-fixture.near","balance":{"value":"1250000000000000000000000","time":10},"price":{"value":"2500000000000","time":20}},{"network":"near","address":"second-fixture.near","balance":{"value":"0","time":10}},{"network":"near","address":"third-fixture.near","balance":{"value":"123456789012345678901234","time":10}}]}"#;
+        std::fs::write(dir.path().join("watch.json"), old).unwrap();
+        let p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        for width in [50, 80, 130] {
+            let screen = render(&app, &p, width, 24);
+            assert!(
+                screen.contains("Total Portfolio  $3.13 USD")
+                    && screen.contains("Partial, 2 missing")
+            );
+            assert!(
+                !screen.contains("first-")
+                    && !screen.contains("second")
+                    && !screen.contains("…near")
+            );
+            let chars = screen.chars().collect::<Vec<_>>();
+            let lines = chars
+                .chunks(width as usize)
+                .map(|line| line.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            assert!(lines[0].trim().is_empty());
+            assert!(lines[1].contains("Mnyala Wallet"));
+            assert!(lines.iter().any(|line| line.starts_with("  Network")
+                && line.contains("Price USD")
+                && line.ends_with("USD Balance  ")));
+            assert!(lines.iter().any(|line| line.contains("1.25")
+                && line.contains("$2.50")
+                && line.ends_with("$3.13  ")));
+            assert!(lines.iter().any(|line| {
+                line.contains("NEAR")
+                    && line
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .ends_with(&["0", "-", "-"])
+            }));
+        }
+        app.account = 2;
+        let narrow = render(&app, &p, 50, 21);
+        assert!(narrow.contains("0.1234") && !narrow.contains("0.12345"));
+    }
+
+    #[test]
+    fn balance_display_thresholds() {
+        for (units, expected) in [
+            ("0.000000", "0"),
+            ("0.00009999", "<0.0001"),
+            ("0.00010000", "0.0001"),
+            ("123.456789", "123.4567"),
+            ("100.000001", "100"),
+            ("10", "10"),
+        ] {
+            assert_eq!(crate::compact_balance(units), expected);
+        }
+    }
+
+    #[test]
+    fn switch_and_rename_groups_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        for (i, (group, wallet)) in [("Main", "First"), ("Main", "Other"), ("Travel", "First")]
+            .into_iter()
+            .enumerate()
+        {
+            p.import_into(near, format!("sample-{i}.near"), group, wallet)
+                .unwrap();
+        }
+        let mut app = App::default();
+        let home = render(&app, &p, 50, 21);
+        assert!(
+            home.contains("g Groups") && home.contains("e Edit group") && home.contains("q Quit")
+        );
+        app.key(Key::Char('g'), &mut p);
+        let picker = render(&app, &p, 50, 21);
+        assert_eq!(picker.matches("Main").count(), 1);
+        app.key(Key::Down, &mut p);
+        app.key(Key::Enter, &mut p);
+        assert_eq!(app.location(&p), ("Travel", "First"));
+        app.key(Key::Char('e'), &mut p);
+        app.input("s");
+        app.key(Key::Esc, &mut p);
+        assert_eq!(app.location(&p).0, "Travel");
+        app.key(Key::Char('g'), &mut p);
+        app.key(Key::Up, &mut p);
+        app.key(Key::Enter, &mut p);
+        app.key(Key::Char('e'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Main▏"));
+        app.input("land");
+        assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
+        assert_eq!(app.location(&p).0, "Mainland");
+        drop(p);
+        let p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.accounts()[1].location(), ("Mainland", "Other"));
+        assert_eq!(p.accounts()[2].location(), ("Travel", "First"));
+    }
+
+    #[test]
+    fn named_wallet_creation_switching_and_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Enter, &mut p);
+        app.input("bad/name");
+        app.key(Key::Enter, &mut p);
+        assert_eq!(app.screen, Screen::Group);
+        app.key(Key::Esc, &mut p);
+        assert!(!dir.path().join("watch.json").exists());
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        p.import(near, "first-fixture.near".into()).unwrap();
+        app.key(Key::Char('n'), &mut p);
+        app.input("Savings");
+        app.key(Key::Enter, &mut p);
+        app.input("Travel");
+        app.key(Key::Enter, &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Seed Phrase     Unavailable"));
+        app.key(Key::Enter, &mut p);
+        app.input("near");
+        app.key(Key::Enter, &mut p);
+        app.input("second-fixture.near");
+        app.key(Key::Enter, &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Savings  /  Travel"));
+        assert!(matches!(app.key(Key::Char('s'), &mut p), Action::Stay));
+        assert_eq!(p.accounts()[1].location(), ("Savings", "Travel"));
+        app.key(Key::Char('i'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Savings  /  Travel"));
+        app.key(Key::Esc, &mut p);
+        app.key(Key::Char('w'), &mut p);
+        let picker = render(&app, &p, 50, 21);
+        assert!(picker.contains("Main  /  Watch Only") && picker.contains("Savings  /  Travel"));
+        app.key(Key::Up, &mut p);
+        app.key(Key::Enter, &mut p);
+        assert_eq!(app.account, 0);
+        assert!(render(&app, &p, 50, 21).contains("Account 1/1"));
+    }
+
+    #[test]
+    fn evm_network_selection_keeps_refresh_scoped_to_one_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        for slug in ["eth", "near", "base"] {
+            let n = NETWORKS.iter().find(|n| n.slug == slug).unwrap();
+            let address = if slug == "near" {
+                "short.near".into()
+            } else {
+                format!("0x{}", "ab".repeat(20))
+            };
+            p.import(n, address).unwrap();
+        }
+        let home = render(&app, &p, 50, 21);
+        assert!(home.contains("Ethereum") && home.contains("Base") && home.contains("Account 1/2"));
+        assert!(!home.contains("short.near"));
+        app.key(Key::Right, &mut p);
+        let selected = render(&app, &p, 50, 21);
+        assert!(selected.contains("2/2   Base") && selected.contains("mainnet.base.org"));
+        assert!(matches!(app.key(Key::Char('r'), &mut p), Action::Fetch));
+        assert_eq!(app.account, 2);
+        app.key(Key::Down, &mut p);
+        assert_eq!(app.account, 1);
+    }
+
+    #[test]
+    fn delete_requires_confirmation_and_returns_to_welcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        let address = format!("0x{}", "ab".repeat(20));
+        for n in NETWORKS.iter().filter(|n| n.is_evm()) {
+            p.import(n, address.clone()).unwrap();
+        }
+        assert!(render(&app, &p, 50, 21).contains("d Delete account"));
+        let before = std::fs::read(dir.path().join("watch.json")).unwrap();
+        for cancel in [Key::Esc, Key::Enter, Key::Char('n')] {
+            app.key(Key::Char('d'), &mut p);
+            let screen = render(&app, &p, 50, 21);
+            assert!(
+                screen.contains("Ethereum")
+                    && screen.contains("Base")
+                    && screen.contains("X Layer")
+            );
+            assert!(screen.contains("Funds stay on-chain.") && !screen.contains(&address));
+            app.key(cancel, &mut p);
+            assert_eq!(app.screen, Screen::Home);
+            assert_eq!(
+                std::fs::read(dir.path().join("watch.json")).unwrap(),
+                before
+            );
+        }
+        app.key(Key::Delete, &mut p);
+        assert!(matches!(app.key(Key::Char('y'), &mut p), Action::Stay));
+        assert!(render(&app, &p, 50, 21).contains("Create wallet"));
+        drop(p);
+        assert!(Profile::open(dir.path()).unwrap().accounts().is_empty());
     }
 
     #[test]
@@ -293,16 +671,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
-        app.key(Key::Enter, &mut p);
+        app.key(Key::Char('i'), &mut p);
         app.key(Key::Down, &mut p);
         app.key(Key::Enter, &mut p);
-        assert_eq!(app.screen, Screen::Price);
-        let screen = render(&app, &p, 80, 24);
-        assert!(screen.contains("Monero") && screen.contains("coins.llama.fi"));
-        assert!(matches!(app.key(Key::Char('y'), &mut p), Action::Quote));
+        assert_eq!(app.screen, Screen::Address);
+        assert_eq!(app.selected().slug, "eth");
         assert!(p.accounts().is_empty());
         app.key(Key::Esc, &mut p);
         assert_eq!(app.screen, Screen::Networks);
+        for query in ["monero", "xmr"] {
+            app.input(query);
+            assert!(app.results().is_empty());
+            app.key(Key::Enter, &mut p);
+            assert_eq!(app.screen, Screen::Networks);
+            app.filter.clear();
+        }
         for _ in 0..32 {
             app.key(Key::Down, &mut p);
         }
