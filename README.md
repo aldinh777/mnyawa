@@ -31,9 +31,11 @@ rustup target add wasm32-unknown-unknown
 just browser
 ```
 
-Open [Mnyala on localhost](http://127.0.0.1:4173). Pick a network, enter a **public address** and review the providers. **Save offline** keeps the address local. **Save and fetch** requests its balance and a USD quote. Monero offers a price lookup only.
+Open [Mnyala on localhost](http://127.0.0.1:4173). Name the group and wallet or keep **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save offline** keeps the address local. **Save and fetch** requests its balance and a USD quote. For a price-only Monero lookup, open **Help**.
 
-The browser opens saved holdings without contacting providers. Use the refresh button beside a holding to update it. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
+Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a group, **New wallet** to create a wallet or **Add account** to watch another address or network. **Total Portfolio** covers all wallets. The holdings list shows the selected wallet. Open a holding to see its address and exact balance.
+
+The browser opens saved holdings without contacting providers. Check **Refresh providers** before using a row’s refresh button. It requests that network’s balance and price immediately. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
 The experimental browser profile is unencrypted and separate from the terminal wallet. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
 

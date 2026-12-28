@@ -1,6 +1,6 @@
 mod tui;
 use mnyawa_chains::{NETWORKS, Network};
-use mnyawa_wallet::watch::{Account, Profile};
+use mnyawa_wallet::watch::{Account, Profile, compact_balance};
 use std::io::IsTerminal;
 use std::{
     io::{self, Write},
@@ -69,19 +69,6 @@ fn deletion_summary(p: &Profile, index: usize) -> Result<String> {
         "{group}  /  {wallet}\n{}\n\n{networks}\n\nRemove this address and saved balances from this device for every network shown.{last}\nFunds stay on-chain.",
         masked_address(a.address())
     ))
-}
-fn compact_balance(units: &str) -> String {
-    let Some((whole, fraction)) = units.split_once('.') else {
-        return units.into();
-    };
-    let digits = fraction[..fraction.len().min(4)].trim_end_matches('0');
-    if !digits.is_empty() {
-        format!("{whole}.{digits}")
-    } else if whole == "0" && fraction.bytes().any(|b| b != b'0') {
-        "<0.0001".into()
-    } else {
-        whole.into()
-    }
 }
 fn portfolio_total(p: &Profile) -> String {
     let (value, missing) = p.portfolio_usd();

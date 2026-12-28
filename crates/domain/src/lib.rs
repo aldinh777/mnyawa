@@ -39,6 +39,33 @@ impl fmt::Display for NetworkId {
     }
 }
 
+pub const MAIN: &str = "Main";
+pub const WATCH_ONLY: &str = "Watch Only";
+pub const NAME_LIMIT: usize = 18;
+
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= NAME_LIMIT
+        && name.trim() == name
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
+}
+
+pub fn compact_balance(units: &str) -> String {
+    let Some((whole, fraction)) = units.split_once('.') else {
+        return units.into();
+    };
+    let digits = fraction[..fraction.len().min(4)].trim_end_matches('0');
+    if !digits.is_empty() {
+        format!("{whole}.{digits}")
+    } else if whole == "0" && fraction.bytes().any(|b| b != b'0') {
+        "<0.0001".into()
+    } else {
+        whole.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

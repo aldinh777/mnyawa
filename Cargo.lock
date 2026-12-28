@@ -936,7 +936,6 @@ version = "0.1.0"
 dependencies = [
  "mnyawa-chains",
  "mnyawa-domain",
- "num-bigint",
  "serde_json",
 ]
 

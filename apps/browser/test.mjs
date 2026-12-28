@@ -25,7 +25,7 @@ test('bundled script matches the policy and the module loads offline', () => {
 
 test('network identity, locally validated imports and duplicates', () => {
   const account = core('review', { ...item, accounts: [] });
-  assert.deepEqual(account, item);
+  assert.deepEqual(account, { ...item, group: 'Main', wallet: 'Watch Only' });
   assert.throws(() => core('review', { ...item, address: 'bad', accounts: [] }), /public address/);
   assert.throws(() => core('review', { ...item, accounts: [account] }), /Already watching/);
   assert.equal(core('review', { ...item, network: 'eth', accounts: [account] }).network, 'eth');
@@ -67,13 +67,13 @@ test('exact quantities, quote privacy and partial portfolio after reload', async
     { ...item, network: 'eth' },
   ];
   const p = bridge(wasm)('portfolio', { accounts });
-  assert.equal(p.total, '18.75');
+  assert.equal(p.total, '$18.75');
   assert.equal(p.priced, 1);
   assert.equal(p.rows[0].balance, '1.500000000000000001');
   assert.equal(p.rows[1].balance, null);
   assert.equal(
     core('portfolio', { accounts: [{ ...item, price, balance: { units: '0', time: now } }] }).total,
-    '0.00',
+    '$0.00',
   );
 });
 
@@ -162,4 +162,66 @@ test('storage refuses denied access and stale writes from another tab', async ()
     if (previous === undefined) delete globalThis.indexedDB;
     else globalThis.indexedDB = previous;
   }
+});
+
+test('legacy browser entries migrate in memory and shared EVM accounts stay scoped to their wallet', () => {
+  const saved = [
+    { ...item, balance: { units: '123', time: now } },
+    { ...item, network: 'eth' },
+    { ...item, network: 'arb', wallet: 'Another', group: 'Main' },
+    { ...item, network: 'op', wallet: 'Watch Only', group: 'Travel' },
+  ];
+  const accounts = core('load', { accounts: saved });
+  assert.equal(saved[0].group, undefined);
+  assert.deepEqual(accounts[0], { ...saved[0], group: 'Main', wallet: 'Watch Only' });
+  assert.deepEqual(
+    core('portfolio', { accounts }).rows.map((r) => r.account),
+    [0, 0, 2, 3],
+  );
+  assert.throws(() => core('load', { accounts: [{ ...item, group: 'bad/name', wallet: 'Test' }] }));
+  assert.throws(() => core('load', { accounts: [{ ...item, wallet: 'Test' }] }));
+  assert.throws(
+    () =>
+      core('review', {
+        accounts,
+        network: 'near',
+        address: 'test-fixture.near',
+        creating: true,
+        group: 'Main',
+        wallet: 'Another',
+      }),
+    /already exists/,
+  );
+  assert.throws(
+    () => core('rename', { accounts, group: 'Main', newGroup: 'Travel' }),
+    /already exists/,
+  );
+  const renamed = core('rename', { accounts, group: 'Main', newGroup: 'Savings' });
+  assert.deepEqual(
+    renamed.map((r) => r.group),
+    ['Savings', 'Savings', 'Savings', 'Travel'],
+  );
+  assert.deepEqual(renamed[0].balance, saved[0].balance);
+  assert.throws(() => core('remove', { accounts, index: 10 }), /Unknown account/);
+  assert.deepEqual(core('remove', { accounts: renamed, index: 1 }), renamed.slice(2));
+});
+
+test('full amounts contribute before rounding and exact zero differs from missing', () => {
+  const small = {
+    ...item,
+    balance: { units: '40000000000', time: now },
+    price: { units: '100000000000000000', time: now },
+  };
+  const accounts = [
+    small,
+    { ...small, network: 'eth' },
+    { ...small, network: 'arb' },
+    { ...item, network: 'op' },
+  ];
+  const p = core('portfolio', { accounts });
+  assert.equal(p.rows[0].compact, '<0.0001');
+  assert.equal(p.rows[0].value, '<$0.01');
+  assert.equal(p.priced, 3);
+  assert.equal(p.total, '$0.01');
+  assert.equal(p.rows[3].value, null);
 });

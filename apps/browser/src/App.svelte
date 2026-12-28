@@ -7,6 +7,8 @@
 
   let { core } = $props();
   const networks = untrack(() => core('networks'));
+  const watchNetworks = networks.filter((n) => n.watch);
+  const monero = networks.find((n) => n.slug === 'xmr');
   const chain = (slug) => networks.find((n) => n.slug === slug);
   let accounts = $state.raw([]),
     stage = $state('add'),
@@ -32,25 +34,48 @@
     details,
     heading = $state(),
     store;
+  let group = $state('Main'),
+    wallet = $state('Watch Only');
+  let creating = $state(true),
+    draftGroup = $state('Main'),
+    draftWallet = $state('Watch Only');
+  let newGroup = $state(''),
+    renameDialog,
+    renameInput,
+    groupMenu = $state(),
+    walletMenu = $state(),
+    renameError = $state('');
+  const groups = $derived([...new Set(accounts.map((a) => a.group))].sort());
+  const walletsFor = (name) =>
+    [...new Set(accounts.filter((a) => a.group === name).map((a) => a.wallet))].sort();
   let portfolio = $derived(core('portfolio', { accounts }));
-  let holdings = $derived(
+  let walletRows = $derived(
     portfolio.rows
       .map((row, i) => ({ ...row, i }))
-      .filter((row) => {
-        const n = chain(row.network);
-        return [n.name, n.symbol].some((label) =>
-          label.toLowerCase().includes(filter.trim().toLowerCase()),
-        );
-      }),
+      .filter((row) => row.group === group && row.wallet === wallet)
+      .sort((a, b) => a.account - b.account),
+  );
+  let accountNumbers = $derived([...new Set(walletRows.map((r) => r.account))]);
+  let affected = $derived(
+    index < 0 ? [] : walletRows.filter((r) => r.account === portfolio.rows[index]?.account),
+  );
+  let holdings = $derived(
+    walletRows.filter((row) => {
+      const n = chain(row.network);
+      return [n.name, n.symbol].some((label) =>
+        label.toLowerCase().includes(filter.trim().toLowerCase()),
+      );
+    }),
   );
   let matches = $derived(
-    networks.filter((n) =>
+    watchNetworks.filter((n) =>
       [n.name, n.symbol, n.slug].some((s) => s.toLowerCase().includes(query.trim().toLowerCase())),
     ),
   );
   const money = (s) => {
     if (s == null) return 'Unavailable';
-    const [whole, fraction] = s.split('.');
+    if (s.startsWith('<')) return s;
+    const [whole, fraction] = s.replace(/^\$/, '').split('.');
     return '$' + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + fraction;
   };
   function quantity(balance) {
@@ -74,7 +99,6 @@
   const colors = {
     btc: '#e57904',
     eth: '#5367ce',
-    xmr: '#ec6419',
     xbt: '#b25300',
     sol: '#4635a8',
     trx: '#c23434',
@@ -100,8 +124,8 @@
       try {
         store = await storage();
         const saved = await store();
-        core('portfolio', { accounts: saved });
-        accounts = saved;
+        accounts = core('load', { accounts: saved });
+        if (accounts.length) selectWallet(accounts[0].group, accounts[0].wallet);
         stage = accounts.length ? 'list' : 'add';
         ready = true;
       } catch {
@@ -118,21 +142,108 @@
   async function navigate(next) {
     stage = next;
     notice = '';
-    quote = '';
     await tick();
     heading?.focus();
+  }
+  function selectWallet(g, w) {
+    group = g;
+    wallet = w;
+    filter = '';
+    notice = '';
+  }
+  function shortcut(event) {
+    if (
+      stage !== 'list' ||
+      busy ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.target.closest('input, textarea, dialog, [contenteditable]')
+    )
+      return;
+    if (event.target.closest('select') && !['g', 'w', 'e'].includes(event.key)) return;
+    switch (event.key) {
+      case 'g':
+        groupMenu.focus();
+        break;
+      case 'w':
+        walletMenu.focus();
+        break;
+      case 'e':
+        editGroup();
+        break;
+      case 'n':
+        startAdd(true);
+        break;
+      case 'i':
+        startAdd(false);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+  function startAdd(create) {
+    creating = create;
+    draftGroup = group;
+    draftWallet = create ? '' : wallet;
+    address = '';
+    index = -1;
+    selected = watchNetworks[0];
+    navigate('add');
+  }
+  function reviewedAccount() {
+    return core('review', {
+      network: selected.slug,
+      address,
+      accounts,
+      creating,
+      group: draftGroup.trim(),
+      wallet: draftWallet.trim(),
+    });
+  }
+  function editGroup() {
+    newGroup = group;
+    renameError = '';
+    renameDialog.showModal();
+    renameInput.select();
+  }
+  async function rename(event) {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    try {
+      const name = newGroup.trim();
+      await save(core('rename', { accounts, group, newGroup: name }));
+      selectWallet(name, wallet);
+      renameDialog.close();
+    } catch (e) {
+      renameError = e.message;
+    } finally {
+      busy = false;
+    }
   }
   function home() {
     index = -1;
     address = '';
     filter = '';
+    if (!accounts.length) {
+      group = draftGroup = 'Main';
+      wallet = draftWallet = 'Watch Only';
+      creating = true;
+    } else if (!accounts.some((a) => a.group === group && a.wallet === wallet)) {
+      const next = accounts.find((a) => a.group === group) ?? accounts[0];
+      selectWallet(next.group, next.wallet);
+    }
     navigate(accounts.length ? 'list' : 'add');
   }
   function choose(n) {
     selected = n;
     address = '';
     notice = '';
-    quote = '';
     dialog.close();
   }
   async function picker() {
@@ -154,17 +265,19 @@
     if (!ready || busy || !selected.watch) return;
     try {
       address = address.trim();
-      core('review', { network: selected.slug, address, accounts });
+      reviewedAccount();
       navigate('review');
     } catch (e) {
       notice = e.message;
     }
   }
   function edit(i, action) {
+    if (busy) return;
     index = i;
     selected = chain(accounts[i].network);
     address = accounts[i].address;
-    navigate(action);
+    if (action === 'refresh') refresh(true);
+    else navigate(action);
   }
   async function save(next) {
     core('portfolio', { accounts: next });
@@ -175,11 +288,13 @@
     busy = true;
     notice = '';
     try {
+      const fromList = stage === 'list';
       let i = index;
       if (i === -1) {
-        const item = core('review', { network: selected.slug, address, accounts });
+        const item = reviewedAccount();
         i = accounts.length;
         await save([...accounts, item]);
+        selectWallet(item.group, item.wallet);
         index = i;
       }
       let failed = [];
@@ -194,7 +309,11 @@
         }
         if (failed.length < 2) await save(accounts.map((a, j) => (i === j ? item : a)));
       }
-      home();
+      if (fromList) {
+        index = -1;
+        address = '';
+        if (!failed.length) notice = selected.name + ' updated.';
+      } else home();
       if (failed.length)
         notice =
           'Could not update ' +
@@ -211,7 +330,7 @@
   async function remove() {
     busy = true;
     try {
-      await save(accounts.filter((_, j) => j !== index));
+      await save(core('remove', { accounts, index }));
       home();
     } catch (e) {
       notice = e.message;
@@ -224,14 +343,16 @@
     notice = '';
     quote = '';
     try {
-      quote = money((await lookup(core, 'price', { network: selected.slug })).display);
+      quote = money((await lookup(core, 'price', { network: monero.slug })).display);
     } catch {
-      notice = 'Price unavailable. The provider may be offline or blocking browser requests.';
+      quote = 'Price unavailable. The provider may be offline or blocking browser requests.';
     } finally {
       busy = false;
     }
   }
 </script>
+
+<svelte:window onkeydown={shortcut} />
 
 {#snippet coin(n)}
   <span class="coin" style:background={colors[n.slug] || '#363439'} aria-hidden="true">
@@ -288,32 +409,37 @@
         >
           <Icon name={dark ? 'sun' : 'moon'} />
         </button>
-        <button class="icon" aria-label="Help" onclick={() => help.showModal()}>
+        <button class="icon" disabled={busy} aria-label="Help" onclick={() => help.showModal()}>
           <Icon name="help" />
         </button>
       </div>
     </header>
     <section>
       {#if stage === 'list'}
-        <div class="row heading">
+        <div class="row heading portfolio-title">
           <h1 tabindex="-1" bind:this={heading}>Portfolio</h1>
-          <button
-            class="primary small"
-            onclick={() => {
-              address = '';
-              index = -1;
-              selected = networks[0];
-              navigate('add');
-            }}
-          >
-            <Icon name="plus" /> Add address
-          </button>
+          <div class="row actions">
+            <button
+              class="small outline"
+              aria-keyshortcuts="n"
+              title="New wallet (n)"
+              disabled={busy}
+              onclick={() => startAdd(true)}>New wallet</button
+            >
+            <button
+              class="primary small"
+              aria-keyshortcuts="i"
+              title="Add account (i)"
+              disabled={busy}
+              onclick={() => startAdd(false)}
+            >
+              <Icon name="plus" /> Add account
+            </button>
+          </div>
         </div>
         <div class="summary">
           <div class="row">
-            <span>
-              {portfolio.priced === accounts.length ? 'Portfolio value' : 'Partial value'} · USD
-            </span>
+            <span>Total Portfolio · USD · All wallets</span>
             <button
               class="icon mask"
               aria-label={hidden ? 'Show balances' : 'Hide balances'}
@@ -324,10 +450,50 @@
             </button>
           </div>
           <strong>{hidden ? '••••••' : money(portfolio.total)}</strong>
-          <span>
-            {portfolio.priced} of {accounts.length}
-            {accounts.length === 1 ? 'address' : 'addresses'} priced · Saved readings
-          </span>
+          <span
+            >{portfolio.priced === accounts.length
+              ? 'Saved readings'
+              : portfolio.priced
+                ? 'Partial total'
+                : 'No readings yet'} · {portfolio.priced}
+            of {accounts.length} holdings priced</span
+          >
+          <div class="selectors">
+            <label
+              >Group
+              <select
+                disabled={busy}
+                bind:this={groupMenu}
+                aria-keyshortcuts="g"
+                title="Switch group (g)"
+                value={group}
+                onchange={(e) =>
+                  selectWallet(e.currentTarget.value, walletsFor(e.currentTarget.value)[0])}
+              >
+                {#each groups as g}<option value={g}>{g}</option>{/each}
+              </select>
+            </label>
+            <button
+              class="rename"
+              aria-keyshortcuts="e"
+              title="Edit group (e)"
+              disabled={busy}
+              onclick={editGroup}>Edit group</button
+            >
+            <label
+              >Wallet
+              <select
+                disabled={busy}
+                bind:this={walletMenu}
+                aria-keyshortcuts="w"
+                title="Switch wallet (w)"
+                value={wallet}
+                onchange={(e) => selectWallet(group, e.currentTarget.value)}
+              >
+                {#each walletsFor(group) as w}<option value={w}>{w}</option>{/each}
+              </select>
+            </label>
+          </div>
         </div>
         <div class="row heading holdings">
           <h2>Holdings</h2>
@@ -340,18 +506,29 @@
             />
           </div>
         </div>
+        <details class="providers">
+          <summary>Refresh providers</summary>
+          <p class="minor">
+            Refresh sends the public address to the balance provider and only the asset to the price
+            provider. Backups may be used on failure.
+          </p>
+          {#each [...new Set(walletRows.map((r) => r.network))] as slug}
+            <b>{chain(slug).name}</b>{@render sources(chain(slug))}
+          {/each}
+        </details>
         {#each holdings as row}
           {@const i = row.i}
           {@const n = chain(row.network)}
           <article>
-            <button class="identity" title="View details" onclick={() => showDetails(i)}>
+            <button
+              class="identity"
+              disabled={busy}
+              title="View details"
+              onclick={() => showDetails(i)}
+            >
               {@render coin(n)}<span>
                 <b>{n.name}</b><small>
-                  {hidden
-                    ? '••••••'
-                    : row.address.length > 18
-                      ? row.address.slice(0, 8) + '…' + row.address.slice(-6)
-                      : row.address}
+                  Account {accountNumbers.indexOf(row.account) + 1} · {n.kind}
                 </small>
               </span>
             </button>
@@ -361,27 +538,34 @@
                   ? '••••••'
                   : row.balance === null
                     ? 'Unavailable'
-                    : quantity(row.balance) + ' ' + n.symbol}
+                    : row.compact + ' ' + n.symbol}
               </b><small>Balance · {stamp(accounts[i].balance?.time)}</small>
             </div>
             <div>
-              <b>{hidden ? '••••••' : money(row.value)}</b><small>
-                Price {money(row.price)} · {stamp(accounts[i].price?.time)}
-              </small>
+              <b>{money(row.price)}</b><small>Unit price · {stamp(accounts[i].price?.time)}</small>
+            </div>
+            <div class="usd">
+              <b>{hidden ? '••••••' : money(row.value)}</b><small>USD balance</small>
             </div>
             <div class="row">
               <button
                 class="icon"
                 aria-label={'Refresh ' + n.name}
-                title="Refresh"
-                onclick={() => edit(i, 'review')}
+                title={'Refresh now · Address to ' +
+                  n.balanceHosts +
+                  ' · Price via ' +
+                  n.priceHosts}
+                disabled={busy || !online}
+                class:updating={busy && index === i}
+                onclick={() => edit(i, 'refresh')}
               >
                 <Icon name="refresh" />
               </button>
               <button
                 class="icon"
-                aria-label={'Remove ' + n.name}
-                title="Remove"
+                aria-label={'Delete account for ' + n.name}
+                title="Delete account"
+                disabled={busy}
                 onclick={() => edit(i, 'remove')}
               >
                 <Icon name="trash" />
@@ -399,15 +583,37 @@
         {#if accounts.length}<button class="link" disabled={busy} onclick={home}>
             <Icon name="back" /> Portfolio
           </button>{/if}
-        <h1 tabindex="-1" bind:this={heading}>
-          {selected.watch ? 'Import address' : 'Monero price'}
-        </h1>
+        <h1 tabindex="-1" bind:this={heading}>{creating ? 'Create wallet' : 'Add account'}</h1>
         <p>
-          {selected.watch
-            ? 'Track your balance and its USD value using a public wallet address.'
-            : 'Monero balances are private. You can check the XMR price without entering an address.'}
+          {creating ? 'Track a public address in a watch-only wallet.' : group + ' / ' + wallet}
         </p>
         <form onsubmit={review}>
+          {#if creating}
+            <div class="names">
+              <label
+                >Group name<input
+                  required
+                  maxlength="18"
+                  autocomplete="off"
+                  bind:value={draftGroup}
+                  list="groups"
+                /></label
+              >
+              <datalist id="groups"
+                >{#each groups as g}<option value={g}></option>{/each}</datalist
+              >
+              <label
+                >Wallet name<input
+                  required
+                  maxlength="18"
+                  autocomplete="off"
+                  placeholder="Wallet name"
+                  bind:value={draftWallet}
+                /></label
+              >
+            </div>
+            <small>Use an existing group or enter a new name.</small>
+          {/if}
           <span class="label" id="net-label">Network</span>
           <button
             type="button"
@@ -421,56 +627,47 @@
               {selected.symbol}
             </span><Icon name="down" />
           </button>
-          {#if selected.watch}
-            <label for="address">Public address</label>
-            <div class="entry">
-              <textarea
-                id="address"
-                bind:value={address}
-                oninput={() => (notice = '')}
-                onkeydown={(event) => {
-                  if (event.key === 'Enter' && !event.isComposing) review(event);
-                }}
-                rows="3"
-                placeholder={'Enter your ' + selected.name + ' address'}
-                spellcheck="false"
-                autocapitalize="off"
-                autocomplete="off"
-                required></textarea>
-              <button class="paste" type="button" onclick={paste}>
-                <Icon name="paste" size={15} /> Paste
-              </button>
-            </div>
-            <div class="hint">
-              <Icon name="shield" size={17} /> Never enter a private key or recovery phrase.
-            </div>
-            <button class="primary" disabled={!ready || busy}>
-              Review address <Icon name="arrow" />
+          <label for="address">Public address</label>
+          <div class="entry">
+            <textarea
+              id="address"
+              bind:value={address}
+              oninput={() => (notice = '')}
+              onkeydown={(event) => {
+                if (event.key === 'Enter' && !event.isComposing) review(event);
+              }}
+              rows="3"
+              placeholder={'Enter your ' + selected.name + ' address'}
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              required
+            ></textarea>
+            <button class="paste" type="button" onclick={paste}>
+              <Icon name="paste" size={15} /> Paste
             </button>
-          {:else}
-            {@render sources(selected)}
-            {#if quote}<h2 aria-live="polite">{quote} USD</h2>{/if}
-            <button class="primary" type="button" disabled={!online || busy} onclick={priceOnly}>
-              {busy ? 'Fetching…' : 'Fetch USD price'}
-              <Icon name="refresh" />
-            </button>
-          {/if}
+          </div>
+          <div class="hint">
+            <Icon name="shield" size={17} /> Never enter a private key or recovery phrase.
+          </div>
+          <button class="primary" disabled={!ready || busy}>
+            Review address <Icon name="arrow" />
+          </button>
         </form>
       {:else}
         <button
           class="link"
           disabled={busy}
-          onclick={() => (index === -1 ? navigate('add') : home())}
+          onclick={() => (stage === 'review' ? navigate('add') : home())}
         >
           <Icon name="back" /> Back
         </button>
         <h1 tabindex="-1" bind:this={heading}>
-          {stage === 'remove'
-            ? 'Remove address?'
-            : index === -1
-              ? 'Review address'
-              : 'Refresh address'}
+          {stage === 'remove' ? 'Delete account?' : 'Review address'}
         </h1>
+        <p>
+          {stage === 'remove' ? group : draftGroup} / {stage === 'remove' ? wallet : draftWallet}
+        </p>
         <div class="identity review">
           {@render coin(selected)}
           <div><b>{selected.name} · {selected.symbol}</b><small>{selected.scope}</small></div>
@@ -478,8 +675,11 @@
         <code>{address}</code>
         {#if stage === 'remove'}
           <p>
-            This removes the address and saved readings from this browser. Your funds and other
-            devices are unaffected.
+            Delete this account and saved readings from this browser for {affected
+              .map((r) => chain(r.network).name)
+              .join(', ')}.
+            {#if affected.length === walletRows.length}This wallet will also disappear.{/if}
+            Funds and other devices are unaffected.
           </p>
           <button class="primary" disabled={busy} onclick={remove}>Remove from browser</button>
         {:else}
@@ -489,16 +689,12 @@
             requested.
           </p>
           <button class="primary" disabled={busy || !online} onclick={() => refresh(true)}>
-            {busy ? 'Updating…' : index === -1 ? 'Save and fetch' : 'Refresh balance and price'}
+            {busy ? 'Updating…' : 'Save and fetch'}
             <Icon name="arrow" />
           </button>
-          {#if index === -1}<button
-              class="secondary"
-              disabled={busy || !ready}
-              onclick={() => refresh(false)}
-            >
-              Save offline
-            </button>{/if}
+          <button class="secondary" disabled={busy || !ready} onclick={() => refresh(false)}>
+            Save offline
+          </button>
         {/if}
       {/if}
       {#if storageError}<div class="notice" role="alert">{storageError}</div>{/if}
@@ -510,6 +706,32 @@
       <Icon name="shield" size={16} /> Saved only in this browser. Clearing site data removes your portfolio.
     </footer>
   </main>
+  <dialog
+    bind:this={renameDialog}
+    aria-label="Rename group"
+    oncancel={(e) => {
+      if (busy) e.preventDefault();
+    }}
+  >
+    <h2>Rename group</h2>
+    <p>This changes the group name for every wallet in {group}.</p>
+    <form onsubmit={rename}>
+      <label
+        >New group name<input
+          required
+          maxlength="18"
+          bind:this={renameInput}
+          bind:value={newGroup}
+          autocomplete="off"
+        /></label
+      >
+      {#if renameError}<p role="alert">{renameError}</p>{/if}
+      <button class="primary" disabled={busy}>Save name</button>
+      <button type="button" class="secondary" disabled={busy} onclick={() => renameDialog.close()}
+        >Cancel</button
+      >
+    </form>
+  </dialog>
   <dialog bind:this={dialog} aria-label="Choose a network">
     <div class="row heading">
       <h2>Choose network</h2>
@@ -531,7 +753,7 @@
     <div class="options">
       {#each matches as n (n.slug)}
         <button class="option" class:active={n.slug === selected.slug} onclick={() => choose(n)}>
-          {@render coin(n)}<span>{n.name}{n.watch ? '' : ' · Price only'}</span><small>
+          {@render coin(n)}<span>{n.name}</span><small>
             {n.symbol}
           </small>
         </button>
@@ -588,8 +810,18 @@
       from the terminal app. Private browsing or clearing site data can erase them.
     </p>
     <p>
-      Saving offline contacts no providers. Review the providers before each refresh. Some services
-      block direct requests from browsers.
+      Saving offline contacts no providers. Check Refresh providers before using the refresh button.
+      Some services block direct requests from browsers.
     </p>
+    <p>
+      Portfolio keys · G for group, W for wallet, E to rename the group, N for a new wallet and I to
+      add an account.
+    </p>
+    <h2 class="quote-title">Monero price</h2>
+    <p>Public addresses cannot reveal Monero balances. This lookup requests only the USD price.</p>
+    {@render sources(monero)}
+    <button class="secondary" disabled={busy || !online} onclick={priceOnly}>Fetch XMR price</button
+    >
+    <p aria-live="polite">{quote}</p>
   </dialog>
 </div>

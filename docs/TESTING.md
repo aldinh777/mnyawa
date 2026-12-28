@@ -8,9 +8,9 @@ Run `python3 scripts/check_docs.py` for documentation. It verifies required docu
 
 ## Browser watch-only checks
 
-Run `just browser-check` to test the bundled WebAssembly with synthetic responses, verify the script policy, simulate denied IndexedDB access and stale writes, and render the Svelte onboarding form and network picker. The storage test uses an in-memory double.
+Run `just browser-check` to test the bundled WebAssembly with synthetic responses, verify the script policy, simulate denied IndexedDB access and stale writes, and render the Svelte onboarding form and network picker. The storage test uses an in-memory double. WASM tests cover legacy labels, invalid names, group collisions, multi-network deletion, sub-cent values and exact totals.
 
-For interactive checks use `just browser` with a disposable browser profile and block external traffic. Check narrow and desktop layouts, both themes and keyboard navigation. Save a synthetic address offline, reload and confirm no provider requests. Try duplicate entry, search, masking, clipboard denial, refresh with blocked traffic and removal cancellation. Deny site storage in a fresh profile and confirm that editing the form cannot dismiss the warning or enable saving.
+For interactive checks use `just browser` with a disposable browser profile and block external traffic. Check narrow and desktop layouts, both themes and keyboard navigation. Save a synthetic address offline, reload and confirm no provider requests. Try duplicate entry, search, masking, clipboard denial, refresh with blocked traffic and removal cancellation. Switch groups and wallets. Rename a group, reload and confirm its wallets and cached readings survive. Check that deleting one shared EVM account leaves other wallets intact. Deny site storage in a fresh profile and confirm that editing the form cannot dismiss the warning or enable saving.
 
 ## Live provider checks
 

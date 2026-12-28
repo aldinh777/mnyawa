@@ -457,7 +457,7 @@ h2 + .primary {
 .summary:before {
   content: '';
   position: absolute;
-  inset: 18% 3% 18% auto;
+  inset: 12% 11% 44% auto;
   width: 20%;
   background: url('@mark@') center right/contain no-repeat;
   z-index: -1;
@@ -477,7 +477,7 @@ h2 + .primary {
 }
 article {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr auto;
+  grid-template-columns: 1.4fr 1fr 1fr 1fr auto;
   align-items: center;
   gap: 15px;
   padding: 22px 0;
@@ -556,7 +556,7 @@ article .row {
     padding: 22px;
   }
   .summary:before {
-    opacity: 0.4;
+    opacity: 0.2;
   }
   article {
     grid-template-columns: 1fr 1fr;
@@ -641,9 +641,147 @@ article > div {
     max-width: 80%;
   }
   article .identity {
-    width: calc(200% - 90px);
+    grid-column: 1 / -1;
+    margin-right: 85px;
   }
   article .row {
     justify-self: end;
+  }
+}
+
+.names,
+.selectors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.names label,
+.selectors label {
+  margin: 0;
+}
+form label input,
+.selectors select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: var(--field);
+  color: var(--ink);
+  padding: 11px 12px;
+  font-weight: 500;
+}
+.names + small {
+  margin: 9px 0 22px;
+}
+dialog form .primary {
+  margin-top: 16px;
+}
+.outline {
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+}
+.outline:hover {
+  background: var(--soft);
+}
+.summary strong {
+  color: var(--mnyala-mango);
+}
+.selectors {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  border-top: 1px solid #fff3;
+  align-items: end;
+  margin-top: 22px;
+  padding-top: 17px;
+}
+.selectors label {
+  min-width: 0;
+  color: #e1cec4;
+  font-size: 13px;
+}
+.selectors select {
+  font: 600 16px var(--mnyala-sans);
+  color: #fff5e6;
+  background: #ffffff12;
+  border-color: #fff3;
+  cursor: pointer;
+}
+.selectors option {
+  color: var(--ink);
+  background: var(--field);
+}
+.rename {
+  color: #fff5e6;
+  font-size: 13px;
+  min-height: 44px;
+  margin-right: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.providers {
+  margin: 12px 0;
+  font-size: 13px;
+  color: var(--sub);
+}
+.providers summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.providers p,
+.providers dl {
+  margin: 8px 0 14px;
+  max-width: none;
+}
+.quote-title {
+  margin-top: 28px;
+  font-size: 19px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .updating svg {
+    animation: turn 1s linear infinite;
+  }
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 700px) {
+  .portfolio-title {
+    flex-wrap: wrap;
+  }
+  .portfolio-title .actions {
+    gap: 8px;
+  }
+  .selectors {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+  .selectors label:last-child {
+    grid-column: 1/-1;
+  }
+  .rename {
+    margin: 0;
+  }
+  .summary strong {
+    max-width: 100%;
+  }
+  .summary:before {
+    display: none;
+  }
+  article .usd {
+    grid-column: 1/-1;
+    display: flex;
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  article .usd small {
+    flex: none;
+  }
+  .holdings .search {
+    min-width: 0;
   }
 }

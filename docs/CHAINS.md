@@ -4,7 +4,7 @@
 
 **Terminal watch-only status.** 30 targets have experimental public address adapters. The [terminal selector](../apps/tui/src/main.rs) excludes Monero because it lacks a public address balance lookup. The [offline fixtures](../crates/chains/src/fixtures.rs) exercise each enabled adapter with synthetic data. See the provider audit below for observed coverage. No sending, token discovery or transaction history support is implied.
 
-**Browser watch-only status.** The WASM build exposes the same 30 balance targets and 31 price targets. [Synthetic browser checks](../apps/browser/test.mjs) cover the registry, Bitcoin fallback, EVM chain checks and XMR quote scope. Live browser compatibility remains unverified. Native availability does not establish cross-origin access. A blocked request can use only a listed backup, with no proxy.
+**Browser watch-only status.** The WASM build exposes the same 30 balance targets and 31 price targets. [Synthetic browser checks](../apps/browser/test.mjs) cover the registry, Bitcoin fallback, EVM chain checks, grouped EVM accounts and XMR quote scope. The browser account picker lists 30 watchable networks. Monero price lookup lives in **Help**. Live browser compatibility remains unverified. Native availability does not establish cross-origin access. A blocked request can use only a listed backup, with no proxy.
 
 The [network registry](../crates/chains/src/lib.rs) records the provider, asset, precision and price identifier for each target. The [lookup implementation](../crates/chains/src/provider.rs) defines request methods and response checks.
 

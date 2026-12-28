@@ -43,18 +43,7 @@ pub struct Account {
     balance: Option<Snapshot>,
     price: Option<Snapshot>,
 }
-pub const MAIN: &str = "Main";
-pub const WATCH_ONLY: &str = "Watch Only";
-pub const NAME_LIMIT: usize = 18;
-
-pub fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= NAME_LIMIT
-        && name.trim() == name
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
-}
+pub use mnyawa_domain::{MAIN, NAME_LIMIT, WATCH_ONLY, compact_balance, valid_name};
 
 impl Account {
     pub fn location(&self) -> (&str, &str) {

@@ -1,8 +1,8 @@
 #![cfg(any(target_arch = "wasm32", test))]
 //! Browser bridge. Only network slugs and untrusted response text cross the API.
 //! Provider endpoints, exact values and validation stay in Rust.
-use mnyawa_chains::{NETWORKS, Network, Quote, valuation};
-use mnyawa_domain::AtomicAmount;
+use mnyawa_chains::{NETWORKS, Network, Quote, total_usd, usd_balance};
+use mnyawa_domain::{AtomicAmount, MAIN, WATCH_ONLY, compact_balance, valid_name};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
@@ -71,13 +71,26 @@ fn snapshot(v: &Value) -> Result<Option<u128>> {
     Ok(units)
 }
 
+fn name(v: &Value) -> Result<&str> {
+    v.as_str().filter(|s| valid_name(s)).ok_or(
+        "Use 1–18 letters, numbers, spaces, dots, hyphens or underscores without outer spaces.",
+    )
+}
+
+fn location(v: &Value) -> Result<(&str, &str)> {
+    if v.get("group").is_none() && v.get("wallet").is_none() {
+        return Ok((MAIN, WATCH_ONLY));
+    }
+    Ok((name(&v["group"])?, name(&v["wallet"])?))
+}
+
 fn dispatch(v: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     mnyawa_chains::BROWSER_TIME.set(v["now"].as_u64().ok_or("Missing time")?);
     let op = v["op"].as_str().ok_or("Missing action")?;
     if op == "networks" {
         return Ok(Value::Array(NETWORKS.iter().map(|n|json!({
-            "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":n.scope(),"watch":n.enabled(),
+            "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":n.scope(),"watch":n.enabled(),"kind":n.account_type(),
             "balanceHosts":n.balance_hosts(),"priceHosts":n.price_host()
         })).collect()));
     }
@@ -86,43 +99,97 @@ fn dispatch(v: &Value) -> Result<Value> {
     }
     let accounts = v["accounts"].as_array().ok_or("Invalid portfolio")?;
     let mut rows = Vec::new();
-    let mut total = num_bigint::BigUint::default();
-    let mut priced = 0;
-    for a in accounts {
+    let mut holdings = Vec::new();
+    let mut evm = std::collections::BTreeMap::new();
+    let mut records = Vec::new();
+    for (i, a) in accounts.iter().enumerate() {
         let n = network(a)?;
         let addr = address(n, a)?;
-        let balance = snapshot(&a["balance"])?.map(AtomicAmount);
+        let (group, wallet) = location(a)?;
+        let account = if n.is_evm() {
+            *evm.entry((group, wallet, addr.to_ascii_lowercase()))
+                .or_insert(i)
+        } else {
+            i
+        };
+        let units = snapshot(&a["balance"])?;
+        let balance = units.map(|b| AtomicAmount(b).display_units(n.decimals));
         let price = snapshot(&a["price"])?.map(Quote);
-        let value = balance
-            .zip(price.as_ref())
-            .map(|(b, q)| valuation(b, n.decimals, q));
-        // Sum displayed cents so the total agrees with the visible line items.
-        if let Some(dollars) = &value {
-            total += dollars
-                .replace('.', "")
-                .parse::<num_bigint::BigUint>()
-                .map_err(|_| "Invalid USD amount")?;
-            priced += 1;
+        let display_price = price.as_ref().map(Quote::display);
+        let value = if let (Some(units), Some(q)) = (units, price) {
+            let amount = AtomicAmount(units);
+            let value = usd_balance(amount, n.decimals, &q);
+            holdings.push((amount, n.decimals, q));
+            Some(value)
+        } else {
+            None
+        };
+        rows.push(
+            json!({"network":n.slug,"group":group,"wallet":wallet,"account":account,
+            "compact":balance.as_deref().map(compact_balance), "balance":balance,
+            "price":display_price,"value":value}),
+        );
+        if matches!(op, "load" | "rename" | "remove") {
+            let mut record = a.clone();
+            record["group"] = json!(group);
+            record["wallet"] = json!(wallet);
+            records.push(record);
         }
-        rows.push(json!({"network":n.slug,"address":addr,"balance":balance.map(|b|b.display_units(n.decimals)),
-            "price":price.map(|q|q.display()),"value":value}));
     }
     match op {
+        "load" => Ok(Value::Array(records)),
         "portfolio" => {
-            let mut dollars = format!("{total:03}");
-            dollars.insert(dollars.len() - 2, '.');
-            Ok(json!({"rows":rows,"total":(priced>0).then_some(dollars),"priced":priced}))
+            let priced = holdings.len();
+            Ok(json!({"rows":rows,"total":total_usd(holdings.into_iter()),"priced":priced}))
+        }
+        "rename" => {
+            let old = name(&v["group"])?;
+            let new = name(&v["newGroup"])?;
+            if !records.iter().any(|a| a["group"] == old) {
+                return Err("Unknown group.");
+            }
+            if new != old && records.iter().any(|a| a["group"] == new) {
+                return Err("Group already exists. Choose another name.");
+            }
+            for a in &mut records {
+                if a["group"] == old {
+                    a["group"] = json!(new);
+                }
+            }
+            Ok(Value::Array(records))
+        }
+        "remove" => {
+            let index = v["index"]
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or("Unknown account")?;
+            let key = &rows.get(index).ok_or("Unknown account")?["account"];
+            Ok(Value::Array(
+                records
+                    .into_iter()
+                    .zip(&rows)
+                    .filter_map(|(a, r)| (&r["account"] != key).then_some(a))
+                    .collect(),
+            ))
         }
         "review" => {
             let n = network(v)?;
             let addr = address(n, v)?;
-            if rows.iter().any(|a| {
+            let (group, wallet) = location(v)?;
+            if v["creating"] == true
+                && rows
+                    .iter()
+                    .any(|r| r["group"] == group && r["wallet"] == wallet)
+            {
+                return Err("Wallet already exists. Add an account from that wallet instead.");
+            }
+            if accounts.iter().any(|a| {
                 a["network"] == n.slug
                     && n.same_address(a["address"].as_str().unwrap_or_default(), addr)
             }) {
                 return Err("Already watching this address on this network.");
             }
-            Ok(json!({"network":n.slug,"address":addr}))
+            Ok(json!({"network":n.slug,"address":addr,"group":group,"wallet":wallet}))
         }
         _ => Err("Unknown action"),
     }

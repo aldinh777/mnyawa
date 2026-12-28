@@ -20,15 +20,19 @@ const core = bridge(
 const { body } = render(App, { props: { core } });
 for (const text of [
   'Mnyala Wallet',
-  'Import address',
+  'Create wallet',
+  'Group name',
+  'Wallet name',
   'Review address',
   'Choose network',
   'Bitcoin',
-  'Monero',
+  'Fetch XMR price',
   'X Layer',
   'Never enter a private key',
 ]) {
   assert.ok(body.includes(text), 'missing ' + text);
 }
+const picker = body.split('aria-label="Choose a network"')[1].split('</dialog>')[0];
+assert.ok(!picker.includes('Monero') && !picker.includes('XMR'));
 assert.ok(!body.includes('https://'));
 console.log('Svelte onboarding markup and network picker passed');

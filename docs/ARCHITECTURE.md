@@ -13,7 +13,7 @@ Each device owns its wallet state. The shared Rust application layer exposes ope
 
 ## Current browser client
 
-[The browser app](../apps/browser/src/App.svelte) uses Svelte 5 and IndexedDB for a watch-only profile. SQLite with OPFS remains a proposal. The [Rust WASM bridge](../apps/browser/src/lib.rs) validates records, chooses requests and processes responses using the chain adapters. Browser fetch returns raw response text so Rust can parse exact amounts. The bundle includes its assets and limits connections to registry providers. No proxy, signing or automatic polling is involved.
+[The browser app](../apps/browser/src/App.svelte) uses Svelte 5 and IndexedDB for a watch-only profile. SQLite with OPFS remains a proposal. The [Rust WASM bridge](../apps/browser/src/lib.rs) validates records, chooses requests and processes responses using the chain adapters. Browser fetch returns raw response text so Rust can parse exact amounts. Both clients use shared Rust name validation, balance formatting and exact USD totals. The browser bridge groups EVM accounts within each wallet and validates profile edits before IndexedDB writes. The bundle includes its assets and limits connections to registry providers. No proxy, signing or automatic polling is involved.
 
 ## Workspace layout
 
