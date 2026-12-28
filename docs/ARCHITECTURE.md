@@ -7,7 +7,7 @@ Each device owns its wallet state. The shared Rust application layer exposes ope
 | Client          | Proposed interface              | Runtime and storage                                                              |
 | --------------- | ------------------------------- | -------------------------------------------------------------------------------- |
 | Desktop         | Svelte in Tauri 2               | Native Rust, SQLite, OS-backed secret storage                                    |
-| Android and iOS | Shared Svelte views in Tauri 2  | Native Rust, SQLite, platform keystore adapter                                   |
+| Android         | Shared Svelte views in Tauri 2  | Native Rust, SQLite, platform keystore adapter                                   |
 | Browser         | Svelte, served as static assets | Rust WASM, worker-hosted SQLite WASM with OPFS, separate browser security review |
 | Terminal        | Ratatui, command name `mnyawa`  | Native Rust, SQLite and native key storage                                       |
 

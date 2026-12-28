@@ -58,7 +58,7 @@ This is an experimental terminal client. The [network guide](docs/CHAINS.md) des
 - Each device can work independently. No central wallet server is required.
 - You decide which transactions to import. Paste one or more hashes, review transfers and see the fee once per transaction. The wallet also records its own sends.
 - Pairing devices is optional. You choose what to share. Signing keys stay local.
-- Desktop, mobile, browser and terminal share the same Rust wallet rules.
+- Desktop, Android, browser and terminal share the same Rust wallet rules.
 
 ## Start here
 
