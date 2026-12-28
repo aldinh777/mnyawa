@@ -68,7 +68,7 @@ impl Client {
             .map(Self)
             .map_err(|_| "Cannot initialize HTTPS")
     }
-    fn request(&self, url: &str, body: Option<Value>) -> Result<Value> {
+    pub(crate) fn request(&self, url: &str, body: Option<Value>) -> Result<Value> {
         let request = match body {
             None => self.0.get(url),
             Some(v) => self
@@ -122,6 +122,18 @@ impl Client {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn nearest_usd(points: &Value, target: u64) -> Result<(Quote, u64)> {
+    let (time, point) = points
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .filter_map(|row| Some((row[0].as_u64()? / 1000, row)))
+        .min_by_key(|(time, _)| time.abs_diff(target))
+        .ok_or(INVALID)?;
+    Ok((quote(&point[1])?, time))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Network {
     fn previous_price(
         &self,
@@ -130,9 +142,14 @@ impl Network {
         request: impl FnOnce(&str) -> Result<Value>,
     ) -> Result<(Quote, u64)> {
         let target = timestamp.checked_sub(86_400).ok_or(INVALID)?;
-        let (price, time) = if matches!(self.kind, Blake) {
-            let (first, second) = self.price_providers();
-            let host = if backup { second } else { first };
+        let (price, time) = if matches!(self.kind, Blake) && !backup {
+            let v = request("https://xbt.live/api/series?m=price&p=24h")?;
+            if v["m"] != "price" || v["unit"] != "usd" {
+                return Err(INVALID);
+            }
+            nearest_usd(&v["points"], target)?
+        } else if matches!(self.kind, Blake) {
+            let host = self.price_providers().1;
             let v = request(&format!(
                 "https://{host}/api/v1/historical-price?currency=USD&timestamp={target}"
             ))?;
@@ -173,14 +190,7 @@ impl Network {
                 "https://api.coingecko.com/api/v3/coins/{}/market_chart/range?vs_currency=usd&from={from}&to={to}",
                 self.coin
             ))?;
-            let (time, point) = v["prices"]
-                .as_array()
-                .ok_or(INVALID)?
-                .iter()
-                .filter_map(|row| Some((row[0].as_u64()? / 1000, row)))
-                .min_by_key(|(time, _)| time.abs_diff(target))
-                .ok_or(INVALID)?;
-            (quote(&point[1])?, time)
+            nearest_usd(&v["prices"], target)?
         };
         if target.abs_diff(time) > 1800 {
             return Err("No price near the 24-hour comparison time");
@@ -272,7 +282,7 @@ impl Network {
     }
     fn alternate_price(&self, request: impl FnOnce(&str) -> Result<Value>) -> Result<(Quote, u64)> {
         if matches!(self.kind, Blake) {
-            self.backup().ok_or(INVALID)?.fetch_price(request)
+            Self::blake_price(self.price_providers().1, request)
         } else if self.kraken_pair().is_some() {
             self.kraken_price(request)
         } else {
@@ -288,17 +298,21 @@ impl Network {
         let item = &v[self.coin];
         Self::fresh(quote(&item["usd"])?, item["last_updated_at"].as_u64())
     }
+    fn blake_price(
+        host: &str,
+        request: impl FnOnce(&str) -> Result<Value>,
+    ) -> Result<(Quote, u64)> {
+        let v = request(&format!("https://{host}/api/v1/prices"))?;
+        Self::fresh(quote(&v["USD"])?, v["time"].as_u64())
+    }
     fn fetch_price(&self, request: impl FnOnce(&str) -> Result<Value>) -> Result<(Quote, u64)> {
+        if matches!(self.kind, Blake) {
+            return Self::blake_price(self.price_providers().0, request);
+        }
         let key = format!("coingecko:{}", self.coin);
-        let (price, time) = if matches!(self.kind, Blake) {
-            let v = request(&format!("https://{}/api/v1/prices", self.host))?;
-            (quote(&v["USD"])?, v["time"].as_u64())
-        } else {
-            let v = request(&format!("https://coins.llama.fi/prices/current/{key}"))?;
-            let item = &v["coins"][&key];
-            (quote(&item["price"])?, item["timestamp"].as_u64())
-        };
-        Self::fresh(price, time)
+        let v = request(&format!("https://coins.llama.fi/prices/current/{key}"))?;
+        let item = &v["coins"][&key];
+        Self::fresh(quote(&item["price"])?, item["timestamp"].as_u64())
     }
     fn fresh(price: Quote, time: Option<u64>) -> Result<(Quote, u64)> {
         #[cfg(target_arch = "wasm32")]
@@ -357,7 +371,9 @@ pub fn usd_balance(amount: AtomicAmount, decimals: u8, q: &Quote) -> String {
 }
 
 /// Align powers of ten before adding, then round the portfolio once.
-pub fn total_usd(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> Option<String> {
+fn usd_ratio(
+    holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>,
+) -> Option<(BigUint, BigUint)> {
     holdings
         .map(|(amount, decimals, price)| cent_ratio(amount, decimals, &price))
         .reduce(|(sum, scale), (value, divisor)| {
@@ -367,7 +383,16 @@ pub fn total_usd(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> O
                 (sum + value * (&scale / divisor), scale)
             }
         })
-        .map(format_usd)
+}
+
+pub fn total_usd(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> Option<String> {
+    usd_ratio(holdings).map(format_usd)
+}
+
+pub fn usd_order(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> Option<BigUint> {
+    let precision = super::NETWORKS.iter().map(|n| n.decimals).max()?;
+    let scale = BigUint::from(10u8).pow(u32::from(precision) + 10);
+    usd_ratio(holdings).map(|(amount, divisor)| amount * scale / divisor)
 }
 
 fn format_usd((numerator, divisor): (BigUint, BigUint)) -> String {
@@ -422,7 +447,7 @@ fn decimal(v: &Value, dec: u8) -> Result<u128> {
 impl Network {
     pub fn price_providers(&self) -> (&'static str, &'static str) {
         if matches!(self.kind, Blake) {
-            (self.host, self.backup().expect("Blake backup").host)
+            ("xbt.live", self.host)
         } else if self.kraken_pair().is_some() {
             ("coins.llama.fi", "api.kraken.com")
         } else {
@@ -504,6 +529,13 @@ impl Network {
                     return Err(INVALID);
                 }
                 uint(&v["data"]["address"]["balance"]["totalBalance"])?
+            }
+            Near if self.host == super::FASTNEAR_API => {
+                let v = get(&format!("/v1/account/{a}/full"))?;
+                if v["account_id"] != a || !v["error"].is_null() {
+                    return Err(INVALID);
+                }
+                uint(&v["state"]["balance"])?
             }
             Near => uint(
                 &rpc(

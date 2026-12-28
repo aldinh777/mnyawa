@@ -2,9 +2,31 @@
 
 [Home](../README.md) · [Development](DEVELOPMENT.md) · [Chains](CHAINS.md)
 
-Run `just check` for formatting, lint, tests and local links. The [Ratatui tests](../apps/tui/src/tui/mod.rs) render into a test backend and cover theme preview, cancellation, persistence and save failure at the terminal, group creation, switching and renaming, wallet switching, deletion and cancellation, EVM network selection, keyboard navigation, network search, resizing, import confirmation, table layout at 50, 80 and 130 columns and current-wallet refresh. A simulated worker test checks that switching replaces queued requests and ignores late results from the previous wallet. They also check colored shortcut keys, wrapped addresses, provider colors and reading indicators across all themes, and right-aligned marks on highlighted rows with wrapped 24-hour changes. The [line prompt tests](../apps/tui/tests/watch.rs) use isolated profiles for onboarding, cancellation, invalid addresses, rejection of the old offline shortcut, duplicates and reopen. The [wallet tests](../crates/wallet/src/watch.rs) cover version 1 migration, cross-wallet totals before rounding, deletion rollback, version 2 label validation, locking, partial refresh failures, session-only readings and wallet-scoped market changes. The [network fixtures](../crates/chains/src/fixtures.rs) exercise supported response shapes, quote scopes, 24-hour comparison timestamps and provider identity without live traffic. A passing fixture test does not verify endpoint availability or mainnet correctness.
+Run `just check` for formatting, lint, tests and local links. For documentation alone, run `just docs`. It checks required documents, local Markdown links and brand assets. It skips external sources and wallet tests.
 
-Run `python3 scripts/check_docs.py` for documentation. It verifies required documents, local Markdown links and brand assets. It does not validate external sources or run wallet tests.
+## Offline terminal checks
+
+| Test suite | Coverage |
+| --- | --- |
+| [Terminal](../apps/tui/src/tui/mod.rs) | Theme preview and persistence, keyboard navigation, search, import confirmation, protected deletion and layouts at 50, 80 and 130 columns |
+| [Portfolio](../apps/tui/src/tui/view.rs) | Provider colors, reading indicators, wrapped changes, selected rows and scan progress |
+| [Background refresh](../apps/tui/src/tui/live.rs) | Switching wallets replaces queued requests and ignores late results |
+| [Line prompts](../apps/tui/tests/watch.rs) | Onboarding, cancellation, invalid addresses, rejection of the old offline shortcut, duplicates and reopen |
+| [Wallet](../crates/wallet/src/watch.rs) | Profile migrations, locking, exact totals, USD ordering, cached readings, partial failures and rollback |
+| [NEAR names](../crates/wallet/src/watch/names.rs) | Funded names, duplicates, zero balances, incomplete results, cancellation, rollback and watch-only status after reopen |
+| [Network fixtures](../crates/chains/src/fixtures.rs) | Response validation, provider identity, BTC fallback, FastNEAR account matching and RPC fallback, USD quotes and comparison timestamps |
+
+### Saved menus and selections
+
+Use an isolated profile and synthetic entries with external traffic blocked.
+
+1. Open **w**. Move a wallet with **Shift+↑** and **Shift+↓**. Check that the highlight follows it, stops at the list boundaries and preserves group membership. Repeat in a filtered menu.
+2. Open a wallet with **Enter**. Highlight another wallet and cancel. Reopen the terminal and verify that it restores the opened wallet and the saved order.
+3. Open **g** and move a group. Confirm that the Wallets order stays unchanged. Rename the moved group and verify its position after a restart. Check that only empty groups and wallets can be deleted.
+4. Check single and grouped EVM and NEAR rows. Switch members with **←/→**, then restart. Check that each selection survives USD reordering. Deleting one NEAR address must preserve the others.
+5. Check [profile migrations](STORAGE.md#current-terminal-profile) through version 11 and failed writes. Verify that failed menu changes leave the saved order and active wallet intact.
+
+Passing offline fixtures does not establish endpoint availability or mainnet correctness.
 
 ## Browser watch-only checks
 
@@ -60,3 +82,7 @@ Use generated test accounts with no funds and synthetic provider fixtures. Captu
 ## Evidence to attach
 
 Record feature, platform, network, adapter version, command, fixture identity, observed result, skipped cases and known limits. For a skipped platform keep its capability unverified. Use synthetic data for visual evidence. Update the network matrix only after the relevant checks succeed.
+
+## Offline terminal recovery
+
+Run `just check`. The [derivation tests](../crates/chains/src/recovery.rs) generate synthetic inputs at all five lengths, reject invalid checksums, validate each candidate and check known Bitcoin and Ethereum addresses. They verify proof signatures, challenge binding and incorrect path rejection. The [terminal tests](../apps/tui/src/tui/mod.rs) cover masked grid entry, invalid word highlighting and correction across all themes, Space and Backspace across slots, multiline paste, overflow, password mismatch, the index-0 preview at three terminal widths, provider navigation and cancellation at 50 × 21. The grid test renders all 28 networks at minimum size and checks each icon, spinner changes and completion. Simulated scans check the four-worker limit, queued and active states, multiple paths, NEAR name aggregation, partial failures and cancellation of queued requests. The [vault test](../crates/wallet/src/watch/vault.rs) uses temporary files and simulated positive, failed and zero lookups. It checks incomplete imports, duplicates, rollback, legacy origin migration, reopen, password reuse across groups, rejection of a different password, automatic price requests scoped to the imported wallet, shared quote caching, deletion of the first wallet and ciphertext tampering. Never use production phrases or real profiles.

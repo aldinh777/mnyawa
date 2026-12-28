@@ -78,11 +78,31 @@ test('exact quantities, quote privacy and partial portfolio after reload', async
   );
 });
 
+test('Bitcoin Blake2b uses xbt.live for USD quotes only', async () => {
+  const xbt = networks.find((n) => n.slug === 'xbt');
+  assert.ok(html.includes('https://xbt.live'));
+  assert.ok(!xbt.balanceHosts.includes('xbt.live'));
+  const price = await lookup(core, 'price', { network: 'xbt' }, async ({ url }) => {
+    assert.equal(url, 'https://xbt.live/api/v1/prices');
+    return JSON.stringify({ USD: 42.25, time: now });
+  });
+  assert.equal(price.display, '42.25');
+});
+
+test('FastNEAR native balance uses the public account endpoint', async () => {
+  const near = { network: 'near', address: 'fixture.near' };
+  const balance = await lookup(core, 'balance', near, async ({ url }) => {
+    assert.equal(url, 'https://api.fastnear.com/v1/account/fixture.near/full');
+    return JSON.stringify({ account_id: near.address, state: { balance: '123', locked: '4' } });
+  });
+  assert.equal(balance.units, '123');
+});
+
 test('bitcoin fallback and Monero price only', async () => {
   const btc = { network: 'btc', address: '1111111111111111111114oLvT2' };
   const balance = await lookup(core, 'balance', btc, async ({ url }) => {
-    if (url.startsWith('https://mempool.space/')) return 429;
-    assert.equal(url, 'https://blockstream.info/api/address/' + btc.address);
+    if (url.startsWith('https://mempool.cakewallet.com/')) return 429;
+    assert.equal(url, 'https://mempool.emzy.de/api/address/' + btc.address);
     return JSON.stringify({
       address: btc.address,
       chain_stats: { funded_txo_sum: 11, spent_txo_sum: 10 },

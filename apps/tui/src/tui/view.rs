@@ -1,14 +1,16 @@
+use super::recovery::{Recovery, WORD_SLOTS, WordGrid};
 use super::theme::{THEMES, Theme};
-use super::{App, NAME_LIMIT, Profile, Screen, WATCH_ONLY, destinations};
-use mnyawa_wallet::watch::LookupStatus;
+use super::{App, NAME_LIMIT, Profile, Screen, Step};
+use mnyawa_wallet::watch::{
+    LookupStatus,
+    vault::{NetworkProgress, ScanState},
+};
 use ratatui::{
     Frame,
     layout::{Constraint::*, Layout, Rect},
     style::{Color, Stylize},
     text::{Line, Text},
-    widgets::{
-        Block, Borders, Cell, List, ListState, Padding, Paragraph, Row, Table, TableState, Wrap,
-    },
+    widgets::{Block, Borders, Cell, List, ListState, Padding, Paragraph, Row, Table, Wrap},
 };
 use std::cmp::Ordering;
 
@@ -19,30 +21,50 @@ pub fn fits(w: u16, h: u16) -> bool {
 fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Line<'static>> {
     let actions: &[(&str, &str)] = match screen {
         Screen::Home if empty => &[
-            ("Enter", "Create"),
+            ("Enter", "Open"),
+            ("w", "Wallets"),
+            ("g", "Groups"),
             ("i", "Import"),
             ("t", "Themes"),
             ("q", "Quit"),
         ],
         Screen::Home => &[
             ("g", "Groups"),
-            ("e", "Edit Group"),
             ("w", "Wallets"),
-            ("n", "New Wallet"),
             ("↑↓", "Account"),
             ("i", "Add"),
             ("d", "Delete Account"),
             ("r", "Refresh Wallet"),
+            ("p", "Proof"),
             ("t", "Theme"),
             ("q", "Quit"),
         ],
         Screen::Themes => &[("↑↓", "Preview"), ("Enter", "Save"), ("Esc", "Cancel")],
-        Screen::Wallets | Screen::Groups => &[("↑↓", "Select"), ("Enter", "Open"), ("Esc", "Back")],
-        Screen::RenameGroup => &[("Enter", "Save"), ("Ctrl+U", "Clear"), ("Esc", "Cancel")],
-        Screen::Group | Screen::Wallet => {
-            &[("Enter", "Continue"), ("Ctrl+U", "Clear"), ("Esc", "Back")]
+        Screen::Wallets | Screen::Groups => &[
+            ("↑↓", "Select"),
+            ("Shift+↑↓", "Move"),
+            ("Enter", "Open"),
+            ("a", "Add"),
+            ("e", "Edit"),
+            ("d", "Delete"),
+            ("Esc", "Back"),
+        ],
+        Screen::DeleteGroup => &[
+            ("y", "Delete group"),
+            ("Enter", "Cancel"),
+            ("Esc", "Cancel"),
+        ],
+        Screen::DeleteWallet => &[
+            ("y", "Delete wallet"),
+            ("Enter", "Cancel"),
+            ("Esc", "Cancel"),
+        ],
+        Screen::RenameWallet | Screen::AddGroup | Screen::RenameGroup => {
+            &[("Enter", "Save"), ("Ctrl+U", "Clear"), ("Esc", "Cancel")]
         }
-        Screen::Source => &[("Enter", "Choose Network"), ("Esc", "Back")],
+        Screen::Wallet => &[("Enter", "Continue"), ("Ctrl+U", "Clear"), ("Esc", "Back")],
+        Screen::Source => &[("↑↓", "Source"), ("Enter", "Choose"), ("Esc", "Back")],
+        Screen::Recovery => &[("Esc", "Cancel")],
         Screen::Networks => &[("↑↓", "Select"), ("Enter", "Choose"), ("Esc", "Back")],
         Screen::Address => &[("Enter", "Review"), ("Ctrl+U", "Clear"), ("Esc", "Back")],
         Screen::Delete => &[
@@ -50,6 +72,7 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
             ("Esc", "Cancel"),
             ("Enter", "Cancel"),
         ],
+        Screen::Names => &[("Esc", "Back")],
         Screen::Review => &[("y", "Save & Fetch"), ("Esc", "Back")],
     };
     let mut lines = vec![];
@@ -206,16 +229,43 @@ fn provider_lines(
     lines
 }
 
+// Keep full public addresses in the selected account's details panel.
+fn near_label(address: &str, width: usize) -> String {
+    let implicit = mnyawa_chains::near::implicit(address);
+    let label = if implicit {
+        address
+    } else {
+        address.strip_suffix(".near").unwrap_or(address)
+    };
+    let prefix = if implicit && width >= 10 { "Key " } else { "" };
+    let side = ((width - prefix.len() - 1) / 2)
+        .min(4)
+        .min(label.len().saturating_sub(1) / 2);
+    if side == 0 {
+        return format!("{}…", &label[..1]);
+    }
+    format!(
+        "{prefix}{}…{}",
+        &label[..side],
+        &label[label.len() - side..]
+    )
+}
+
 fn portfolio(
     f: &mut Frame,
     area: Rect,
     p: &Profile,
-    indices: &[usize],
+    groups: &[Vec<usize>],
     selected: usize,
     theme: &Theme,
 ) {
     let available = area.width;
-    let network = (available.saturating_sub(64)).clamp(7, 20);
+    let min_network = if groups.iter().any(|g| p.accounts()[g[0]].chain().is_evm()) {
+        11
+    } else {
+        7
+    };
+    let network = available.saturating_sub(56).clamp(min_network, 20);
     let numeric = available - network - 9;
     let balance = (numeric / 4).max(9);
     let price = (numeric - balance) / 2;
@@ -231,73 +281,441 @@ fn portfolio(
         Cell::from("Network"),
         Cell::from("Asset"),
         Cell::from(Line::from("Balance").right_aligned()),
-        Cell::from(Line::from("Price USD").right_aligned()),
-        Cell::from(Line::from("USD Balance").right_aligned()),
+        Cell::from(Line::from(if price < 9 { "Price $" } else { "Price USD" }).right_aligned()),
+        Cell::from(Line::from(if usd < 11 { "Value USD" } else { "USD Balance" }).right_aligned()),
     ];
-    let rows = indices.iter().map(|&i| {
-        let a = &p.accounts()[i];
-        let n = a.chain();
-        let active = i == selected;
-        let change = a.change();
-        let amount = reading(
-            a.balance()
-                .map_or_else(|| "-".into(), |(v, _)| crate::compact_balance(&v)),
-            balance,
-            a.balance_status,
-            None,
-            active,
-            theme,
+    let indices = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(group, indices)| indices.iter().map(move |&i| (group, i)));
+    let rows: Vec<_> = indices
+        .map(|(group, i)| {
+            let a = &p.accounts()[i];
+            let n = a.chain();
+            let active = i == selected;
+            let change = a.change();
+            let label = |v: String, cached| if cached { format!("~{v}") } else { v };
+            let amount = reading(
+                label(
+                    a.balance()
+                        .map_or_else(|| "-".into(), |(v, _)| crate::compact_balance(&v)),
+                    a.cached_balance(),
+                ),
+                balance,
+                a.balance_status,
+                None,
+                active,
+                theme,
+            );
+            let quote = reading(
+                label(
+                    a.unit_price().unwrap_or_else(|| "-".into()),
+                    a.cached_price(),
+                ),
+                price,
+                a.price_status,
+                change
+                    .as_ref()
+                    .map(|c| (c.percent.as_str(), c.direction))
+                    .or_else(|| {
+                        a.price_status
+                            .success()
+                            .filter(|ok| *ok)
+                            .map(|_| ("n/a", Ordering::Equal))
+                    }),
+                active,
+                theme,
+            );
+            let value = reading(
+                a.usd_balance()
+                    .map_or_else(|| "-".into(), |v| label(v, a.cached())),
+                usd,
+                LookupStatus::default(),
+                change
+                    .as_ref()
+                    .and_then(|c| Some((c.usd.as_deref()?, c.direction))),
+                active,
+                theme,
+            );
+            let height = amount.height().max(quote.height()).max(value.height());
+            let indent = if groups[group].len() > 1 { "• " } else { "" };
+            let name = if groups[group].len() > 1 && n.slug == "near" {
+                near_label(a.address(), usize::from(network) - 2)
+            } else if n.name.len() + indent.chars().count() <= usize::from(network) {
+                n.name.to_owned()
+            } else if n.is_evm() {
+                n.slug.to_ascii_uppercase()
+            } else {
+                n.slug.to_owned()
+            };
+            let name = format!("{indent}{name}");
+            let cells = vec![
+                Cell::from(name),
+                Cell::from(n.symbol),
+                Cell::from(amount),
+                Cell::from(quote),
+                Cell::from(value),
+            ];
+            let row = Row::new(cells).height(height as u16);
+            let row = if active {
+                row.bg(theme.highlight).fg(theme.background).bold()
+            } else {
+                row
+            };
+            (group, i, row, height as u16)
+        })
+        .collect();
+
+    // Reserve a heading even if the top of the selected group has scrolled off.
+    let selected_pos = rows.iter().position(|&(_, i, _, _)| i == selected).unwrap();
+    let mut start = selected_pos;
+    let mut remaining = area.height.saturating_sub(1);
+    let mut next_group = None;
+    for pos in (0..=selected_pos).rev() {
+        let (group, _, _, height) = rows[pos];
+        let heading = next_group != Some(group) && groups[group].len() > 1;
+        let Some(left) = remaining.checked_sub(height + u16::from(heading)) else {
+            break;
+        };
+        remaining = left;
+        next_group = Some(group);
+        start = pos;
+    }
+
+    let mut visible = Vec::new();
+    let mut headings = Vec::new();
+    let mut y = area.y + 1;
+    let mut previous = None;
+    for (group, i, row, height) in rows.into_iter().skip(start) {
+        let heading = previous != Some(group) && groups[group].len() > 1;
+        if heading && y + 1 < area.bottom() {
+            if i != selected && y + 1 + height > area.bottom() {
+                break;
+            }
+            headings.push((y, group));
+            visible.push(Row::new([""]));
+            y += 1;
+        } else if heading && i != selected {
+            break;
+        }
+        if y >= area.bottom() {
+            break;
+        }
+        visible.push(row.height(height.min(area.bottom() - y)));
+        y += height;
+        previous = Some(group);
+    }
+    f.render_widget(
+        Table::new(visible, widths).header(Row::new(header).fg(theme.muted).bold()),
+        area,
+    );
+    for (y, group) in headings {
+        let count = groups[group].len();
+        let color = if groups[group].contains(&selected) {
+            theme.highlight
+        } else {
+            theme.text
+        };
+        let (title, unit) = if p.accounts()[groups[group][0]].chain().slug == "near" {
+            ("[Near Account]", "addresses")
+        } else {
+            ("[EVM Account]", "networks")
+        };
+        let line = Line::from(vec![
+            title.fg(color).bold(),
+            format!("  {count} {unit}").fg(theme.muted),
+        ]);
+        f.render_widget(line.bg(theme.panel), Rect::new(area.x, y, area.width, 1));
+    }
+}
+
+fn word_grid(f: &mut Frame, area: Rect, theme: &Theme, grid: WordGrid) {
+    let cols = if area.width >= 64 { 4 } else { 3 };
+    let rows = WORD_SLOTS / cols;
+    let stride = if area.height as usize >= rows * 2 + 4 {
+        2
+    } else {
+        1
+    };
+    let title = vec![
+        Line::from(format!("BIP39 · English · {} words", grid.filled)).bold(),
+        Line::from("12, 15, 18, 21 or 24 · No BIP39 passphrase").fg(theme.muted),
+        Line::from("Test phrases only. Avoid clipboard history.").fg(theme.accent),
+        Line::from(if grid.invalid.contains(&true) {
+            "! Invalid English BIP39 word"
+        } else {
+            ""
+        })
+        .fg(theme.danger),
+    ];
+    f.render_widget(Paragraph::new(title), area);
+    let width = area.width / cols as u16;
+    for index in 0..WORD_SLOTS {
+        let active = index == grid.active;
+        let filled = index < grid.filled;
+        let mask = if active {
+            format!(
+                "{}▏",
+                "•".repeat(if filled { grid.typed.min(8) } else { 0 })
+            )
+        } else if filled {
+            "••••".into()
+        } else {
+            "".into()
+        };
+        let cell = Rect::new(
+            area.x + (index % cols) as u16 * width,
+            area.y + 4 + ((index / cols) * stride) as u16,
+            width - 1,
+            1,
         );
-        let quote = reading(
-            a.unit_price().unwrap_or_else(|| "-".into()),
-            price,
-            a.price_status,
-            change
-                .as_ref()
-                .map(|c| (c.percent.as_str(), c.direction))
-                .or_else(|| {
-                    a.price_status
-                        .success()
-                        .filter(|ok| *ok)
-                        .map(|_| ("n/a", Ordering::Equal))
-                }),
-            active,
-            theme,
+        let marker = if grid.invalid[index] { '!' } else { ' ' };
+        let label = format!("{marker}{:>2} {mask}", index + 1);
+        let field = Paragraph::new(label);
+        let field = if grid.invalid[index] {
+            field.bg(theme.danger).fg(theme.background).bold()
+        } else if active {
+            field.bg(theme.highlight).fg(theme.background).bold()
+        } else {
+            field
+                .bg(theme.panel)
+                .fg(if filled { theme.text } else { theme.muted })
+        };
+        f.render_widget(field, cell);
+    }
+}
+
+fn scan_grid(f: &mut Frame, area: Rect, theme: &Theme, rows: &[NetworkProgress], tick: usize) {
+    use ScanState::*;
+    let complete = rows.iter().filter(|r| r.done == r.total).count();
+    let done: usize = rows.iter().map(|r| r.done).sum();
+    let total: usize = rows.iter().map(|r| r.total).sum();
+    let percent = 100 * complete / rows.len();
+    let title = if complete == rows.len() {
+        "Scan complete"
+    } else {
+        "Scanning"
+    };
+    let [heading, bar, counts, grid] =
+        Layout::vertical([Length(1), Length(1), Length(2), Min(7)]).areas(area);
+    f.render_widget(
+        Line::from(format!("{title} · {complete}/{} networks", rows.len())).bold(),
+        heading,
+    );
+    f.render_widget(
+        Line::from(format!("{percent}%"))
+            .right_aligned()
+            .fg(theme.highlight)
+            .bold(),
+        heading,
+    );
+    let filled = usize::from(bar.width) * complete / rows.len();
+    f.render_widget(
+        Line::from(vec![
+            "━".repeat(filled).fg(theme.highlight),
+            "─".repeat(usize::from(bar.width) - filled).fg(theme.muted),
+        ]),
+        bar,
+    );
+    let funded = rows
+        .iter()
+        .filter(|r| matches!(r.state, Funded | Partial))
+        .count();
+    let errors = rows
+        .iter()
+        .filter(|r| matches!(r.state, Failed | Partial))
+        .count();
+    f.render_widget(
+        Line::from(vec![
+            format!("{done}/{total} checks").fg(theme.muted),
+            format!("   {funded} funded").fg(theme.success),
+            format!("   {errors} with errors").fg(if errors > 0 {
+                theme.failure
+            } else {
+                theme.muted
+            }),
+        ]),
+        counts,
+    );
+
+    let stride = if grid.height >= 14 { 2 } else { 1 };
+    let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    for (i, row) in rows.iter().enumerate() {
+        let col = i as u16 % 4;
+        let x = grid.x + grid.width * col / 4;
+        let width = grid.x + grid.width * (col + 1) / 4 - x;
+        let y = grid.y + i as u16 / 4 * stride;
+        let cell = Rect::new(x, y, width, 1);
+        let (icon, color) = match row.state {
+            Queued => ("·", theme.muted),
+            Fetching => (spinner[tick % spinner.len()], theme.highlight),
+            Funded => ("✓", theme.success),
+            Empty => ("○", theme.muted),
+            Failed => ("✗", theme.failure),
+            Partial => ("!", theme.accent),
+        };
+        let n = row.network;
+        let name = if width <= 12 {
+            match n.slug {
+                "hypercore" => "HyperCore".to_string(),
+                "hyperevm" => "HyperEVM".to_string(),
+                "robinhood" => "Robinhood".to_string(),
+                _ => n.slug.to_ascii_uppercase(),
+            }
+        } else if n.name.len() + 4 <= usize::from(width) {
+            n.name.to_owned()
+        } else {
+            n.slug.to_ascii_uppercase()
+        };
+        let mut line = Line::from(vec![
+            icon.fg(color).bold(),
+            " ".into(),
+            name.fg(if row.state == Queued {
+                theme.muted
+            } else {
+                theme.text
+            }),
+        ]);
+        if row.state == Fetching && row.total > 1 && line.width() + 5 <= usize::from(width) {
+            line.push_span(format!(" {}/{}", row.done, row.total).fg(color));
+        }
+        f.render_widget(
+            line.bg(if row.state == Fetching {
+                theme.panel
+            } else {
+                theme.background
+            }),
+            cell,
         );
-        let value = reading(
-            a.usd_balance().unwrap_or_else(|| "-".into()),
-            usd,
-            LookupStatus::default(),
-            change
-                .as_ref()
-                .and_then(|c| Some((c.usd.as_deref()?, c.direction))),
-            active,
-            theme,
+    }
+}
+
+fn address_review(f: &mut Frame, area: Rect, theme: &Theme, r: &Recovery) {
+    let targets = r.targets();
+    let networks = targets
+        .chunk_by(|a, b| a.network.slug == b.network.slug)
+        .count();
+    let [heading, scope, content] = Layout::vertical([Length(1), Length(2), Min(0)]).areas(area);
+    let details = r.step == Step::Details;
+    f.render_widget(
+        Line::from(if details {
+            "Balance and price providers"
+        } else {
+            "Verify addresses"
+        })
+        .bold(),
+        heading,
+    );
+    let indicator = if details {
+        Line::from(format!("Check {} / {}", r.cursor + 1, targets.len())).fg(theme.highlight)
+    } else {
+        Line::from(" Index 0 ".bg(theme.highlight).fg(theme.background).bold())
+    };
+    let right = Rect::new(
+        heading.right() - indicator.width() as u16,
+        heading.y,
+        indicator.width() as u16,
+        1,
+    );
+    f.render_widget(indicator, right);
+    f.render_widget(
+        Line::from(format!(
+            "{} checks · {networks} networks · 1 per path",
+            targets.len()
+        ))
+        .fg(theme.muted),
+        scope,
+    );
+    if details {
+        let c = &targets[r.cursor];
+        let n = c.network;
+        let (primary, backup) = n.balance_providers();
+        let mut lines = vec![
+            Line::from(vec![
+                format!(" {} ", n.symbol)
+                    .bg(theme.highlight)
+                    .fg(theme.background)
+                    .bold(),
+                format!("  {}", n.name).bold(),
+            ]),
+            Line::from(c.path.as_str()).fg(theme.muted),
+            Line::from(c.address.as_str()).fg(theme.highlight),
+            Line::raw(""),
+            Line::from(vec!["Primary  ".fg(theme.muted), primary.into()]),
+        ];
+        if let Some(host) = backup {
+            lines.push(Line::from(vec!["Fallback ".fg(theme.muted), host.into()]));
+        }
+        lines.push(Line::from(n.scope()).fg(theme.muted));
+        if n.slug == "near" {
+            lines.push(
+                Line::from(format!("FullAccess via {}", mnyawa_chains::FASTNEAR_RPC))
+                    .fg(theme.highlight),
+            );
+        }
+
+        f.render_widget(
+            Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+                Block::default()
+                    .bg(theme.panel)
+                    .borders(Borders::LEFT)
+                    .border_style(theme.accent)
+                    .padding(Padding::horizontal(1)),
+            ),
+            content,
         );
-        let height = amount.height().max(quote.height()).max(value.height());
-        let name = if n.name.len() > network as usize {
-            n.slug
+        return;
+    }
+    let spacious = content.height >= 12;
+    let stride = if spacious { 4 } else { 3 };
+    for (i, c) in r.preview().iter().enumerate() {
+        let n = c.network;
+        let panel = Rect::new(
+            content.x,
+            content.y + i as u16 * stride,
+            content.width,
+            stride - 1,
+        );
+        let block = Block::default()
+            .bg(theme.panel)
+            .borders(Borders::LEFT)
+            .border_style(theme.accent)
+            .padding(Padding::left(1));
+        let inner = block.inner(panel);
+        f.render_widget(block, panel);
+        let [header, address, providers] =
+            Layout::vertical([Length(1), Length(1), Min(0)]).areas(inner);
+        let label = if n.slug == "btc" {
+            "Bitcoin · SegWit"
         } else {
             n.name
         };
-        let cells = vec![
-            Cell::from(name),
-            Cell::from(n.symbol),
-            Cell::from(amount),
-            Cell::from(quote),
-            Cell::from(value),
-        ];
-        let row = Row::new(cells).height(height as u16);
-        if i == selected {
-            row.bg(theme.highlight).fg(theme.background).bold()
-        } else {
-            row
+        let [name, path] =
+            Layout::horizontal([Min(1), Length(c.path.len() as u16 + 1)]).areas(header);
+        f.render_widget(
+            Line::from(vec![
+                format!(" {} ", n.symbol)
+                    .fg(theme.background)
+                    .bg(theme.highlight)
+                    .bold(),
+                format!("  {label}").bold(),
+            ]),
+            name,
+        );
+        f.render_widget(Line::from(c.path.as_str()).fg(theme.muted), path);
+        f.render_widget(Line::from(c.address.as_str()).fg(theme.text), address);
+        if spacious {
+            let (primary, backup) = n.balance_providers();
+            let mut hosts = Line::from(primary);
+            if let Some(host) = backup {
+                let extra = format!("  ·  Fallback {host}");
+                if hosts.width() + extra.len() <= providers.width as usize {
+                    hosts.push_span(extra)
+                }
+            }
+            f.render_widget(hosts.fg(theme.muted), providers);
         }
-    });
-    let table = Table::new(rows, widths).header(Row::new(header).fg(theme.muted).bold());
-    let mut state =
-        TableState::default().with_selected(indices.iter().position(|&i| i == selected));
-    f.render_stateful_widget(table, area, &mut state);
+    }
 }
 
 impl App {
@@ -334,12 +752,50 @@ impl App {
         } else {
             2
         };
-        let hints = shortcuts(
+        let mut hints = shortcuts(
             self.screen,
             p.accounts().is_empty(),
             pane.width.into(),
             theme,
         );
+        if self.screen == Screen::Names {
+            let hint = match (&self.name_lookup, &self.name_review) {
+                (Some(_), _) => "[Esc] Cancel lookup",
+                (_, Some(r)) if !r.entries().is_empty() => {
+                    "[↑↓] Review   [s] Save all names   [Esc] Back"
+                }
+                (_, Some(_)) => "[Esc] Back",
+                _ => "[y] Check names   [Esc] Back",
+            };
+            hints = vec![Line::from(hint).fg(theme.highlight)];
+        }
+        if self.screen == Screen::Recovery {
+            let hint = match self.recovery.step {
+                Step::Preview => "[Tab] All checks & providers",
+                Step::Details => "[↑↓] Check   [PgUp/PgDn] Jump   [Tab] Back",
+                Step::Scanning => "[Esc] Cancel · active requests may finish",
+                Step::Overview => "[Enter] Details   [s] Save funded   [Esc] Exit",
+                Step::Results => "[↑↓] Review  [Tab] Grid  [s] Save  [Esc] Exit",
+                Step::Proof => "[Esc] Close",
+                Step::Authorize => "[Enter] Sign   [Ctrl+U] Clear   [Esc] Cancel",
+                _ => "[Enter] Next   [Ctrl+U] Clear   [Esc] Cancel",
+            };
+            hints = vec![Line::from(hint).fg(theme.highlight)];
+            if matches!(self.recovery.step, Step::Preview | Step::Details) {
+                hints.push(Line::from(vec![
+                    " y ".bg(theme.highlight).fg(theme.background).bold(),
+                    " Scan all networks    ".fg(theme.text),
+                    "[Esc]".fg(theme.highlight),
+                    " Cancel".fg(theme.text),
+                ]));
+            }
+            if self.recovery.step == Step::Words {
+                hints.insert(
+                    0,
+                    Line::from("[Space] Next word   [Backspace] Erase").fg(theme.highlight),
+                );
+            }
+        }
         let [head, body, status, keys] = Layout::vertical([
             Length(header_height),
             Min(0),
@@ -353,7 +809,19 @@ impl App {
                     .fg(theme.background)
                     .bg(theme.accent)
                     .bold(),
-                "   WATCH ONLY".fg(theme.muted),
+                (if self.screen == Screen::Recovery
+                    || self.derived.is_some()
+                    || (self.screen == Screen::Networks
+                        && p.is_seed_wallet((&self.group, &self.wallet)))
+                    || p.accounts()
+                        .get(self.account)
+                        .is_some_and(|a| a.candidate().is_some())
+                {
+                    "   BIP39 · EXPERIMENTAL"
+                } else {
+                    "   WATCH ONLY"
+                })
+                .fg(theme.muted),
             ]),
             head,
         );
@@ -377,17 +845,21 @@ impl App {
                 );
                 f.render_widget(
                     Line::from(
-                        "  ›  Create wallet  "
-                            .bg(theme.highlight)
-                            .fg(theme.background)
-                            .bold(),
+                        (if p.wallets().is_empty() {
+                            "  ›  Create wallet  "
+                        } else {
+                            "  ›  Open Wallets  "
+                        })
+                        .bg(theme.highlight)
+                        .fg(theme.background)
+                        .bold(),
                     )
                     .centered(),
                     action,
                 );
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from("Default group · Main"),
+                        Line::from(format!("Group · {}", self.location(p).0)),
                         Line::from(vec![
                             "[i]".fg(theme.highlight).bold(),
                             " Import watch-only address".into(),
@@ -403,15 +875,22 @@ impl App {
                 let (group, wallet) = self.location(p);
                 let (total, missing, change) = p.wallet_summary((group, wallet));
                 let inner_width = usize::from(body.width - 3);
+                let cached = members.iter().flatten().any(|&i| p.accounts()[i].cached());
                 let mut summary = vec![Line::from(vec![
                     group.fg(theme.muted),
                     "  /  ".fg(theme.accent),
                     wallet.fg(theme.text).bold(),
-                    "  ·  24h change".fg(theme.muted),
+                    (if cached {
+                        " · ~ cached"
+                    } else {
+                        "  ·  24h change"
+                    })
+                    .fg(theme.muted),
                 ])];
+                let prefix = if cached && total.is_some() { "~" } else { "" };
                 let mut value = Line::from(
                     format!(
-                        "Total Portfolio  {}",
+                        "Total Portfolio  {prefix}{}",
                         total.as_deref().unwrap_or("Unavailable")
                     )
                     .fg(theme.highlight)
@@ -471,7 +950,11 @@ impl App {
                     )
                     .padding(Padding::horizontal(1));
                 let width = usize::from(block.inner(body).width);
-                let mut details = vec![Line::from(n.scope()).fg(theme.muted)];
+                let mut scope = Line::from(n.scope()).fg(theme.muted);
+                if a.can_find_names() {
+                    scope.push_span("   [n] Names".fg(theme.highlight).bold());
+                }
+                let mut details = vec![scope];
                 for (i, part) in a.address().as_bytes().chunks(width - 9).enumerate() {
                     let label = if i == 0 { "Address  " } else { "         " };
                     details.push(Line::from(vec![
@@ -520,8 +1003,7 @@ impl App {
                         .wrap(Wrap { trim: false }),
                     title,
                 );
-                let indices: Vec<_> = members.iter().flatten().copied().collect();
-                portfolio(f, rows, p, &indices, self.account, theme);
+                portfolio(f, rows, p, &members, self.account, theme);
                 f.render_widget(Paragraph::new(details).block(block), info);
             }
             Screen::Themes => {
@@ -561,72 +1043,141 @@ impl App {
             Screen::Wallets | Screen::Groups => {
                 let groups = self.screen == Screen::Groups;
                 let [title, rows] = Layout::vertical([Length(2), Min(1)]).areas(body);
-                f.render_widget(
-                    Line::from(if groups {
-                        "Switch group"
-                    } else {
-                        "Group  /  Wallet"
-                    })
-                    .bold(),
-                    title,
-                );
-                list(
-                    f,
-                    rows,
-                    destinations(p, groups)
-                        .into_iter()
-                        .map(|((g, w), _)| {
-                            if groups {
-                                g.to_owned()
-                            } else {
-                                format!("{g}  /  {w}")
-                            }
+                let (heading, items) = if groups {
+                    (
+                        "Groups".to_string(),
+                        p.groups()
+                            .into_iter()
+                            .map(|(g, i)| {
+                                if i.is_none() {
+                                    format!("{g}  ·  Empty")
+                                } else {
+                                    g.to_owned()
+                                }
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    (
+                        self.wallet_scope.as_ref().map_or_else(
+                            || "Wallets · Group  /  Wallet".to_string(),
+                            |g| format!("Wallets · {g}"),
+                        ),
+                        self.wallet_entries(p)
+                            .into_iter()
+                            .map(|w| {
+                                let name = if self.wallet_scope.is_some() {
+                                    w.name.to_string()
+                                } else {
+                                    format!("{}  /  {}", w.group, w.name)
+                                };
+                                if w.account.is_none() {
+                                    format!("{name} · Empty")
+                                } else {
+                                    name
+                                }
+                            })
+                            .collect(),
+                    )
+                };
+                f.render_widget(Line::from(heading).bold(), title);
+                if items.is_empty() {
+                    f.render_widget(
+                        Line::from(if groups {
+                            "No groups yet. Press a to add one."
+                        } else {
+                            "No wallets yet. Press a to add one."
                         })
-                        .collect(),
-                    self.cursor,
-                    theme,
-                );
+                        .fg(theme.muted),
+                        rows,
+                    );
+                } else {
+                    list(f, rows, items, self.cursor, theme);
+                }
             }
-            Screen::RenameGroup => {
+            Screen::DeleteWallet => {
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from("Rename group").bold(),
-                        Line::from(format!("Current group · {}", self.location(p).0))
-                            .fg(theme.muted),
+                        Line::from("Delete empty wallet?").fg(theme.danger).bold(),
                         Line::raw(""),
-                        Line::raw("New group name"),
+                        Line::from(format!("{}  /  {}", self.group, self.wallet)).bold(),
+                        Line::raw("The group and any encrypted vault stay on this device."),
+                    ])
+                    .wrap(Wrap { trim: false }),
+                    body,
+                );
+            }
+            Screen::RenameWallet => {
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from("Edit wallet").bold(),
+                        Line::from(format!("Group · {}", self.group)).fg(theme.muted),
+                        Line::raw(""),
+                        Line::raw("Wallet name"),
+                        Line::from(format!("{}▏", self.wallet)).fg(theme.highlight),
+                        Line::from(format!(
+                            "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
+                        ))
+                        .fg(theme.muted),
+                        Line::raw(""),
+                        Line::raw("Applies to all accounts in this wallet."),
+                    ])
+                    .wrap(Wrap { trim: false }),
+                    body,
+                );
+            }
+            Screen::DeleteGroup => {
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from("Delete empty group?").fg(theme.danger).bold(),
+                        Line::raw(""),
+                        Line::from(self.group.as_str()).bold(),
+                        Line::raw("Remove this group from this device."),
+                    ]),
+                    body,
+                );
+            }
+            Screen::AddGroup | Screen::RenameGroup => {
+                let editing = self.screen == Screen::RenameGroup;
+                let (title, context) = if editing {
+                    (
+                        "Edit group",
+                        format!("Current group · {}", p.groups()[self.cursor].0),
+                    )
+                } else {
+                    ("Add group", "Create an empty group on this device.".into())
+                };
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from(title).bold(),
+                        Line::from(context).fg(theme.muted),
+                        Line::raw(""),
+                        Line::raw("Group name"),
                         Line::from(format!("{}▏", self.group)).fg(theme.highlight),
                         Line::from(format!(
                             "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
                         ))
                         .fg(theme.muted),
                         Line::raw(""),
-                        Line::raw("Applies to every wallet in this group."),
+                        Line::raw(if editing {
+                            "Applies to every wallet in this group."
+                        } else {
+                            "Open the group to create a wallet."
+                        }),
                     ])
                     .wrap(Wrap { trim: false }),
                     body,
                 );
             }
-            Screen::Group | Screen::Wallet => {
-                let group = self.screen == Screen::Group;
-                let (label, text, default) = if group {
-                    ("Group name", &self.group, self.location(p).0)
-                } else {
-                    ("Wallet name", &self.wallet, WATCH_ONLY)
-                };
-                let context = if group {
-                    "Use an existing group or name a new one.".to_string()
-                } else {
-                    format!("Group · {}", self.group)
-                };
+            Screen::Wallet => {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from("Create wallet").bold(),
-                        Line::from(context).fg(theme.muted),
+                        Line::from(format!("Group · {}", self.group)).fg(theme.muted),
                         Line::raw(""),
-                        Line::raw(label),
-                        Line::from(format!("{text}▏")).fg(theme.highlight),
-                        Line::raw(format!("Leave blank for {default}")),
+                        Line::raw("Wallet name"),
+                        Line::from(format!("{}▏", self.wallet)).fg(theme.highlight),
+                        Line::raw("Leave blank for Watch Only or BIP39"),
                         Line::raw(""),
                         Line::from(format!(
                             "Up to {NAME_LIMIT} characters · A–Z, a–z, 0–9, ._-"
@@ -638,23 +1189,95 @@ impl App {
                     body,
                 );
             }
+            Screen::Recovery if matches!(self.recovery.step, Step::Preview | Step::Details) => {
+                address_review(f, body, theme, &self.recovery);
+                if self.message.is_empty() {
+                    f.render_widget(
+                        Paragraph::new(vec![
+                            Line::from("NEAR public key → api.fastnear.com · 8 max")
+                                .fg(theme.muted),
+                            if self.recovery.step == Step::Details {
+                                let n = self.recovery.targets()[self.recovery.cursor].network;
+                                let (primary, backup) = n.price_providers();
+                                Line::from(format!("On save  {primary} → {backup}")).fg(theme.muted)
+                            } else {
+                                Line::from("BTC also on XBT · Skips XMR, TON, Starknet")
+                                    .fg(theme.muted)
+                            },
+                            Line::from("Providers can link public addresses.").fg(theme.accent),
+                        ]),
+                        status,
+                    );
+                }
+            }
+            Screen::Recovery if matches!(self.recovery.step, Step::Scanning | Step::Overview) => {
+                scan_grid(
+                    f,
+                    body,
+                    theme,
+                    &self.recovery.progress(),
+                    self.recovery.tick,
+                );
+                if self.message.is_empty() {
+                    let note = if self.recovery.step == Step::Scanning {
+                        "· Queued    ⠋ Fetching    ○ No balance"
+                    } else {
+                        "○ No balance    Save fetches USD prices + 24h"
+                    };
+                    f.render_widget(
+                        Paragraph::new(vec![
+                            Line::from(note).fg(theme.muted),
+                            Line::from(vec![
+                                "✓ Funded   ".fg(theme.success),
+                                "✗ Failed   ".fg(theme.failure),
+                                "! Funded + errors".fg(theme.accent),
+                            ]),
+                        ]),
+                        status,
+                    );
+                }
+            }
+            Screen::Recovery if self.recovery.step == Step::Words => {
+                word_grid(f, body, theme, self.recovery.word_grid());
+            }
+            Screen::Recovery => {
+                let mut text = self.recovery.lines(p, self.account);
+                if self.recovery.step == Step::Derive {
+                    text = format!(
+                        "{}  /  {}\nAdd {} account\n\n{text}",
+                        self.group,
+                        self.wallet,
+                        self.selected().name
+                    );
+                }
+                f.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), body);
+            }
             Screen::Source => {
+                let option = |idx, label: &str| {
+                    if self.cursor == idx {
+                        Line::from(format!(" › {label} "))
+                            .bg(theme.highlight)
+                            .fg(theme.background)
+                            .bold()
+                    } else {
+                        Line::from(format!("   {label}"))
+                    }
+                };
                 f.render_widget(
                     Paragraph::new(vec![
-                        Line::from(format!("{}  /  {}", self.group, self.wallet)).bold(),
+                        Line::from(format!("{}  /  {}", self.group, self.source_name())).bold(),
                         Line::raw(""),
                         Line::raw("Wallet source"),
-                        Line::from(
-                            " › Watch Only "
-                                .bg(theme.highlight)
-                                .fg(theme.background)
-                                .bold(),
-                        ),
-                        Line::from("   Seed Phrase     Unavailable").fg(theme.muted),
+                        option(0, "Watch Only"),
+                        option(1, "Seed Phrase · BIP39"),
+                        option(2, "Empty watch wallet"),
                         Line::from("   Private Key     Unavailable").fg(theme.muted),
                         Line::raw(""),
-                        Line::raw("Only public addresses are supported."),
-                        Line::raw("Save the first account to create the wallet."),
+                        Line::raw(match self.cursor {
+                            0 => "Import one public address.",
+                            1 => "Encrypted vault · offline proofs only.",
+                            _ => "Save now. Open the wallet to add an address.",
+                        }),
                     ])
                     .wrap(Wrap { trim: false }),
                     body,
@@ -684,7 +1307,17 @@ impl App {
                 list(f, rows, items, self.network, theme);
                 let text = results
                     .get(self.network)
-                    .map_or("No match. Backspace to edit.", |n| n.scope());
+                    .map_or("No match. Backspace to edit.", |n| {
+                        if p.is_seed_wallet((&self.group, &self.wallet)) {
+                            if mnyawa_chains::recovery::supports_derivation(n) {
+                                "Unlock to derive a receiving address."
+                            } else {
+                                "BIP39 unavailable. Use a watch wallet."
+                            }
+                        } else {
+                            n.scope()
+                        }
+                    });
                 f.render_widget(
                     Paragraph::new(text)
                         .wrap(Wrap { trim: true })
@@ -712,21 +1345,89 @@ impl App {
             Screen::Delete => {
                 let [heading, details] = Layout::vertical([Length(1), Min(1)]).areas(body);
                 f.render_widget(
-                    Line::from("Delete watch-only account?")
-                        .fg(theme.danger)
-                        .bold(),
+                    Line::from("Delete account?").fg(theme.danger).bold(),
                     heading,
                 );
                 let summary = crate::deletion_summary(p, self.account).expect("selected account");
                 f.render_widget(Paragraph::new(summary).wrap(Wrap { trim: true }), details);
             }
+            Screen::Names => {
+                let a = &p.accounts()[self.account];
+                let mut lines = vec![
+                    Line::from("NEAR · Linked names").bold(),
+                    Line::from(format!("{} / {}", a.location().0, a.location().1)).fg(theme.muted),
+                    Line::from(a.address()).fg(theme.highlight),
+                    Line::raw(""),
+                ];
+                if let Some(r) = &self.name_review {
+                    let count = r.entries().len();
+                    lines.push(Line::from(format!(
+                        "{count} new · {} empty or saved · {} failed",
+                        r.skipped, r.failed
+                    )));
+                    if r.incomplete {
+                        lines.push(Line::from("Name lookup incomplete.").fg(theme.failure));
+                    }
+                    if let Some(entry) = r.entries().get(self.cursor) {
+                        lines.push(
+                            Line::from(format!(
+                                "Name {} of {count} · Full access verified",
+                                self.cursor + 1
+                            ))
+                            .fg(theme.success),
+                        );
+                        lines.push(Line::from(entry.address()).fg(theme.highlight).bold());
+                        let (amount, _) = entry.balance().expect("funded name");
+                        lines.push(Line::from(format!(
+                            "{} NEAR",
+                            crate::compact_balance(&amount)
+                        )));
+                        lines.push(Line::from("Saved names are watch-only.").fg(theme.muted));
+                    } else {
+                        lines.push(Line::raw("No new funded names to save."));
+                    }
+                } else if self.name_lookup.is_some() {
+                    lines.push(Line::raw("Checking linked names and balances…"));
+                    lines.push(Line::from("The implicit address is saved.").fg(theme.muted));
+                } else {
+                    lines.extend([
+                        Line::raw("Check up to 8 names for this public key?"),
+                        Line::from("Names and balances · api.fastnear.com").fg(theme.highlight),
+                        Line::from("Key verification · free.rpc.fastnear.com").fg(theme.highlight),
+                        Line::raw("Providers can link these accounts."),
+                        Line::raw("Review funded names before saving."),
+                        Line::from(a.chain().price_host()).fg(theme.muted),
+                    ]);
+                }
+                f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+            }
             Screen::Review => {
                 let n = self.selected();
                 let (group, wallet) = (&self.group, &self.wallet);
+                if n.slug == "near"
+                    && mnyawa_chains::near::implicit(&self.address)
+                    && self.message.is_empty()
+                {
+                    f.render_widget(
+                        Paragraph::new(vec![
+                            Line::from("Also check up to 8 names · api.fastnear.com")
+                                .fg(theme.highlight),
+                            Line::raw("Full access check · free.rpc.fastnear.com"),
+                            Line::raw("Providers can link names to this public key."),
+                        ]),
+                        status,
+                    );
+                }
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(format!("{group}  /  {wallet}")).fg(theme.muted),
                         Line::from(format!("Confirm import · {}", n.name)).bold(),
+                        Line::from(
+                            self.derived
+                                .as_ref()
+                                .map_or_else(|| n.scope(), |d| d.candidate().path.as_str()),
+                        )
+                        .fg(theme.muted),
                         Line::from(self.address.as_str()).fg(theme.highlight),
                         Line::from("Public address sent to").fg(theme.muted),
                         Line::raw(n.balance_hosts()),
@@ -739,12 +1440,14 @@ impl App {
                 );
             }
         };
-        f.render_widget(
-            Paragraph::new(self.message.as_str())
-                .fg(theme.highlight)
-                .wrap(Wrap { trim: true }),
-            status,
-        );
+        if !self.message.is_empty() {
+            f.render_widget(
+                Paragraph::new(self.message.as_str())
+                    .fg(theme.highlight)
+                    .wrap(Wrap { trim: true }),
+                status,
+            );
+        }
         f.render_widget(Paragraph::new(hints), keys);
     }
 }
@@ -752,6 +1455,66 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_grid_shows_progress_and_all_states_at_minimum_size() {
+        use ScanState::*;
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut rows: Vec<_> = mnyawa_chains::NETWORKS
+            .iter()
+            .filter(|n| mnyawa_chains::recovery::supports_derivation(n))
+            .map(|network| NetworkProgress {
+                network,
+                state: Queued,
+                done: 0,
+                total: 1,
+            })
+            .collect();
+        for (row, state) in rows
+            .iter_mut()
+            .zip([Fetching, Funded, Partial, Empty, Failed])
+        {
+            row.state = state;
+            row.done = usize::from(state != Fetching);
+        }
+        let render = |rows: &[NetworkProgress], tick| {
+            let mut t = Terminal::new(TestBackend::new(46, 12)).unwrap();
+            t.draw(|f| scan_grid(f, f.area(), &THEMES[0], rows, tick))
+                .unwrap();
+            t.backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+        let active = render(&rows, 0);
+        for label in [
+            "4/28 networks",
+            "14%",
+            "4/28 checks",
+            "2 funded",
+            "2 with errors",
+            "⠋ BTC",
+            "✓ ETH",
+            "! XBT",
+            "○ SOL",
+            "✗ ZEC",
+            "· XLAYER",
+            "━",
+            "─",
+        ] {
+            assert!(active.contains(label), "missing {label}");
+        }
+        assert!(render(&rows, 1).contains("⠙ BTC"));
+        for row in &mut rows {
+            row.state = Empty;
+            row.done = 1;
+        }
+        let complete = render(&rows, 2);
+        assert!(complete.contains("Scan complete · 28/28 networks") && complete.contains("100%"));
+        assert_eq!(complete.matches('○').count(), 28);
+    }
 
     #[test]
     fn provider_colors_and_reading_marks_follow_the_latest_attempt() {

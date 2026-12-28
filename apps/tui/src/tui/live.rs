@@ -10,15 +10,25 @@ pub(super) struct Live {
     pending: VecDeque<Target>,
     running: Vec<(Target, JoinHandle<Result<Readings>>)>,
     errors: usize,
+    cache_failed: bool,
     total: usize,
+    prices_only: bool,
 }
 
 impl Live {
     pub(super) fn begin(&mut self, p: &Profile, indices: Vec<usize>) {
+        self.queue(indices.into_iter().map(|i| p.accounts()[i].target()), false);
+    }
+
+    pub(super) fn prices(&mut self, targets: Vec<Target>) {
+        self.queue(targets.into_iter(), true);
+    }
+
+    fn queue(&mut self, targets: impl Iterator<Item = Target>, prices_only: bool) {
         self.errors = 0;
-        self.pending = indices
-            .into_iter()
-            .map(|i| p.accounts()[i].target())
+        self.cache_failed = false;
+        self.prices_only = prices_only;
+        self.pending = targets
             .filter(|target| !self.running.iter().any(|(t, _)| t == target))
             .collect();
         self.total = self.pending.len() + self.running.len();
@@ -35,8 +45,19 @@ impl Live {
                 .iter()
                 .any(|a| t.matches(a) && a.location() == account.location())
         });
+        self.prices_only = false;
         self.pending.push_front(account.target());
         self.total = self.pending.len() + self.running.len();
+    }
+
+    pub(super) fn add_price(&mut self, target: Target) {
+        if !self.busy() {
+            self.prices(vec![target]);
+        } else if !self.pending.contains(&target) && !self.running.iter().any(|(t, _)| t == &target)
+        {
+            self.pending.push_front(target);
+            self.total += 1;
+        }
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -67,12 +88,13 @@ impl Live {
             }
             let (target, job) = self.running.swap_remove(i);
             if current(&target, p) {
-                let result = job
-                    .join()
-                    .unwrap_or(Err("Lookup failed"))
-                    .and_then(|v| p.apply(&target, v));
-                if !matches!(result, Ok(errors) if errors.is_empty()) {
-                    self.errors += 1;
+                match job.join().unwrap_or(Err("Lookup failed")) {
+                    Err(_) => self.errors += 1,
+                    Ok(v) => match p.apply(&target, v) {
+                        Err(_) => self.cache_failed = true,
+                        Ok(errors) if !errors.is_empty() => self.errors += 1,
+                        _ => {}
+                    },
                 }
             }
         }
@@ -89,9 +111,18 @@ impl Live {
         if app.screen == Screen::Home && !p.accounts().is_empty() {
             let done = self.total - self.pending.len() - self.running.len();
             app.message = if self.busy() {
-                format!("Refreshing wallet · {done}/{}", self.total)
+                let label = if self.prices_only {
+                    "Fetching prices"
+                } else {
+                    "Refreshing wallet"
+                };
+                format!("{label} · {done}/{}", self.total)
+            } else if self.cache_failed {
+                "Cache write failed · check local storage".into()
             } else if self.errors > 0 {
                 format!("Wallet · {} assets with errors", self.errors)
+            } else if self.prices_only {
+                "Wallet saved · prices updated".into()
             } else {
                 "Wallet updated".into()
             };

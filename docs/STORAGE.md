@@ -2,13 +2,33 @@
 
 [Home](../README.md) · [Wallet flows](FLOWS.md) · [Sync](SYNC.md)
 
-## Current watch-only profile
+## Current terminal profile
 
-The terminal stores `watch.json` in the OS local data directory under `mnyawa` (normally `~/.local/share/mnyawa` on Linux). An absolute `MNYAWA_DATA_DIR` overrides the directory. Version 2 stores a group and wallet name on each watched entry. Both versions contain network slugs and public addresses. The terminal validates and discards legacy balance and price snapshots on open. The next profile edit omits them. Balance, price, 24-hour comparisons and status survive only in memory. Values are decimal integer strings in atomic units and trillionths of a dollar respectively. Times are Unix seconds. Balances use retrieval time and prices use source time.
+The terminal stores `watch.json` in the OS local data directory under `mnyawa` (normally `~/.local/share/mnyawa` on Linux). An absolute `MNYAWA_DATA_DIR` overrides the directory. Version 2 stores a group and wallet name on each watched entry. All versions contain network slugs and public addresses. Profiles older than version 7 discard legacy snapshots on open. Comparison quotes and lookup status remain session-only. Values are decimal integer strings in atomic units and trillionths of a dollar respectively. Times are Unix seconds. Balances use retrieval time and prices use source time.
 
-Opening version 1 assigns **Main / Watch Only** in memory. The next successful profile edit writes version 2. Refreshes do not write the profile. Older clients cannot open version 2. Names are case-sensitive and allow 1–18 ASCII letters, digits, spaces, dots, underscores or hyphens without leading or trailing spaces. These labels stay local.
+Opening version 1 assigns **Main / Watch Only** in memory. The next ordinary profile edit writes version 2. Older clients cannot open version 2. Names are case-sensitive and allow 1–18 ASCII letters, digits, spaces, dots, underscores or hyphens without leading or trailing spaces. These labels stay local.
 
-Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. A failed terminal lookup clears the affected in-memory reading. Test any future migration with version 1 and 2 data before replacing this format.
+Version 3 introduced BIP39 account origins. Derived entries add an origin with a public derivation path and a random 16-byte salt that identifies a separate [encrypted vault](SECURITY.md#experimental-terminal-vault). Existing public entries retain their addresses and have no origin. Version 2 clients cannot open version 3. Keep both files together when backing up. Keep a separate phrase backup for key recovery.
+
+Group edits upgrade older terminal profiles to version 4. The optional `groups` list keeps group names independently of wallets. The menu combines these names with groups from account records, including those from earlier versions. Only empty groups can be removed. Version 4 keeps existing vault references. Older clients cannot read version 4.
+
+Creating an empty wallet, renaming a wallet or deleting an account upgrades the terminal profile to version 5. The optional `wallets` list holds group and wallet name pairs. The menu combines those pairs with account locations so existing wallets remain available. Older clients cannot read version 5. Renaming a wallet updates its account labels without changing vault references. Removing its last account leaves the wallet empty. Deleting an empty wallet preserves its group and any encrypted vault.
+
+Version 6 stores each seed wallet’s group, wallet name and vault salt in `seeds`. Profiles from versions 3–5 recover the link from remaining account origins in memory and persist it on the next edit. Conflicting salts block loading. An older wallet already missing all origins cannot recover this link automatically. Renaming or removing the last address preserves the link. Deleting the empty wallet removes the link. Older clients cannot open version 6.
+
+Version 7 persists each address’s last successful native balance and USD unit price in plaintext. A funded seed import or successful refresh upgrades the profile. Earlier clients cannot read version 7. A failed lookup retains the previous value and timestamp. The UI marks cached readings and derived totals with **~**. There is no automatic expiry. Deleting an address removes its readings. Keep this file private.
+
+Version 8 stores the selected EVM network with a `selected_network` flag on its address record. The first saved network selection upgrades the profile. Each wallet can have one marked network per EVM address. Selection follows that record through USD sorting and wallet renames. Deleting the account removes its preference. Earlier clients cannot read version 8.
+
+Version 9 also allows one selected NEAR address per wallet. Saving a NEAR selection upgrades the profile and preserves existing EVM preferences. Grouping uses the wallet location. Each address retains its own balances and signing permissions. Earlier clients cannot read version 9.
+
+Version 10 adds a local `menu` with the active wallet and optional custom ordering. Each reference uses the group and wallet names. The first wallet selection or move saves these preferences. Reordering leaves account records in place. New entries follow the custom order alphabetically. Renames update references and deletion removes them. If the last active wallet is empty or no selection exists, the terminal starts with the first stored account. Earlier clients cannot read version 10.
+
+Version 11 adds `menu.group_order` on the first group move. The terminal preserves wallet order and the active wallet. Renamed groups keep their positions. New groups follow the saved list in alphabetical order. Earlier clients cannot read version 11.
+
+The terminal syncs a temporary vault and installs it without replacing an existing file before saving the profile. A failed profile write rolls back new rows and attempts to remove the new vault. A crash between writes can leave an unreferenced encrypted file. Deleting accounts leaves the vault on disk, even after deleting its last entry.
+
+Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. Test any future migration with version 1 and 2 data before replacing this format.
 
 The interactive terminal stores its color preference in a separate `theme` file beside `watch.json`. It contains only the theme name. Missing, unrecognized or unreadable preferences fall back to Ember. Changing themes leaves wallet data untouched.
 

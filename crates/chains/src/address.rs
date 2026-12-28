@@ -147,6 +147,10 @@ fn kaspa(a: &str) -> bool {
     if !matches!((version, groups.len()), (0 | 8, 61) | (1, 63)) {
         return false;
     }
+    kaspa_checksum(groups) == 0
+}
+
+fn kaspa_checksum(groups: Vec<u8>) -> u64 {
     let mut sum = 1u64;
     for v in b"kaspa".iter().map(|b| b & 31).chain([0]).chain(groups) {
         let top = sum >> 35;
@@ -166,7 +170,26 @@ fn kaspa(a: &str) -> bool {
             }
         }
     }
-    sum == 1
+    sum ^ 1
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn kaspa_address(key: [u8; 32]) -> String {
+    use bech32::ByteIterExt;
+    let mut groups: Vec<_> = std::iter::once(0)
+        .chain(key)
+        .bytes_to_fes()
+        .map(|x| x.to_u8())
+        .collect();
+    let sum = kaspa_checksum([groups.as_slice(), &[0; 8]].concat());
+    groups.extend((0..8).rev().map(|i| ((sum >> (5 * i)) & 31) as u8));
+    let mut address = String::from("kaspa:");
+    address.extend(
+        groups
+            .into_iter()
+            .map(|v| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l"[v as usize] as char),
+    );
+    address
 }
 
 impl Network {

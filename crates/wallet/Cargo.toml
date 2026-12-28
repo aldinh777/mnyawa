@@ -13,3 +13,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 mnyawa-chains = { path = "../chains" }
+argon2 = { version = "0.6", features = ["zeroize"] }
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+zeroize = "1"

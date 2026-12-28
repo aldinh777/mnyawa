@@ -17,7 +17,7 @@ Each device owns its wallet state. The shared Rust application layer exposes ope
 
 ## Workspace layout
 
-The workspace contains `crates/domain`, `crates/chains`, `crates/wallet` and the [Ratatui terminal client](../apps/tui/src/tui/mod.rs) in `apps/tui`. Crossterm handles input, paste events and terminal mode. Redirected streams use line prompts. Terminal watch profiles currently use a versioned JSON file. The tree below shows the proposed architecture as the project grows.
+The workspace contains `crates/domain`, `crates/chains`, `crates/wallet` and the [Ratatui terminal client](../apps/tui/src/tui/mod.rs) in `apps/tui`. Crossterm handles input, paste events and terminal mode. Redirected streams use line prompts. Terminal watch profiles currently use a versioned JSON file. Native-only [derivation](../crates/chains/src/recovery.rs) constructs addresses and domain-specific ownership proofs. The [terminal vault](../crates/wallet/src/watch/vault.rs) handles password encryption, bounded balance checks, saving and one-operation unlock. A password allows a portable local vault but exposes offline password guessing if files are copied. Neither the browser nor piped prompts accept secrets. The tree below shows the proposed architecture as the project grows.
 
 ```text
 crates/

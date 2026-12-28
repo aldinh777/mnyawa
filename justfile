@@ -2,7 +2,7 @@
 default:
     @just --list
 
-# Run the watch-only terminal wallet
+# Run the terminal wallet
 run:
     cargo run --locked
 

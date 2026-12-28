@@ -20,7 +20,7 @@ The project name and terminal command come from **Mnya**la **Wa**llet.
 
 The design covers five overlapping [account types](docs/CHAINS.md#account-types) for tracking holdings and recovering accounts.
 
-Both clients currently watch individual public addresses. Never enter a recovery phrase or private key.
+Both clients watch public addresses. The interactive terminal also supports experimental [BIP39 import](docs/FLOWS.md#terminal-bip39-import). Use disposable test phrases only. Never enter recovery words in the browser, line prompts or public address fields.
 
 ## Run the watch-only browser wallet
 
@@ -41,19 +41,56 @@ Use the palette button or press **t** outside a form field to preview **Ember**,
 
 The experimental browser profile is unencrypted and separate from the terminal wallet. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
 
-## Run the watch-only terminal wallet
+## Run the terminal wallet
 
 Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive terminal this opens the full-screen Ratatui interface. The first build may download dependencies.
 
-1. Press **Enter** on **Create wallet**. Name the group and wallet or accept **Main** and **Watch Only**. Confirm the **Watch Only** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
+For a test phrase, choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase · BIP39** with **↓** and **Enter**. Review the [scan scope](docs/CHAINS.md#terminal-bip39-paths) before pressing **y**. Press **s** to save funded entries and an encrypted vault. The terminal then fetches USD prices and 24-hour comparisons automatically. The first saved seed wallet sets one password for all seed wallets in this profile, across groups. Each import, derivation and proof requires local authorization. For another account, press **i**, select the network and unlock locally. Review the first unsaved receiving address and press **y** to save it even at zero balance. Press **p** on a derived entry for an offline ownership proof. There is no transaction signing or broadcast.
+
+For a public address, follow these steps.
+
+1. Press **Enter** on **Create wallet**. Name the wallet or accept **Watch Only**. Saving uses the current group or creates **Main** if no groups exist. Confirm the **Watch Only** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save the address locally and fetch its native balance, USD price and 24-hour price comparison.
 
 Press **t** on the welcome or portfolio screen to choose a theme. Preview the header and portfolio colors with **↑/↓**, save with **Enter** or cancel with **Esc**. Choose **Ember** (default), **Lagoon** (Hyperliquid-inspired teal and mint), **Midnight** (lilac and blue) or **Paper** (light). The terminal saves your selection locally.
 
-**Opening or switching wallets in the TUI requests fresh balances and prices for the current wallet.** Its public addresses go to the corresponding balance providers. There is no timed refresh. Press **g** to switch groups or **e** to rename the current group. Press **n** for a new wallet, **w** to switch wallets or **i** to add an address to the current wallet. Use **↑/↓** for accounts and **←/→** for networks sharing an EVM address. **Total Portfolio** covers the current wallet. The table hides addresses and shows each network’s balance, unit price and USD balance. The details panel shows the selected asset’s full public address, providers and reading ages. Press **r** to refresh the entire wallet, including every network on shared accounts. **R** is an alias. Press **d** to review account deletion across all listed networks in this wallet. Confirm with **y**. Press **Esc** to go back or **q** on the home screen to quit. Use a terminal at least 50 columns wide and 21 rows tall. Piped input or output uses line prompts, imports into **Main / Watch Only** and fetches on confirmed import or explicit entry refresh only.
+### Terminal shortcuts
 
-After a refresh, **✓** beside a balance or price means the lookup succeeded and **✗** means it failed. The details panel lists the primary provider first and the backup second. Green means success, red means failure and gray means unused. The terminal keeps readings in memory. A failed lookup clears that reading.
+Press **g** for Groups or **w** for Wallets. Both menus use the same keys.
+
+| Key | Action |
+| --- | --- |
+| **↑ / ↓** | Highlight an entry |
+| **Shift+↑ / Shift+↓** | Move the highlighted entry up or down |
+| **Enter** | Open the highlighted entry |
+| **a** | Add a group or create a wallet in the current group |
+| **e** | Rename the highlighted entry |
+| **d / Delete** | Delete an empty group or wallet after confirmation |
+| **Esc** | Go back |
+
+The terminal saves the two menu orders independently and reopens the last active wallet on launch. Moving a wallet keeps it in its original group. See [wallet flows](docs/FLOWS.md#onboarding-and-portfolio) for how opening a group selects a wallet.
+
+**Opening or switching wallets requests fresh balances and prices for the current wallet.** Its public addresses go to the corresponding balance providers. There is no timed refresh.
+
+| Portfolio key | Action |
+| --- | --- |
+| **↑ / ↓** | Select an account |
+| **← / →** | Switch networks under **[EVM Account]** or addresses under **[Near Account]** |
+| **i** | Add an account to the current wallet |
+| **r / R** | Refresh all balances and prices in the current wallet |
+| **d / Delete** | Review removal of the selected account. Confirm with **y** |
+| **q** | Quit from the home screen |
+
+A single network or NEAR address appears as a plain row. The terminal remembers the selected member of each group across restarts. Deleting a shared EVM address removes all its listed networks in that wallet. Deleting a NEAR address removes only that address.
+
+**Total Portfolio** covers the current wallet. The table shows each holding’s balance, unit price and USD value. The details panel shows the selected asset’s full public address, providers and reading ages.
+
+Use a terminal at least 50 columns wide and 21 rows tall. Piped input or output uses line prompts, imports into **Main / Watch Only** and fetches on confirmed import or explicit entry refresh only.
+
+When you use **i** to add a 64-character implicit NEAR address, confirming the import also checks linked names. For an address you already saved, select it and press **n** then **y**. Review funded names with **↑/↓** and press **s** to save them as watch-only entries in the same wallet.
+
+After a refresh, **✓** beside a balance or price means the lookup succeeded and **✗** means it failed. The details panel lists the primary provider first and the backup second. Green means success, red means failure and gray means unused. The terminal saves timestamped balances and prices in plaintext alongside public addresses. **~** marks cached values on reopen or after a failed lookup, including totals that use them.
 
 The table shows the 24-hour price change beside each unit price and the dollar change beside each USD balance. Green shows gains and red shows losses. The total compares current quantities at both sets of prices. It excludes the effects of deposits and withdrawals. A missing comparison shows **n/a**.
 

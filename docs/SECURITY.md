@@ -32,3 +32,21 @@ Threats include malicious RPCs, deceptive token metadata, injected web content, 
 | Suspected security defect             | Stop the affected release path and report privately with redacted reproduction steps |
 
 Before public release designate a private reporting channel. Never request a user's seed phrase, live database or backup to reproduce a defect.
+
+## Experimental terminal vault
+
+Use disposable test phrases only. This implementation has no independent security review. The browser and redirected prompts stay watch-only. The interactive terminal accepts English BIP39 with an empty passphrase and never generates a new phrase. The vault password protects the local file and has no effect on address derivation.
+
+The [vault](../crates/wallet/src/watch/vault.rs) stores encrypted BIP39 entropy, enough to reconstruct the words. Each import draws a 16-byte salt and a 24-byte nonce from the OS. Argon2id v1.3 derives a 32-byte key with 64 MiB, three passes and one lane. [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/latest/chacha20poly1305/) authenticates the length and padded entropy with associated data `Mnyala vault v1`. The file `vault-v1-<hex salt>.bin` contains the nonce, 33 bytes of ciphertext and a 16-byte tag. See [password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). A copied vault permits offline password guesses. There is no OS keychain or password reset.
+
+For a fresh terminal profile, the first saved seed wallet sets the password for every group. Later imports authenticate against the first remaining seed vault locally and discard the decrypted buffer immediately. Each wallet still has an independent salt, nonce and encrypted file. If the first vault is missing or damaged, new seed imports fail closed. Removing the last seed wallet lets the next import set a new password. Watch-only wallets require no password. Existing separately encrypted wallets keep their original passwords. There is no automatic reset or re-encryption.
+
+The local profile contains public addresses, balances and USD prices in plaintext. Anyone with file access can read or alter these values. Cached readings may be stale.
+
+Secret fields are hidden. Esc, exit, reported focus loss and 120 seconds of inactivity clear secret entry state. The TUI clears its phrase and password buffers before allowing network checks. Each proof and each manual address derivation requires fresh authorization. The address preview holds only public data. Confirmed seed imports, implicit NEAR additions and explicit name checks disclose the NEAR public key to FastNEAR and candidate names to NEAR RPC providers. Names stay watch-only even after full access verification. No unlocked session persists. Zeroization is best effort. Terminal input buffers, clipboard managers, swap, crash dumps and library temporaries may retain copies. Public addresses, paths, proofs and challenges can appear in terminal scrollback. Keep an offline phrase backup. To restore after losing the password, use a fresh profile and the original words. This cannot restore labels or excluded addresses.
+
+### Proof verification
+
+Rebuild the UTF-8 statement from four lines separated by LF, with no trailing newline. Use the literal `Mnyala ownership proof v1`, network slug, exact public address and public challenge, in that order. Require a fresh challenge. Verify the public key maps to the reviewed address with the [selected encoding](CHAINS.md#terminal-bip39-paths). For Taproot apply the BIP86 tweak to the internal key. For Cardano verify the payment credential only.
+
+The terminal displays the public key and signature in hex. Secp256k1 uses a compressed key and compact ECDSA over SHA-256 of the statement. Ed25519 signs the statement bytes directly. Sr25519 uses context `mnyawa`. These are application-specific proofs. No transaction construction, arbitrary message signing, secret export or broadcast is available.

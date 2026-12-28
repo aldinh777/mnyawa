@@ -55,28 +55,57 @@ fn deletion_summary(p: &Profile, index: usize) -> Result<String> {
     let entries = p.account_entries(index)?;
     let a = &p.accounts()[index];
     let (group, wallet) = a.location();
+    if a.chain().slug == "near"
+        && p.accounts().iter().any(|b| {
+            b.location() == a.location() && b.chain().slug == "near" && b.address() != a.address()
+        })
+    {
+        return Ok(format!(
+            "{group} / {wallet} · NEAR\n{}\n\nRemove only this address and its cached readings? Other addresses and vault files stay on this device. Funds stay on-chain.",
+            a.address()
+        ));
+    }
     let networks = entries
         .iter()
         .map(|&i| p.accounts()[i].chain().name)
         .collect::<Vec<_>>()
         .join(", ");
-    let last = if p.wallet_rows(a.location()).len() == 1 {
-        "\nThis wallet will also disappear."
+    let last = if p
+        .accounts()
+        .iter()
+        .filter(|b| b.location() == a.location())
+        .count()
+        == entries.len()
+    {
+        "\nThe empty wallet will stay in Wallets."
+    } else {
+        ""
+    };
+    let vault = if entries
+        .iter()
+        .any(|&i| p.accounts()[i].candidate().is_some())
+    {
+        "Encrypted vault stays on disk.\n"
     } else {
         ""
     };
     Ok(format!(
-        "{group}  /  {wallet}\n{}\n\n{networks}\n\nRemove this address and saved balances from this device for every network shown.{last}\nFunds stay on-chain.",
+        "{vault}{group}  /  {wallet}\n{}\n\n{networks}\n\nRemove this address and saved balances from this device for every network shown.{last}\nFunds stay on-chain.",
         masked_address(a.address())
     ))
 }
 fn portfolio_total(p: &Profile) -> String {
     let (value, missing) = p.portfolio_usd();
+    let note = if p.accounts().iter().any(Account::cached) {
+        " (includes cached readings)"
+    } else {
+        ""
+    };
     match value {
         Some(total) if missing > 0 => {
-            format!("Total Portfolio  {total} USD  Partial, {missing} missing")
+            format!("Total Portfolio  {total} USD  Partial, {missing} missing{note}")
         }
-        Some(total) => format!("Total Portfolio  {total} USD"),
+        Some(total) => format!("Total Portfolio  {total} USD{note}"),
         None => "Total Portfolio  Unavailable".into(),
     }
 }
@@ -93,6 +122,12 @@ fn show(i: usize, a: &Account) {
         .price()
         .map(|(_, t)| format!("{} ({})", a.unit_price().unwrap(), age(t)))
         .unwrap_or("Unavailable".into());
+    if a.cached_balance() {
+        println!("   Cached balance");
+    }
+    if a.cached_price() {
+        println!("   Cached USD price");
+    }
     let value = a.usd_balance().unwrap_or("Unavailable".into());
     println!("   Balance  {balance}\n   USD price  {price}    USD balance  {value}");
     if let Some(change) = a.change() {

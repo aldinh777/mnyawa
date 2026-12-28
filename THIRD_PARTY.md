@@ -4,7 +4,10 @@ The Rust workspace resolves dependencies through [Cargo.lock](Cargo.lock). The i
 
 | Packages | Declared license choices |
 | --- | --- |
-| bitcoin | CC0-1.0 |
+| bitcoin, bip39 | CC0-1.0 |
+| argon2, chacha20poly1305, ed25519-bip32, getrandom, hmac, pbkdf2, sha2, zeroize | MIT or Apache-2.0 |
+| ed25519-dalek, schnorrkel | BSD-3-Clause |
+| substrate-bip39 | Apache-2.0 |
 | blake2, bs58, crc32fast, dirs, hex, num-bigint, reqwest, serde, serde_json, sha3 | MIT or Apache-2.0 |
 | bech32, crossterm, data-encoding, ratatui | MIT |
 | tempfile | MIT or Apache-2.0 |

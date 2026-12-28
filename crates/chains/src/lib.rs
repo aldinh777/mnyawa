@@ -1,12 +1,14 @@
 //! Watch-only native assets. Never infer network identity from a ticker.
 mod address;
+const FASTNEAR_API: &str = "api.fastnear.com";
+pub const FASTNEAR_RPC: &str = "free.rpc.fastnear.com";
 mod market;
 pub use market::MarketChange;
 mod provider;
 use Kind::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use provider::Client;
-pub use provider::{Lookup, Quote, total_usd, usd_balance, valuation};
+pub use provider::{Lookup, Quote, total_usd, usd_balance, usd_order, valuation};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -45,6 +47,15 @@ pub struct Network {
 }
 
 impl Network {
+    /// Stable quote identity for networks sharing the same native asset.
+    pub fn market_id(&self) -> &'static str {
+        if self.coin.is_empty() {
+            self.slug
+        } else {
+            self.coin
+        }
+    }
+
     pub fn is_evm(&self) -> bool {
         matches!(self.kind, Evm(_))
     }
@@ -78,12 +89,12 @@ impl Network {
     // Only equivalent, mainnet-specific APIs can share an adapter.
     pub(crate) fn backup(&self) -> Option<Self> {
         let host = match self.slug {
-            "btc" => "blockstream.info",
+            "btc" => "mempool.emzy.de",
             "xbt" => "mempool.guide",
             "robinhood" => "rpc.mainnet.chain.robinhood.com",
             "eth" => "eth.drpc.org",
             "sol" => "solana-rpc.publicnode.com",
-            "near" => "free.rpc.fastnear.com",
+            "near" => FASTNEAR_RPC,
             "bsc" => "bsc-dataseed.bnbchain.org",
             "avax" => "api.avax.network/ext/bc/C/rpc",
             "arb" => "arbitrum-one-rpc.publicnode.com",
@@ -115,7 +126,7 @@ impl Network {
 }
 
 macro_rules! networks {
- ($(($slug:literal,$name:literal,$sym:literal,$dec:literal,$kind:expr,$host:literal,$coin:literal)),+ $(,)?) => {
+ ($(($slug:literal,$name:literal,$sym:literal,$dec:literal,$kind:expr,$host:expr,$coin:literal)),+ $(,)?) => {
  pub static NETWORKS:&[Network]=&[$(Network{slug:$slug,name:$name,symbol:$sym,decimals:$dec,kind:$kind,host:$host,coin:$coin}),+];
  };
 }
@@ -127,7 +138,7 @@ networks![
         "BTC",
         8,
         Bitcoin,
-        "mempool.space",
+        "mempool.cakewallet.com",
         "bitcoin"
     ),
     ("xmr", "Monero", "XMR", 12, Private, "", "monero"),
@@ -160,15 +171,7 @@ networks![
     ),
     ("zec", "Zcash", "ZEC", 8, Zcash, "api.zecblock.com", "zcash"),
     ("sui", "Sui", "SUI", 9, Sui, "graphql.mainnet.sui.io", "sui"),
-    (
-        "near",
-        "NEAR",
-        "NEAR",
-        24,
-        Near,
-        "rpc.mainnet.near.org",
-        "near"
-    ),
+    ("near", "NEAR", "NEAR", 24, Near, FASTNEAR_API, "near"),
     (
         "hypercore",
         "Hyperliquid",
@@ -366,3 +369,9 @@ networks![
 thread_local! {
     pub static BROWSER_TIME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod recovery;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod near;

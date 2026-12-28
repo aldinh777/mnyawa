@@ -9,7 +9,8 @@
 The [network registry](../crates/chains/src/lib.rs) records the provider, asset, precision and price identifier for each target. The [lookup implementation](../crates/chains/src/provider.rs) defines request methods and response checks.
 
 - [Monero](https://www.getmonero.org/resources/user-guides/view_only.html) requires additional private information for a view-only wallet. Never enter it here. [Zcash](https://zecblock.com/docs) supports transparent t-addresses only.
-- Bitcoin and [Bitcoin Blake2b](https://bitcoin-blake.github.io/awesome-bitcoin-blake/) share address formats. Choose the correct network. XBT uses [Kilombino](https://mempool.kilombino.com/docs/api/rest) then [mempool.guide](https://mempool.guide/docs/api/rest) for balance and USD quotes. BTC uses [mempool.space](https://mempool.space/docs/api/rest) then [Blockstream Esplora](https://github.com/Blockstream/esplora/blob/master/API.md) for balances. BTC and Bitcoin Blake2b never share price or balance providers.
+- Bitcoin and [Bitcoin Blake2b](https://bitcoin-blake.github.io/awesome-bitcoin-blake/) share address formats. Choose the correct network. XBT uses [Kilombino](https://mempool.kilombino.com/docs/api/rest) then [mempool.guide](https://mempool.guide/docs/api/rest) for balances. USD quotes use [xbt.live](https://xbt.live/developers/) then Kilombino. The terminal compares the current quote with the closest USD point from the same provider 24 hours earlier, within 30 minutes. For xbt.live it uses the wallet feed and the price series in milliseconds. Offline fixtures check the series identity, currency, time window and fallback. BTC uses [Cake Wallet](https://mempool.cakewallet.com/docs/api/rest) then [Emzy](https://mempool.emzy.de/docs/api/rest) for balances. BTC and Bitcoin Blake2b never share price or balance providers.
+- NEAR uses [FastNEAR](https://github.com/fastnear/fastnear-api-server-rs) at `api.fastnear.com/v1/account/{account_id}/full`. Both clients check the returned account ID and use only `state.balance` in yoctoNEAR. Locked amounts, tokens and staking data are ignored. A failed lookup falls back to the finalized `view_account` query on `free.rpc.fastnear.com`. Offline tests cover confirmed zero, large amounts, missing state, account mismatch and fallback.
 - Hyperliquid covers spot HYPE. HyperEVM covers native HYPE. DOT uses Asset Hub free balance, TAO uses free balance and NEAR uses the liquid account amount. Staking positions are outside this view.
 - Cardano accepts one mainnet base or enterprise payment address. ICP accepts a ledger account ID, XRP a classic address and TON a friendly mainnet address. Stellar accepts G accounts. Sui and Starknet accept full-length hexadecimal addresses.
 - The original list below preserves the requested labels. The terminal uses OKB for [X Layer](https://www.okx.com/web3/explorer/xlayer), BNB Smart Chain for BNB, Avalanche C-Chain for AVAX, Arbitrum One for Arbitrum and Polygon PoS for POL.
@@ -91,7 +92,37 @@ For Bitcoin recovery, [BIP44](https://bips.dev/44/) stops external address disco
 
 [Monero view-only recovery](https://www.getmonero.org/resources/user-guides/view_only.html) needs a private view key and public spend key. Scanning from a suitable restore height finds incoming payments. Without up-to-date key images, spent outputs can inflate the balance. [Shielded Zcash](https://zcash.github.io/librustzcash/rustdoc/latest/zcash_client_backend/data_api/index.html) has its own scanning rules. Both clients support transparent Zcash addresses. Only the browser offers Monero price quotes in the UI.
 
-Discovery is a proposal. Keep it separate from refreshing known balances and importing transactions. Never start it during onboarding, sync or background refresh. Any future discovery action must explain which addresses providers could link and require explicit user consent. Keep private viewing material local.
+History discovery remains disabled. The [terminal import](FLOWS.md#terminal-bip39-import) offers a separate, explicitly confirmed balance check. No scan starts when entering words, opening a profile or syncing.
+
+### Terminal BIP39 paths
+
+The [native adapter](../crates/chains/src/recovery.rs) checks 46 network and address pairs on 28 networks. It uses English [BIP39](https://bips.dev/39/) with an empty passphrase. These are selected wallet conventions. Different paths, higher indices, token-only balances, staking, spent addresses, shielded funds and unsupported wallets can be missed. A zero result cannot establish that an address was never used.
+
+New imports check only index 0 on each path. Previously saved addresses at higher indices remain available. Manual additions use the first unsaved receiving index on the selected network. BTC and XBT use native SegWit. Substrate uses the root followed by `//0`, `//1` and so on.
+
+A confirmed seed import, adding an implicit NEAR address in the TUI or confirming **n** on a saved implicit address sends the NEAR public key to [FastNEAR](https://github.com/fastnear/fastnear-api-server-rs) at `api.fastnear.com/v0/public_key/{key}`. The [name lookup](../crates/chains/src/near.rs) checks up to eight unique named accounts at finality through `free.rpc.fastnear.com`. Only [full access keys](https://docs.auth.near.org/home/guides/sign-messages) qualify for native balance checks. A missing lookup or failed verification makes name coverage incomplete. Saved names are watch-only because key permissions may change.
+
+- Bitcoin and XBT each check four formats on two branches, giving 16 checks combined.
+- DOGE, ZEC, KAS and ADA each check receiving and change, giving 8 checks combined.
+- The other 22 networks each check one address, giving 22 checks combined.
+
+In the table, `i` is 0 and `r` covers 0 for receiving and 1 for change. See [registered coin types](https://github.com/satoshilabs/slips/blob/master/slip-0044.md). Secp256k1 keys use BIP32.
+
+| Network | Selected path and address |
+| --- | --- |
+| Bitcoin | `m/p'/0'/0'/r/i` for purposes 44, 49, [84](https://bips.dev/84/) and [86](https://bips.dev/86/). P2PKH, nested SegWit, native SegWit and Taproot |
+| Bitcoin Blake2b | Check the same BTC addresses separately on XBT for shared holdings. [Fork wallets](https://bitcoin-blake.github.io/awesome-bitcoin-blake/) may use other paths. No independent XBT path assumed. |
+| Ethereum, BNB Smart Chain, Avalanche C-Chain, Arbitrum One, Optimism, Robinhood, Base, Polygon PoS, Monad, HyperEVM, X Layer, Hyperliquid spot and Injective | `m/44'/60'/0'/0/i`. Last 20 bytes of Keccak-256 of the uncompressed public key without prefix. Injective encodes these bytes as Bech32 with prefix `inj`. |
+| Dogecoin, transparent Zcash, [Kaspa](https://kaspa.aspectron.org/wallets/primitives/derivations.html) | `m/44'/c'/0'/r/i`. Coin 3 for DOGE and 133 for ZEC use P2PKH. Coin 111111 uses the Kaspa x-only address. |
+| TRON, Internet Computer | `m/44'/c'/0'/0/i`. Coin 195 uses TRON Base58Check. Coin 223 uses a secp256k1 self-authenticating principal and default ledger subaccount. |
+| XRP | `m/44'/144'/i'/0/0` classic secp256k1 account |
+| Solana, [Sui](https://docs.sui.io/develop/transactions/transaction-auth/auth-overview), [NEAR](https://github.com/near/near-slip10), [Stellar](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md) | [SLIP-0010](https://github.com/satoshilabs/slips/blob/master/slip-0010.md) Ed25519. Respectively `m/44'/501'/i'/0'`, `m/44'/784'/i'/0'/0'`, `m/44'/397'/i'` for implicit accounts and `m/44'/148'/i'` for G accounts. |
+| Cardano | [Icarus](https://cips.cardano.org/cip/CIP-0003/annex/Icarus) root, [CIP-1852](https://cips.cardano.org/cips/cip1852) base addresses with `m/1852'/1815'/0'/r/i` and stake role 2, index 0 |
+| Polkadot and Bittensor | Substrate BIP39 entropy with sr25519. Root only, SS58 prefix 0 or 42 respectively. |
+
+Monero needs private viewing information. [TON](https://docs.ton.org/contracts/standard/wallets/mnemonics) and [Starknet](https://docs.starknet.io/learn/protocol/accounts) require wallet-specific contract parameters. The scan skips all three.
+
+**Evidence, 2026-12-29.** An offline import fixture verifies that Ethereum and Base share a USD quote, a failed Solana quote preserves the scanned balance and other wallets stay unchanged. Offline tests check the 46 index-0 candidates and validate every generated address with its adapter, compare selected BTC and ETH vectors and verify signatures for each key family. Offline fixtures cover BTC fallback and NEAR key identity, permissions and positive name filtering. Independent wallet interoperability for other paths and live scan coverage remain unverified.
 
 ## Implementation notes
 

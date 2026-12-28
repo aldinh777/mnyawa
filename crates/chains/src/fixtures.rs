@@ -87,7 +87,7 @@ fn each_public_adapter_accepts_one_atomic_unit_and_rejects_malformed_data() {
  Solana=>rpc(json!({"value":1})),
  Zcash=>json!({"data":{"address":a,"balanceZat":"1"}}),
  Sui=>json!({"data":{"address":{"balance":{"totalBalance":"1"}}}}),
- Near=>rpc(json!({"amount":"1"})),
+ Near=>json!({"account_id":a,"state":{"balance":"1"}}),
  Spot=>json!({"balances":[{"coin":"HYPE","total":"0.00000001"}]}),
  Tron=>json!({"address":a,"balance":1}),
  Xrp=>json!({"result":{"validated":true,"account_data":{"Account":a,"Balance":"1"}}}),
@@ -105,6 +105,39 @@ fn each_public_adapter_accepts_one_atomic_unit_and_rejects_malformed_data() {
  })
  });
         assert_eq!(amount, Ok(AtomicAmount(1)), "{}", n.slug);
+    }
+}
+
+#[test]
+fn fastnear_checks_account_identity_and_falls_back_to_final_rpc() {
+    let n = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+    let id = "fixture.near";
+    for balance in [0u128, 10u128.pow(25)] {
+        let lookup=n.balance_lookup(id,|url,body| {
+            assert_eq!(url,"https://api.fastnear.com/v1/account/fixture.near/full");
+            assert!(body.is_none());
+            Ok(json!({"account_id":id,"state":{"balance":balance.to_string(),"locked":"77"},"tokens":[{"balance":"8"}]}))
+        });
+        assert!(!lookup.used_backup);
+        assert_eq!(lookup.result, Ok(AtomicAmount(balance)));
+    }
+    for bad in [
+        json!({"account_id":"wrong.near","state":{"balance":"9"}}),
+        json!({"account_id":id,"state":null}),
+    ] {
+        let lookup = n.balance_lookup(id, |url, body| {
+            let Some(body) = body else {
+                return Ok(bad.clone());
+            };
+            assert_eq!(url, "https://free.rpc.fastnear.com");
+            assert_eq!(
+                body["params"],
+                json!({"request_type":"view_account","finality":"final","account_id":id})
+            );
+            Ok(rpc(json!({"amount":"7"})))
+        });
+        assert!(lookup.used_backup);
+        assert_eq!(lookup.result, Ok(AtomicAmount(7)));
     }
 }
 
@@ -157,7 +190,7 @@ fn price_requests_are_asset_only_and_reject_stale_quotes() {
         let (price, time) = n
             .fetch_price(|url| {
                 if n.slug == "xbt" {
-                    assert_eq!(url, "https://mempool.kilombino.com/api/v1/prices");
+                    assert_eq!(url, "https://xbt.live/api/v1/prices");
                     return Ok(json!({"USD":2,"time":now}));
                 }
                 assert!(!n.coin.is_empty());
@@ -185,17 +218,20 @@ fn bitcoin_retries_one_confirmed_balance_lookup_without_history() {
         calls.set(calls.get() + 1);
         assert!(body.is_none());
         if calls.get() == 1 {
-            assert_eq!(url, format!("https://mempool.space/api/address/{a}"));
+            assert_eq!(
+                url,
+                format!("https://mempool.cakewallet.com/api/address/{a}")
+            );
             return Err("DNS lookup failed");
         }
-        assert_eq!(url, format!("https://blockstream.info/api/address/{a}"));
+        assert_eq!(url, format!("https://mempool.emzy.de/api/address/{a}"));
         Ok(json!({"address":a,"chain_stats":{"funded_txo_sum":70,"spent_txo_sum":30}}))
     });
     assert!(lookup.used_backup);
     assert_eq!(lookup.result, Ok(AtomicAmount(40)));
     assert_eq!(calls.get(), 2);
     let lookup = btc.balance_lookup(&a, |url, _| {
-        assert!(url.starts_with("https://mempool.space/"));
+        assert!(url.starts_with("https://mempool.cakewallet.com/"));
         Ok(json!({"address":a,"chain_stats":{"funded_txo_sum":0,"spent_txo_sum":0}}))
     });
     assert!(!lookup.used_backup);
@@ -224,8 +260,8 @@ fn alternate_prices_require_fresh_asset_specific_usd() {
     for n in NETWORKS {
         let lookup=n.price_lookup(|url|{
             if n.slug=="xbt"{
-                if url=="https://mempool.kilombino.com/api/v1/prices"{return Err("offline")}
-                assert_eq!(url,"https://mempool.guide/api/v1/prices");
+                if url=="https://xbt.live/api/v1/prices"{return Err("offline")}
+                assert_eq!(url,"https://mempool.kilombino.com/api/v1/prices");
                 return Err("offline")
             }
             if url.starts_with("https://coins.llama.fi/"){return Err("Rate limited")}
@@ -261,8 +297,8 @@ fn blake_quote_retries_only_on_the_same_chain() {
         .as_secs();
     let quote = n
         .price_with_backup(|url| match url {
-            "https://mempool.kilombino.com/api/v1/prices" => Err("Request timed out"),
-            "https://mempool.guide/api/v1/prices" => Ok(json!({"USD":5,"time":now})),
+            "https://xbt.live/api/v1/prices" => Err("Request timed out"),
+            "https://mempool.kilombino.com/api/v1/prices" => Ok(json!({"USD":5,"time":now})),
             _ => panic!("unexpected provider"),
         })
         .unwrap();
@@ -523,11 +559,7 @@ fn live_providers() {
             let backup = n.alternate_price(get).map(|_| "OK");
             (primary, backup)
         });
-        let primary_host = if n.coin.is_empty() {
-            n.host
-        } else {
-            "coins.llama.fi"
-        };
+        let (primary_host, backup_host) = n.price_providers();
         rows.push([
             n.slug,
             "Price",
@@ -539,13 +571,7 @@ fn live_providers() {
             n.slug,
             "Price",
             "Backup",
-            if matches!(n.kind, Blake) {
-                n.backup().unwrap().host
-            } else if n.kraken_pair().is_some() {
-                "api.kraken.com"
-            } else {
-                "api.coingecko.com"
-            },
+            backup_host,
             backup.unwrap_or_else(|e| e),
         ]);
         balances += usize::from(n.enabled() && balance_ok);
@@ -596,8 +622,14 @@ fn historical_quotes_are_asset_only_and_match_the_current_provider() {
         ),
         (
             blake,
+            false,
+            "https://xbt.live/api/series?m=price&p=24h",
+            json!({"m":"price","unit":"usd","points":[[1700000900000_u64,5],[1700000000000_u64,42]]}),
+        ),
+        (
+            blake,
             true,
-            "https://mempool.guide/api/v1/historical-price?currency=USD&timestamp=1700000000",
+            "https://mempool.kilombino.com/api/v1/historical-price?currency=USD&timestamp=1700000000",
             json!({"prices":[{"time":1700000000,"USD":42}]}),
         ),
     ] {
@@ -609,6 +641,14 @@ fn historical_quotes_are_asset_only_and_match_the_current_provider() {
             .unwrap();
         assert_eq!(time, 1_700_000_000);
         assert_eq!(price.unit_price(), "$42.00");
+    }
+    for data in [
+        json!({"m":"price","unit":"btc","points":[[1700000000000_u64,42]]}),
+        json!({"m":"hashrate","unit":"usd","points":[[1700000000000_u64,42]]}),
+        json!({"m":"price","unit":"usd","points":[[1700001801000_u64,42]]}),
+        json!({"m":"price","unit":"usd","points":[[1700000000000_u64,0]]}),
+    ] {
+        assert!(blake.previous_price(now, false, |_| Ok(data)).is_err());
     }
     for data in [
         json!({"coins":{"coingecko:bitcoin":{"price":42,"timestamp":1700001801}}}),
