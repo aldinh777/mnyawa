@@ -31,7 +31,7 @@ rustup target add wasm32-unknown-unknown
 just browser
 ```
 
-Open [Mnyala on localhost](http://127.0.0.1:4173). Name the group and wallet or keep **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save offline** keeps the address local. **Save and fetch** requests its balance and a USD quote. For a price-only Monero lookup, open **Help**.
+Open [Mnyala on localhost](http://127.0.0.1:4173). Name the group and wallet or keep **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help**.
 
 Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a group, **New wallet** to create a wallet or **Add account** to watch another address or network. **Total Portfolio** covers all wallets. The holdings list shows the selected wallet. Open a holding to see its address and exact balance.
 

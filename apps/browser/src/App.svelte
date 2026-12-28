@@ -276,14 +276,14 @@
     index = i;
     selected = chain(accounts[i].network);
     address = accounts[i].address;
-    if (action === 'refresh') refresh(true);
+    if (action === 'refresh') refresh();
     else navigate(action);
   }
   async function save(next) {
     core('portfolio', { accounts: next });
     accounts = await store(next);
   }
-  async function refresh(live) {
+  async function refresh() {
     if (busy || !ready) return;
     busy = true;
     notice = '';
@@ -297,17 +297,14 @@
         selectWallet(item.group, item.wallet);
         index = i;
       }
-      let failed = [];
-      if (live) {
-        const item = { ...accounts[i] };
-        const results = await Promise.allSettled(
-          ['balance', 'price'].map((op) => lookup(core, op, item)),
-        );
-        for (const [j, key] of ['balance', 'price'].entries()) {
-          if (results[j].status === 'fulfilled') item[key] = results[j].value;
-          else failed.push(key);
-        }
-        if (failed.length < 2) await save(accounts.map((a, j) => (i === j ? item : a)));
+      const failed = [];
+      const item = { ...accounts[i] };
+      const results = await Promise.allSettled(
+        ['balance', 'price'].map((op) => lookup(core, op, item)),
+      );
+      for (const [j, key] of ['balance', 'price'].entries()) {
+        if (results[j].status === 'fulfilled') item[key] = results[j].value;
+        else failed.push(key);
       }
       if (fromList) {
         index = -1;
@@ -336,6 +333,7 @@
       notice = e.message;
     } finally {
       busy = false;
+      if (failed.length < 2) await save(accounts.map((a, j) => (i === j ? item : a)));
     }
   }
   async function priceOnly() {
@@ -688,19 +686,16 @@
             The listed backup may be used if the first provider fails. No transaction history is
             requested.
           </p>
-          <button class="primary" disabled={busy || !online} onclick={() => refresh(true)}>
+          <button class="primary" disabled={busy || !online} onclick={refresh}>
             {busy ? 'Updating…' : 'Save and fetch'}
             <Icon name="arrow" />
-          </button>
-          <button class="secondary" disabled={busy || !ready} onclick={() => refresh(false)}>
-            Save offline
           </button>
         {/if}
       {/if}
       {#if storageError}<div class="notice" role="alert">{storageError}</div>{/if}
 
       {#if notice}<div class="notice" role="alert">{notice}</div>{/if}
-      {#if !online}<div class="notice">Offline · Live updates are unavailable.</div>{/if}
+      {#if !online}<div class="notice">Offline · Connect to add an account or refresh balances.</div>{/if}
     </section>
     <footer>
       <Icon name="shield" size={16} /> Saved only in this browser. Clearing site data removes your portfolio.
@@ -810,7 +805,7 @@
       from the terminal app. Private browsing or clearing site data can erase them.
     </p>
     <p>
-      Saving offline contacts no providers. Check Refresh providers before using the refresh button.
+      Opening your portfolio contacts no providers. Check Refresh providers before using the refresh button.
       Some services block direct requests from browsers.
     </p>
     <p>
