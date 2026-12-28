@@ -10,6 +10,18 @@ I use several devices, so I want to sync my portfolio and preferences between th
 
 The project name and terminal command come from **Mnya**la **Wa**llet.
 
+## Wallet structure
+
+- **Wallet group** — A named collection of wallets.
+- **Wallet** — Organizes accounts under one source, such as a recovery phrase, an imported private key or watch-only information.
+- **Account** — Tracks holdings through one or more addresses. One account can span compatible networks, with separate balances on each.
+- **Asset** — A coin or token on a specific network. A holding is the amount of that asset in an account.
+- **Portfolio** — The combined holdings and total value of assets across wallets.
+
+The design covers five overlapping [account types](docs/CHAINS.md#account-types) for tracking holdings and recovering accounts.
+
+Both clients currently watch individual public addresses. Never enter a recovery phrase or private key.
+
 ## Run the watch-only browser wallet
 
 With Rust 1.100.0, Bun, npm, Python 3 and just installed, run these commands from the project root.

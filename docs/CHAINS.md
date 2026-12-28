@@ -65,6 +65,32 @@ Track these coins together in one portfolio. The order follows the requested lis
 
 Keep the five ETH balances separate by network. Likewise, track HYPE on Hyperliquid and HyperEVM separately. Never use a ticker alone to identify an asset.
 
+## Account types
+
+In the [wallet structure](../README.md#wallet-structure), the wallet source determines what information is available. The account type describes how addresses relate to holdings. The balance lookup method depends on both. For example, a single Bitcoin address lets you watch that address alone, even if it came from a wallet with thousands of addresses.
+
+These five types describe the planned design across all 31 targets. They can overlap. An EVM account can also come from a hierarchical deterministic (HD) wallet.
+
+| Account type | Portfolio targets | How to track holdings |
+| --- | --- | --- |
+| HD with multiple addresses | Bitcoin, Bitcoin Blake2b, Dogecoin, Kaspa, Cardano, transparent Zcash | Combine holdings across known receiving and change addresses. Follow each wallet’s derivation rules. |
+| Shared EVM address | Ethereum, BNB Smart Chain, Avalanche C-Chain, Arbitrum, Optimism, Robinhood, Base, Polygon, Monad, HyperEVM, X Layer | A single externally owned address can span networks. Query each selected network separately. |
+| Persistent account | Solana, Sui, NEAR, TRON, XRP, Bittensor, Stellar, Polkadot, Internet Computer, Hyperliquid, Injective | Look up a known account. Check the scope of each result, such as liquid funds, token accounts or subaccounts. |
+| Privacy | Monero, shielded Zcash | Scan for payments using network-specific viewing information. A public address alone cannot reveal the balance. |
+| Smart contract | TON, Starknet | Watch a known contract address. Recovery may also require the wallet version or deployment parameters. |
+
+Hyperliquid spot and Injective can share an identity with an EVM account. Keep their native lookups separate. For example, [Hyperliquid spot and HyperEVM](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/hypercore-less-than-greater-than-hyperevm-transfers) hold separate HYPE balances even when the address matches.
+
+### Address discovery and recovery
+
+Bitcoin’s four common single-key formats are legacy, nested SegWit, native SegWit and Taproot. Receiving and change are address roles within a format. Verify Bitcoin Blake2b derivation paths independently. Matching address prefixes alone cannot establish compatibility.
+
+For Bitcoin recovery, [BIP44](https://bips.dev/44/) stops external address discovery after 20 consecutive unused addresses. A batch of 16 is a possible request size, independent of that stopping rule. A previously used address with zero balance still counts as used. Include change when totaling unspent outputs. Treat failed lookups as unknown and mark incomplete totals. [Kaspa](https://kaspa.aspectron.org/wallets/primitives/derivations.html) and [Cardano](https://cips.cardano.org/cip/CIP-1852) also distinguish receiving and change branches. Check their recovery rules separately.
+
+[Monero view-only recovery](https://www.getmonero.org/resources/user-guides/view_only.html) needs a private view key and public spend key. Scanning from a suitable restore height finds incoming payments. Without up-to-date key images, spent outputs can inflate the balance. [Shielded Zcash](https://zcash.github.io/librustzcash/rustdoc/latest/zcash_client_backend/data_api/index.html) has its own scanning rules. Current clients support transparent Zcash addresses and Monero price quotes only.
+
+Discovery is a proposal. Keep it separate from refreshing known balances and importing transactions. Never start it during onboarding, sync or background refresh. Any future discovery action must explain which addresses providers could link and require explicit user consent. Keep private viewing material local.
+
 ## Implementation notes
 
 These examples cover selected targets. Confirm network variants such as Avalanche C-Chain before adopting them. Treat test networks such as Ethereum Sepolia as separate environments and exclude them from mainnet holdings.

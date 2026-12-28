@@ -22,7 +22,8 @@ Use one local SQLite database per profile. Native and browser drivers should sha
 | ------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Network            | Stable protocol namespace and network reference                        | Endpoint changes never change network identity                                       |
 | Wallet             | Stable random ID                                                       | Rename and grouping leave identity intact                                            |
-| Account            | Wallet, network, canonical address and applicable derivation context   | Keep chain-specific display form and address type                                    |
+| Account            | Stable ID within a wallet                                             | One [account](CHAINS.md#account-types) can span addresses and networks                |
+| Account address    | Account, network and canonical address                                | Preserve display form, address type, role and applicable derivation context          |
 | Asset              | Network plus native marker or canonical contract, mint or denomination | Never identify by ticker alone                                                       |
 | Balance snapshot   | Account and asset                                                      | Keep the last successful amount and timestamp separate from refresh errors.          |
 | Market quote       | Asset, quote currency, source and observation time                     | Store exact decimal prices. Missing quotes remain unknown.                           |
