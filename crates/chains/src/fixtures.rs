@@ -312,6 +312,142 @@ fn public_probe_addresses_are_valid_and_distinct_from_missing_account_cases() {
     }
 }
 
+fn provider_table(rows: &[[&str; 5]], color: bool) -> String {
+    let header = ["Network", "Check", "Route", "Provider", "Result"];
+    let mut widths = header.map(str::len);
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.len());
+        }
+    }
+    let rules = widths.map(|w| "─".repeat(w + 2));
+    let divider = format!("├{}┤", rules.join("┼"));
+    let check_divider = format!("│{}├{}┤", " ".repeat(widths[0] + 2), rules[1..].join("┼"));
+    let line = |row: [&str; 5], highlight: bool| {
+        let mut cells = String::new();
+        for (i, (cell, width)) in row.into_iter().zip(widths).enumerate() {
+            let tone = match (i, cell) {
+                (3, "-") => None,
+                (3, _) => Some(36),
+                (4, "OK") => Some(32),
+                (4, "Skipped (price only)") => Some(33),
+                (4, _) => Some(31),
+                _ => None,
+            };
+            if let Some(code) = tone.filter(|_| highlight) {
+                cells.push_str(&format!("│ \x1b[{code}m{cell:<width$}\x1b[0m "));
+            } else {
+                cells.push_str(&format!("│ {cell:<width$} "));
+            }
+        }
+        cells + "│"
+    };
+    let mut lines = vec![format!("┌{}┐", rules.join("┬")), line(header, false)];
+    let mut previous = None;
+    for &row in rows {
+        let mut visible = row;
+        match previous {
+            Some((network, check)) if network == row[0] => {
+                visible[0] = "";
+                if check == row[1] {
+                    visible[1] = "";
+                } else {
+                    lines.push(check_divider.clone());
+                }
+            }
+            _ => lines.push(divider.clone()),
+        }
+        lines.push(line(visible, color));
+        previous = Some((row[0], row[1]));
+    }
+    lines.push(format!("└{}┘", rules.join("┴")));
+    lines.join("\n")
+}
+
+#[test]
+fn provider_table_merges_labels_and_keeps_colors_out_of_logs() {
+    let rows = [
+        [
+            "btc",
+            "Balance",
+            "Primary",
+            "example.test",
+            "Could not connect to provider",
+        ],
+        ["btc", "Balance", "Backup", "backup.example.test", "OK"],
+        ["btc", "Price", "Primary", "price.test", "OK"],
+        ["btc", "Price", "Backup", "backup.price.test", "OK"],
+        ["xmr", "Balance", "-", "-", "Skipped (price only)"],
+    ];
+    let table = provider_table(&rows, false);
+    let lines: Vec<_> = table.lines().collect();
+    assert_eq!(lines.len(), 11);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.chars().count() == lines[0].chars().count())
+    );
+    assert!(lines[3].ends_with("│ Could not connect to provider │"));
+    assert!(lines[4].starts_with("│         │         │ Backup  │"));
+    assert!(lines[5].starts_with("│         ├─────────┼"));
+    assert!(lines[6].starts_with("│         │ Price   │ Primary │"));
+    assert!(lines[7].starts_with("│         │         │ Backup  │"));
+    assert_eq!(lines[8], lines[2]);
+    assert!(lines[9].starts_with("│ xmr     │ Balance │"));
+    assert!(!table.contains('\x1b'));
+    let mut colored = provider_table(&rows, true);
+    for escape in ["\x1b[36m", "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[0m"] {
+        assert!(colored.contains(escape));
+        colored = colored.replace(escape, "");
+    }
+    assert_eq!(colored, table);
+}
+
+// Count provider checks, including only the first quote pair per asset.
+fn check_count(networks: &[&Network]) -> usize {
+    let mut assets = std::collections::HashSet::new();
+    let mut count = 0;
+    for n in networks {
+        if n.enabled() {
+            count += 1 + usize::from(n.backup().is_some());
+        }
+        if assets.insert(n.coin) {
+            count += 2;
+        }
+    }
+    count
+}
+
+fn progress_bar(done: usize, total: usize, label: &str) -> String {
+    let filled = 24 * done / total;
+    format!(
+        "Checking [{}{}] {:3}% {done:>3}/{total}  {label:<22}",
+        "█".repeat(filled),
+        "░".repeat(24 - filled),
+        100 * done / total,
+    )
+}
+
+#[test]
+fn provider_progress_counts_routes_and_shared_quotes() {
+    let network = |slug: &str| NETWORKS.iter().find(|n| n.slug == slug).unwrap();
+    assert_eq!(check_count(&[network("xmr")]), 2);
+    assert_eq!(check_count(&[network("btc")]), 4);
+    let eth = network("eth");
+    let base = network("base");
+    assert_eq!(
+        check_count(&[eth, base]),
+        check_count(&[eth]) + check_count(&[base]) - 2
+    );
+    let start = progress_bar(0, 4, "btc balance");
+    let half = progress_bar(2, 4, "btc price");
+    let end = progress_bar(4, 4, "Complete");
+    assert!(start.contains("  0%   0/4  btc balance"));
+    assert_eq!(half.matches('█').count(), 12);
+    assert!(end.contains("100%   4/4  Complete"));
+    assert_eq!(start.chars().count(), end.chars().count());
+}
+
 // Explicitly opt in. This only uses public API fixtures and never loads a profile.
 #[test]
 #[ignore = "contacts live balance and USD providers"]
@@ -330,32 +466,46 @@ fn live_providers() {
     let mut balances = 0;
     let mut balance_targets = 0;
     let mut quotes = 0;
-    let mut targets = 0;
-    for n in NETWORKS
+    let mut rows = Vec::new();
+    let networks: Vec<_> = NETWORKS
         .iter()
         .filter(|n| selected.is_empty() || selected.contains(&n.slug))
-    {
-        targets += 1;
+        .collect();
+    let targets = networks.len();
+    let total = check_count(&networks);
+    let interactive = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let mut done = 0;
+    let mut checking = |slug: &str, kind: &str| {
+        if interactive {
+            eprint!("\r{}", progress_bar(done, total, &format!("{slug} {kind}")));
+        }
+        done += 1;
+    };
+    for n in networks {
         let mut balance_ok = !n.enabled();
         if n.enabled() {
             balance_targets += 1;
             let a = probe_address(n);
-            for route in [Some(*n), n.backup()].into_iter().flatten() {
+            for (i, route) in [Some(*n), n.backup()].into_iter().flatten().enumerate() {
+                checking(n.slug, "balance");
                 let result = route.fetch(&a, |url, body| client.request(url, body));
                 balance_ok |= result.is_ok();
-                println!(
-                    "{:<12} balance {:<48} {}",
+                rows.push([
                     n.slug,
+                    "Balance",
+                    if i == 0 { "Primary" } else { "Backup" },
                     route.host,
-                    result.map(|_| "OK").unwrap_or_else(|e| e)
-                );
+                    result.map(|_| "OK").unwrap_or_else(|e| e),
+                ]);
             }
         } else {
-            println!("{:<12} balance skipped (price only)", n.slug)
+            rows.push([n.slug, "Balance", "-", "-", "Skipped (price only)"]);
         }
         let (primary, backup) = *prices.entry(n.coin).or_insert_with(|| {
             let get = |url: &str| client.request(url, None);
+            checking(n.slug, "price");
             let primary = n.fetch_price(get).map(|_| "OK");
+            checking(n.slug, "price");
             let backup = n.alternate_price(get).map(|_| "OK");
             (primary, backup)
         });
@@ -364,15 +514,17 @@ fn live_providers() {
         } else {
             "coins.llama.fi"
         };
-        println!(
-            "{:<12} USD     {:<48} {}",
+        rows.push([
             n.slug,
+            "Price",
+            "Primary",
             primary_host,
-            primary.unwrap_or_else(|e| e)
-        );
-        println!(
-            "{:<12} USD     {:<48} {}",
+            primary.unwrap_or_else(|e| e),
+        ]);
+        rows.push([
             n.slug,
+            "Price",
+            "Backup",
             if matches!(n.kind, Blake) {
                 n.backup().unwrap().host
             } else if n.kraken_pair().is_some() {
@@ -380,15 +532,22 @@ fn live_providers() {
             } else {
                 "api.coingecko.com"
             },
-            backup.unwrap_or_else(|e| e)
-        );
+            backup.unwrap_or_else(|e| e),
+        ]);
         balances += usize::from(n.enabled() && balance_ok);
         quotes += usize::from(primary.is_ok() || backup.is_ok());
         if !balance_ok || (primary.is_err() && backup.is_err()) {
             failed.push(n.slug);
         }
     }
-    println!("Balances {balances}/{balance_targets} · USD quotes {quotes}/{targets}");
+    if interactive {
+        eprintln!("\r{}", progress_bar(done, total, "Complete"));
+    }
+    let color = std::io::IsTerminal::is_terminal(&std::io::stdout())
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var("TERM").as_deref() != Ok("dumb");
+    println!("\n{}", provider_table(&rows, color));
+    println!("Balances {balances}/{balance_targets} · Prices {quotes}/{targets}");
     assert!(
         failed.is_empty(),
         "Incomplete lookups for {}",
