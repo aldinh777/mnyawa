@@ -11,9 +11,13 @@ Each device owns its wallet state. The shared Rust application layer exposes ope
 | Browser         | Svelte, served as static assets | Rust WASM, worker-hosted SQLite WASM with OPFS, separate browser security review |
 | Terminal        | Ratatui, command name `mnyawa`  | Native Rust, SQLite and native key storage                                       |
 
+## Current browser client
+
+[The browser app](../apps/browser/src/App.svelte) uses Svelte 5 and IndexedDB for a watch-only profile. SQLite with OPFS remains a proposal. The [Rust WASM bridge](../apps/browser/src/lib.rs) validates records, chooses requests and processes responses using the chain adapters. Browser fetch returns raw response text so Rust can parse exact amounts. The bundle includes its assets and limits connections to registry providers. No proxy, signing or automatic polling is involved.
+
 ## Workspace layout
 
-The workspace contains `crates/domain`, `crates/chains`, `crates/wallet` and the [Ratatui terminal client](../apps/tui/src/tui/mod.rs) in `apps/tui`. Crossterm handles input, paste events and terminal mode. Redirected streams use line prompts. Watch profiles currently use a versioned JSON file. The tree below shows the proposed architecture as the project grows.
+The workspace contains `crates/domain`, `crates/chains`, `crates/wallet` and the [Ratatui terminal client](../apps/tui/src/tui/mod.rs) in `apps/tui`. Crossterm handles input, paste events and terminal mode. Redirected streams use line prompts. Terminal watch profiles currently use a versioned JSON file. The tree below shows the proposed architecture as the project grows.
 
 ```text
 crates/

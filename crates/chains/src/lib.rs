@@ -2,7 +2,9 @@
 mod address;
 mod provider;
 use Kind::*;
-pub use provider::{Client, Quote, valuation};
+#[cfg(not(target_arch = "wasm32"))]
+pub use provider::Client;
+pub use provider::{Quote, valuation};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -340,3 +342,8 @@ networks![
         "okb"
     ),
 ];
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    pub static BROWSER_TIME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}

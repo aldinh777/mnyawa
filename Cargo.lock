@@ -931,6 +931,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mnyawa-browser"
+version = "0.1.0"
+dependencies = [
+ "mnyawa-chains",
+ "mnyawa-domain",
+ "num-bigint",
+ "serde_json",
+]
+
+[[package]]
 name = "mnyawa-chains"
 version = "0.1.0"
 dependencies = [

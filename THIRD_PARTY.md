@@ -10,3 +10,7 @@ The Rust workspace resolves dependencies through [Cargo.lock](Cargo.lock). The i
 | tempfile | MIT or Apache-2.0 |
 
 Before distributing binaries, bundle applicable copyright notices and license texts for the complete target-specific dependency graph. Include ring’s bundled ISC and Apache notices, Unicode data notices, the BSD notice for subtle and the MITNFA notice for hex_lit. Keep the MPL-2.0 source for option-ext available to recipients. Check platform-specific dependencies separately. This inventory describes the source workspace and is not a binary distribution notice bundle.
+
+## Browser
+
+The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The build embeds the MIT notices for Svelte, clsx, esm-env and devalue in the page. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation.

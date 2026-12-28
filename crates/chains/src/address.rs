@@ -14,6 +14,15 @@ impl Network {
         };
         match self.kind {
             Private => false,
+            #[cfg(target_arch = "wasm32")]
+            Bitcoin | Blake => {
+                bech32::segwit::decode(a).is_ok_and(|(hrp, _, _)| hrp == bech32::hrp::BC)
+                    || bs58::decode(a)
+                        .with_check(None)
+                        .into_vec()
+                        .is_ok_and(|bytes| bytes.len() == 21 && matches!(bytes[0], 0 | 5))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Bitcoin | Blake => a
                 .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
                 .is_ok_and(|addr| addr.require_network(bitcoin::Network::Bitcoin).is_ok()),

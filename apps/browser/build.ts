@@ -1,0 +1,70 @@
+import { compile } from 'svelte/compiler';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { bridge } from './src/bridge.js';
+
+const bytes = await readFile('../../target/wasm32-unknown-unknown/release/mnyawa_browser.wasm');
+const networks = bridge(bytes)('networks');
+const hosts = new Set(
+  networks
+    .flatMap((n) => [n.balanceHosts, n.priceHosts])
+    .flatMap((s) => s.replace(' on failure', '').split(' then '))
+    .filter(Boolean)
+    .map((h) => new URL('https://' + h).origin),
+);
+
+const svg = async (name) =>
+  'data:image/svg+xml;base64,' +
+  (await readFile('../../brand/svg/' + name + '.svg')).toString('base64');
+const build = await Bun.build({
+  entrypoints: ['./src/main.js'],
+  target: 'browser',
+  format: 'iife',
+  minify: true,
+  conditions: ['browser', 'production'],
+  define: { 'process.env.NODE_ENV': '"production"' },
+  plugins: [
+    {
+      name: 'svelte',
+      setup(builder) {
+        builder.onLoad({ filter: /\.svelte$/ }, async ({ path }) => {
+          const { js, warnings } = compile(
+            (await readFile(path, 'utf8')).replace('MARK_URI', await svg('mark-cream')),
+            { filename: path, generate: 'client', dev: false },
+          );
+          if (warnings.length) throw new Error(warnings.map((w) => w.message).join('\n'));
+          return { contents: js.code, loader: 'js' };
+        });
+      },
+    },
+  ],
+});
+if (!build.success) throw new AggregateError(build.logs);
+const script = (await build.outputs[0].text()).replaceAll(/<\/script/gi, '<\\/script');
+const hash = createHash('sha256').update(script).digest('base64');
+let css =
+  (await readFile('../../brand/colors.css', 'utf8')) + (await readFile('./src/app.css', 'utf8'));
+for (const name of [
+  'full-name-dark',
+  'full-name-light',
+  'signature-light',
+  'signature-dark',
+  'mark-cream',
+  'mark',
+])
+  css = css.replaceAll('@' + name + '@', await svg(name));
+const notices = await Promise.all(
+  ['svelte/LICENSE.md', 'clsx/license', 'esm-env/LICENSE', 'devalue/LICENSE'].map(async (file) => {
+    return file.split('/')[0] + '\n' + (await readFile('node_modules/' + file, 'utf8'));
+  }),
+);
+const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src ${[...hosts].join(' ')}; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Mnyala Wallet</title>
+<link rel="icon" href="${await svg('mark')}"><style>${css}</style></head>
+<body><div id="app"></div><noscript>Mnyala needs JavaScript and WebAssembly.</noscript>
+<script type="application/octet-stream" id="wasm">${bytes.toString('base64')}</script><script>${script}</script><template id="dependency-notices">${notices.join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</template></body></html>`;
+await mkdir('dist', { recursive: true });
+await writeFile('dist/index.html', html);
+console.log('Built apps/browser/dist/index.html · ' + networks.length + ' networks');

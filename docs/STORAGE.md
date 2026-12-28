@@ -8,6 +8,10 @@ The terminal stores `watch.json` in the OS local data directory under `mnyawa` (
 
 Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. A failed lookup leaves the previous successful reading intact. Test any future migration with version 1 data before replacing this format.
 
+The [browser store](../apps/browser/src/store.js) uses IndexedDB database `mnyawa-watch` version 1. The `profiles` store holds a `watch` record with a revision and an array of accounts using the same units and timestamps as the terminal. Each write checks the revision in one transaction. Reload after a conflicting edit in another tab. A failed write probe or unreadable profile blocks imports. The theme preference lives in localStorage.
+
+This data is unencrypted and scoped to one origin and browser profile. Clearing site data can delete it. There is no automatic import from `watch.json` or sync between profiles.
+
 ## Planned SQLite storage
 
 Use one local SQLite database per profile. Native and browser drivers should share the same logical schema. Keep signing material in a separate vault and exclude vault references from sync.

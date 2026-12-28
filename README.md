@@ -10,6 +10,21 @@ I use several devices, so I want to sync my portfolio and preferences between th
 
 The project name and terminal command come from **Mnya**la **Wa**llet.
 
+## Run the watch-only browser wallet
+
+With Rust 1.100.0, Bun, npm, Python 3 and just installed, run these commands from the project root.
+
+```sh
+rustup target add wasm32-unknown-unknown
+just browser
+```
+
+Open [Mnyala on localhost](http://127.0.0.1:4173). Pick a network, enter a **public address** and review the providers. **Save offline** keeps the address local. **Save and fetch** requests its balance and a USD quote. Monero offers a price lookup only.
+
+The browser opens saved holdings without contacting providers. Use the refresh button beside a holding to update it. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
+
+The experimental browser profile is unencrypted and separate from the terminal wallet. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
+
 ## Run the watch-only terminal wallet
 
 Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive terminal this opens the full-screen Ratatui interface. The first build may download dependencies.

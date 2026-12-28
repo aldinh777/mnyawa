@@ -9,3 +9,6 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+/apps/browser/node_modules/
+/apps/browser/dist/

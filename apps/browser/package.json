@@ -1,0 +1,11 @@
+{
+  "name": "mnyawa-browser",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts"
+  },
+  "devDependencies": {
+    "svelte": "5.60.2"
+  }
+}

@@ -3,13 +3,16 @@ use blake2::{Blake2b, Digest, digest::consts::U16};
 use mnyawa_domain::AtomicAmount;
 use num_bigint::BigUint;
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{io::Read, time::Duration};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "Unexpected provider response";
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Client(reqwest::blocking::Client);
 
 // Classify the cause without exposing the URL (which may contain an address).
+#[cfg(not(target_arch = "wasm32"))]
 fn transport_error(e: reqwest::Error) -> &'static str {
     use std::error::Error;
     if e.is_timeout() {
@@ -46,6 +49,7 @@ fn transport_error(e: reqwest::Error) -> &'static str {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     pub fn new() -> Result<Self> {
         reqwest::blocking::Client::builder()
@@ -96,7 +100,7 @@ impl Client {
 }
 
 impl Network {
-    fn balance_with_backup(
+    pub fn balance_with_backup(
         &self,
         a: &str,
         request: impl Fn(&str, Option<Value>) -> Result<Value>,
@@ -116,7 +120,10 @@ impl Network {
         }
     }
 
-    fn price_with_backup(&self, request: impl Fn(&str) -> Result<Value>) -> Result<(Quote, u64)> {
+    pub fn price_with_backup(
+        &self,
+        request: impl Fn(&str) -> Result<Value>,
+    ) -> Result<(Quote, u64)> {
         match self.fetch_price(&request) {
             Err(_) => self.alternate_price(request),
             result => result,
@@ -179,6 +186,9 @@ impl Network {
         Self::fresh(price, time)
     }
     fn fresh(price: Quote, time: Option<u64>) -> Result<(Quote, u64)> {
+        #[cfg(target_arch = "wasm32")]
+        let now = crate::BROWSER_TIME.get();
+        #[cfg(not(target_arch = "wasm32"))]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "Check local clock")?

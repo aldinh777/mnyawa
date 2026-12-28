@@ -6,6 +6,12 @@ Run `just check` for formatting, lint, tests and local links. The [Ratatui tests
 
 Run `python3 scripts/check_docs.py` for documentation. It verifies required documents, local Markdown links and brand assets. It does not validate external sources or run wallet tests.
 
+## Browser watch-only checks
+
+Run `just browser-check` to test the bundled WebAssembly with synthetic responses, verify the script policy, simulate denied IndexedDB access and stale writes, and render the Svelte onboarding form and network picker. The storage test uses an in-memory double.
+
+For interactive checks use `just browser` with a disposable browser profile and block external traffic. Check narrow and desktop layouts, both themes and keyboard navigation. Save a synthetic address offline, reload and confirm no provider requests. Try duplicate entry, search, masking, clipboard denial, refresh with blocked traffic and removal cancellation. Deny site storage in a fresh profile and confirm that editing the form cannot dismiss the warning or enable saving.
+
 ## Live provider checks
 
 Use `just providers` only when you intend to contact public services. This separate test uses synthetic addresses, public protocol fixtures and asset IDs, never a saved watch profile. It exercises primary and backup endpoints individually. It reports the same price results on networks sharing an asset and skips the Monero balance. It exits unsuccessfully when any target lacks a successful lookup for a required capability. An OK confirms a response the parser accepted for that fixture.

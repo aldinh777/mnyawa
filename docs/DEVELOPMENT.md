@@ -14,6 +14,14 @@ Use Python 3.9+ for the documentation check. From the project root run `python3 
 
 Use the [product goals](PRODUCT.md) for future pricing preferences and cost accounting. Current watch-only quotes are on-demand USD snapshots.
 
+## Browser development
+
+Install the pinned Rust toolchain and run `rustup target add wasm32-unknown-unknown` at the repository root. The browser build uses npm with [one lockfile](../apps/browser/package-lock.json) for Svelte 5.60.2 and Bun for bundling. Tested locally with Bun 1.5.0, Node 26.15.1 and npm 12.2.3.
+
+- `just browser-build` builds Rust WASM, installs missing frontend dependencies and bundles the page in `apps/browser/dist/index.html`. Run it again after edits. After lockfile changes run `npm ci --ignore-scripts` in `apps/browser`.
+- `just browser` serves that directory on [127.0.0.1](http://127.0.0.1:4173) with Python 3. It builds only when the page is missing.
+- `just browser-check` rebuilds and runs offline fixtures and a Svelte render check. Run this separately from `just check`.
+
 ## Proposed SQLite and transaction milestone
 
 **Prove one portfolio can track assets across networks offline.** Start with synthetic watch-only accounts and balances from two distinct chain families. This task needs no keys, live network, account signup or signing code.
