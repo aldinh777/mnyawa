@@ -11,6 +11,8 @@ type Entry = (Option<Holding>, Option<Quote>);
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Token {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    included: bool,
     id: String,
     symbol: String,
     decimals: u8,
@@ -25,6 +27,28 @@ pub struct Token {
 }
 
 impl Token {
+    pub fn included(&self) -> bool {
+        self.included
+    }
+    pub fn hyper_kind(&self) -> Option<&'static str> {
+        match self.id.split_once(':')?.0 {
+            "spot" => Some("Spot"),
+            "earn" => Some("Earn"),
+            _ => None,
+        }
+    }
+    fn valid_hyper(&self) -> bool {
+        let Some((_, id)) = self.id.split_once(':') else {
+            return false;
+        };
+        self.hyper_kind().is_some()
+            && id.parse::<u32>().is_ok_and(|n| n.to_string() == id)
+            && !(self.hyper_kind() == Some("Spot")
+                && (id.parse() == Ok(mnyawa_chains::hyperliquid::HYPE_INDEX)
+                    || self.symbol == "HYPE"))
+            && self.decimals <= 38
+            && self.balance.value != "0"
+    }
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -112,6 +136,7 @@ impl Preview {
             network,
             owner,
             token: Token {
+                included: false,
                 id,
                 symbol: balance.symbol.or(reading.symbol).unwrap_or_default(),
                 decimals: balance.decimals,
@@ -136,17 +161,84 @@ fn snapshot(units: BigUint) -> Snapshot {
 }
 
 impl Account {
+    pub(super) fn apply_hyper(
+        &mut self,
+        balances: mnyawa_chains::hyperliquid::Balances,
+        errors: &mut Vec<&'static str>,
+    ) -> bool {
+        let mut old = std::mem::take(&mut self.tokens)
+            .into_iter()
+            .map(|t| (t.id.clone(), t))
+            .collect::<BTreeMap<_, _>>();
+        let had_rows = !old.is_empty();
+        self.hyper_missing = 0;
+        for (prefix, result) in [("spot:", balances.spot), ("earn:", balances.earn)] {
+            let rows = match result {
+                Ok(rows) => rows,
+                Err(e) => {
+                    errors.push(e);
+                    let ids = old
+                        .keys()
+                        .filter(|id| id.starts_with(prefix))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    if ids.is_empty() {
+                        self.hyper_missing += 1;
+                    }
+                    for id in ids {
+                        let mut t = old.remove(&id).unwrap();
+                        t.balance_status.primary = Some(false);
+                        t.price_status = LookupStatus::default();
+                        t.previous = None;
+                        self.tokens.push(t);
+                    }
+                    continue;
+                }
+            };
+            for row in rows {
+                let id = format!("{prefix}{}", row.index);
+                let previous = old.remove(&id);
+                let price_status = LookupStatus {
+                    primary: Some(row.price.is_some()),
+                    backup: None,
+                };
+                let price = row.price.map(|v| Snapshot::new(v.0)).or_else(|| {
+                    previous
+                        .filter(|t| t.symbol == row.symbol)
+                        .and_then(|t| t.price)
+                });
+                self.tokens.push(Token {
+                    included: row.included,
+                    id,
+                    symbol: row.symbol,
+                    decimals: row.decimals,
+                    balance: Snapshot::new(row.units),
+                    price,
+                    previous: row.previous,
+                    balance_status: LookupStatus {
+                        primary: Some(true),
+                        backup: None,
+                    },
+                    price_status,
+                });
+            }
+        }
+        had_rows || !self.tokens.is_empty()
+    }
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
     }
     pub fn token_targets(&self) -> impl Iterator<Item = Target> {
-        self.tokens.iter().map(|t| Target {
-            slug: self.chain().slug,
-            scope: Scope::Token {
-                owner: self.address.clone(),
-                id: t.id.clone(),
-            },
-        })
+        self.tokens
+            .iter()
+            .filter(|t| t.hyper_kind().is_none())
+            .map(|t| Target {
+                slug: self.chain().slug,
+                scope: Scope::Token {
+                    owner: self.address.clone(),
+                    id: t.id.clone(),
+                },
+            })
     }
     pub(super) fn holdings(&self) -> impl Iterator<Item = Entry> + Clone {
         std::iter::once_with(|| {
@@ -169,9 +261,11 @@ impl Account {
                 self.show_stake() && !self.stake_zero() && !self.chain().stake_in_balance(),
             )),
         )
+        .chain((0..self.hyper_missing).map(|_| (None, None)))
         .chain(
             self.tokens
                 .iter()
+                .filter(|t| !t.included)
                 .map(|t| (t.holding(), t.previous.as_ref().map(|v| Quote(v.0)))),
         )
     }
@@ -182,7 +276,7 @@ impl Account {
     ) -> Result<()> {
         let near = self.network == "near";
         let bits = match self.network.as_str() {
-            "near" => 128,
+            "near" | "hypercore" => 128,
             "sol" => 64,
             _ => 256,
         };
@@ -191,7 +285,12 @@ impl Account {
             let raw = &t.balance.value;
             if version < 13
                 || (near && version < 15)
-                || self.chain().token_id(&t.id).as_deref() != Ok(t.id.as_str())
+                || if self.network == "hypercore" {
+                    version < 16 || !t.valid_hyper()
+                } else {
+                    self.chain().token_id(&t.id).as_deref() != Ok(t.id.as_str())
+                }
+                || (t.included && t.hyper_kind() != Some("Earn"))
                 || !ids.insert(&t.id)
                 || !valid_symbol(&t.symbol)
                 || !valid_time(&t.balance)
@@ -265,6 +364,9 @@ impl Profile {
         let a = self.data.accounts.get_mut(index).ok_or("Unknown account")?;
         if pos >= a.tokens.len() {
             return Err("Unknown token");
+        }
+        if a.tokens[pos].hyper_kind().is_some() {
+            return Err("Hyperliquid balances refresh automatically");
         }
         let token = a.tokens.remove(pos);
         if let Err(e) = self.save() {
@@ -349,6 +451,118 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn hyperliquid_usdc_earn_weights_hype_and_stake_change() {
+        use mnyawa_chains::hyperliquid::{Balances, Position};
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let n = NETWORKS.iter().find(|n| n.slug == "hypercore").unwrap();
+        p.import(n, format!("0x{}", "af".repeat(20))).unwrap();
+        let target = p.accounts()[0].portfolio_target();
+        let update = |previous| Readings {
+            hyper: Some(Balances {
+                spot: Ok(vec![]),
+                earn: Ok(vec![Position {
+                    index: 0,
+                    symbol: "USDC".into(),
+                    units: 696_212,
+                    decimals: 4,
+                    price: Some(Quote(USD)),
+                    previous,
+                    included: false,
+                }]),
+            }),
+            stake: Some(Ok(AtomicAmount(68_020_000))),
+            token_balance: None,
+            balance: Some(Lookup {
+                result: Ok(AtomicAmount(3_630_000)),
+                used_backup: false,
+            }),
+            price: Lookup {
+                result: Ok((Quote(6_735 * USD / 100), 123)),
+                used_backup: false,
+            },
+            previous: Some(Quote(6_830 * USD / 100)),
+        };
+        p.apply(&target, update(None)).unwrap();
+        assert!(p.wallet_summary((MAIN, WATCH_ONLY)).2.is_none());
+        p.apply(&target, update(Some(Quote(USD)))).unwrap();
+        let (total, missing, change) = p.wallet_summary((MAIN, WATCH_ONLY));
+        assert_eq!(total.as_deref(), Some("$117.88"));
+        assert_eq!(missing, 0);
+        let change = change.unwrap();
+        assert_eq!(change.usd.as_deref(), Some("-$0.68"));
+        assert_eq!(change.percent, "-0.57%");
+        assert_eq!(
+            p.accounts()[0].tokens()[0].change().unwrap().usd.as_deref(),
+            Some("$0.00")
+        );
+    }
+
+    #[test]
+    fn hyperliquid_refresh_migrates_and_reconciles_automatic_rows() {
+        use mnyawa_chains::hyperliquid::{Balances, Position};
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        p.data.version = 15;
+        let n = NETWORKS.iter().find(|n| n.slug == "hypercore").unwrap();
+        p.import(n, format!("0x{}", "af".repeat(20))).unwrap();
+        let target = p.accounts()[0].portfolio_target();
+        let row = |units, included| Position {
+            index: 0,
+            symbol: "USDC".into(),
+            units,
+            decimals: 0,
+            price: Some(Quote(USD)),
+            previous: None,
+            included,
+        };
+        let update = |spot, earn| Readings {
+            hyper: Some(Balances { spot, earn }),
+            stake: Some(Ok(AtomicAmount(100_000_000))),
+            token_balance: None,
+            balance: Some(Lookup {
+                result: Ok(AtomicAmount(200_000_000)),
+                used_backup: false,
+            }),
+            price: Lookup {
+                result: Ok((Quote(10 * USD), 123)),
+                used_backup: false,
+            },
+            previous: None,
+        };
+        p.apply(
+            &target,
+            update(Ok(vec![row(20, false)]), Ok(vec![row(5, false)])),
+        )
+        .unwrap();
+        assert_eq!(p.portfolio_usd(), (Some("$55.00".into()), 0));
+        drop(p);
+        let mut p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.data.version, 16);
+        let a = &p.accounts()[0];
+        assert_eq!(a.token_targets().count(), 0);
+        assert_eq!(a.tokens()[0].hyper_kind(), Some("Spot"));
+        assert_eq!(a.tokens()[1].hyper_kind(), Some("Earn"));
+        assert!(p.remove_token(0, 0).is_err());
+        p.apply(&target, update(Ok(vec![row(10, false)]), Err("offline")))
+            .unwrap();
+        assert!(p.accounts()[0].tokens()[1].cached_balance());
+        assert_eq!(p.portfolio_usd().0.unwrap(), "$45.00");
+        p.apply(
+            &target,
+            update(Ok(vec![row(10, false)]), Ok(vec![row(5, true)])),
+        )
+        .unwrap();
+        assert_eq!(p.portfolio_usd().0.unwrap(), "$40.00");
+        p.apply(&target, update(Ok(vec![]), Ok(vec![]))).unwrap();
+        assert!(p.accounts()[0].tokens().is_empty());
+        assert_eq!(p.portfolio_usd().0.unwrap(), "$30.00");
+        p.apply(&target, update(Ok(vec![]), Err("offline")))
+            .unwrap();
+        assert_eq!(p.portfolio_usd().1, 1);
     }
 
     #[test]
@@ -442,6 +656,7 @@ mod tests {
         let failed = || Readings {
             balance: None,
             stake: None,
+            hyper: None,
             token_balance: Some(Lookup {
                 result: Err("offline"),
                 used_backup: true,

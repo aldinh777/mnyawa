@@ -83,7 +83,7 @@ impl Live {
         if !self.busy() {
             return;
         }
-        let current = |t: &Target, p: &Profile| {
+        let current = |t: &Target, p: &Profile, app: &App| {
             p.accounts()
                 .iter()
                 .any(|a| a.location() == app.location(p) && t.matches(a))
@@ -93,7 +93,12 @@ impl Live {
                 continue;
             }
             let (target, job) = self.running.swap_remove(i);
-            if current(&target, p) {
+            if current(&target, p, app) {
+                let selected = app
+                    .token
+                    .and_then(|i| p.accounts().get(app.account)?.tokens().get(i))
+                    .filter(|t| t.hyper_kind().is_some())
+                    .map(|t| t.id().to_owned());
                 match job.join().unwrap_or(Err("Lookup failed")) {
                     Err(_) => self.errors += 1,
                     Ok(v) => match p.apply(&target, v) {
@@ -102,13 +107,19 @@ impl Live {
                         _ => {}
                     },
                 }
+                if let Some(id) = selected {
+                    app.token = p.accounts()[app.account]
+                        .tokens()
+                        .iter()
+                        .position(|t| t.id() == id);
+                }
             }
         }
         while self.running.len() < 4 {
             let Some(target) = self.pending.pop_front() else {
                 break;
             };
-            if current(&target, p) {
+            if current(&target, p, app) {
                 let request = target.clone();
                 self.running
                     .push((target, thread::spawn(move || fetch(&request))));

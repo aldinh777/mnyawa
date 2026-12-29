@@ -449,6 +449,9 @@ impl Details {
             } else {
                 field(label, &reading(account.staked(), account.stake_cached()));
             }
+            if let Some(delta) = account.stake_change().and_then(|change| change.usd) {
+                field("Staked 24h change", &delta);
+            }
             if account.stake_failed() {
                 field("Staking status", "Refresh failed");
             }
@@ -474,7 +477,12 @@ impl Details {
             if network.slug == "near" {
                 field("Token balances", network.token_providers().0);
             }
-            field("Token prices", "coins.llama.fi");
+            if network.slug == "hypercore" {
+                field("Spot and Earn", network.host);
+                field("Valuation", "USDC estimates · gross assets before debt");
+            } else {
+                field("Token prices", "coins.llama.fi");
+            }
         }
         for (i, t) in account.tokens().iter().enumerate() {
             let mark = if Some(i) == selected {
@@ -482,17 +490,30 @@ impl Details {
             } else {
                 "Token"
             };
-            field(&format!("{mark} · {}", t.symbol()), "");
-            field("Balance", &reading(Some(t.balance()), t.cached_balance()));
-            field(
-                if network.slug == "sol" {
-                    "Mint"
+            if let Some(kind) = t.hyper_kind() {
+                let prefix = if Some(i) == selected {
+                    "Selected · "
                 } else {
-                    "Contract"
-                },
-                t.id(),
-            );
-            field("Decimals", &t.decimals().to_string());
+                    ""
+                };
+                field(&format!("{prefix}{kind} · {}", t.symbol()), "");
+                field("HyperCore ID", t.id());
+                if t.included() {
+                    field("Portfolio margin", "Already included in spot");
+                }
+            } else {
+                field(&format!("{mark} · {}", t.symbol()), "");
+                field(
+                    if network.slug == "sol" {
+                        "Mint"
+                    } else {
+                        "Contract"
+                    },
+                    t.id(),
+                );
+                field("Decimals", &t.decimals().to_string());
+            }
+            field("Balance", &reading(Some(t.balance()), t.cached_balance()));
             field("Unit price (USD)", &reading(t.price(), t.cached_price()));
             field(
                 "USD value",

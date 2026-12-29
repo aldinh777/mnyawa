@@ -401,7 +401,11 @@ impl App {
                     self.screen = Screen::Token
                 }
                 Key::Char('d') | Key::Delete if self.token.is_some() => {
-                    self.screen = Screen::RemoveToken
+                    if p.accounts()[self.account].chain().slug == "hypercore" {
+                        self.message = "Auto-tracked · clears when the balance reaches zero".into();
+                    } else {
+                        self.screen = Screen::RemoveToken
+                    }
                 }
                 Key::Char('p') if self.token.is_some() => {}
                 Key::Char('n') if count > 0 && p.accounts()[self.account].can_find_names() => {

@@ -111,6 +111,7 @@ impl Profile {
                 origin: None,
                 stake: Default::default(),
                 tokens: vec![],
+                hyper_missing: 0,
                 selected_network: false,
                 balance: Some(Snapshot::new(amount.0)),
                 balance_status: status,

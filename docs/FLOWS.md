@@ -60,9 +60,13 @@ Press **w** inside account details to double the QR width. Each column appears t
 
 The QR code is generated locally. **c** copies the same public address using `wl-copy` on Wayland, `xclip` on X11 or `pbcopy` on macOS. If copying fails, use the displayed address. Check the pasted or scanned address and network. No network ID, payment amount, tag or memo is encoded. A token row uses the parent account address. Its contract or mint is listed separately. Opening details and copying need no unlock or additional provider request.
 
+## Hyperliquid in the interactive terminal
+
+On open, switch or **r**, the selected wallet checks [Spot and Earn](CHAINS.md#hyperliquid-spot-and-earn) through Hyperliquid. Spot HYPE stays on the main row. Other positive spot balances and supplied assets appear underneath with separate **Spot** and **Earn** labels. These rows update automatically and disappear when a successful refresh returns zero. Use **↑/↓** and **Enter** to inspect them. **Included** means the amount is already counted in spot. Prices are USDC-based estimates. When Hyperliquid quotes its base USDC at $1 without a previous-day price, Spot and Earn USDC contribute zero price change and their full value counts toward the portfolio percentage. The total represents gross holdings before debt.
+
 ## Native staking in the interactive terminal
 
-A **Staked** line under the network shows its native staking balance. Press **Enter** then **Tab** for the exact amount. The line shares its parent’s selection and price. Portfolio totals and 24-hour change include stake once. **Included** marks amounts already in the parent balance. A failed check shows **?** or the last cached amount marked **~**. Zero automatic positions disappear.
+A **Staked** line under the network shows its native staking balance. Press **Enter** then **Tab** for the exact amount. The line shares its parent’s selection and price. Its 24-hour USD change uses the current staked amount times the change in unit price. It excludes newly earned rewards as a source of profit. Portfolio totals and 24-hour change include stake once. **Included** marks amounts already in the parent balance. A failed check shows **?** or the last cached amount marked **~**. Zero automatic positions disappear.
 
 Opening, switching, importing an address or refreshing a wallet checks [supported positions](CHAINS.md#terminal-native-staking) through existing balance providers. For a network with **[s] Stake link**, press **s** and enter the public ID. **Enter** reviews the provider and **y** permits this and future refreshes. **Esc** cancels. Repeat to replace the link, or submit a blank entry and confirm to unlink. Check the ID and provider before linking. These watch-only readings cannot stake or withdraw funds.
 

@@ -9,9 +9,9 @@ use Kind::*;
 pub use num_bigint::BigUint;
 #[cfg(not(target_arch = "wasm32"))]
 pub use provider::Client;
-#[cfg(not(target_arch = "wasm32"))]
-pub use provider::token;
 pub use provider::{BaseUnits, Lookup, Quote, total_usd, usd_balance, usd_order, valuation};
+#[cfg(not(target_arch = "wasm32"))]
+pub use provider::{hyperliquid, token};
 
 #[derive(Clone, Copy)]
 enum Kind {

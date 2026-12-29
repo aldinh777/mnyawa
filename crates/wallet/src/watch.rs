@@ -61,6 +61,8 @@ pub struct Account {
     stake: staking::Stake,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tokens: Vec<Token>,
+    #[serde(skip)]
+    hyper_missing: usize,
     #[serde(default)]
     group: String,
     #[serde(default)]
@@ -233,6 +235,7 @@ enum Scope {
 }
 
 pub struct Readings {
+    hyper: Option<mnyawa_chains::hyperliquid::Balances>,
     stake: Option<Result<AtomicAmount>>,
     token_balance: Option<Lookup<mnyawa_chains::token::TokenBalance>>,
     balance: Option<Lookup<AtomicAmount>>,
@@ -288,6 +291,7 @@ impl Target {
             return Ok(Readings {
                 balance: None,
                 stake: None,
+                hyper: None,
                 token_balance: Some(values.balance),
                 price: Lookup {
                     result: values.price,
@@ -300,10 +304,10 @@ impl Target {
             let balance = match &self.scope {
                 Scope::Address(address, id) => Some(scope.spawn(|| match id {
                     Some(id) => {
-                        let (balance, stake) = client.portfolio_balance(n, address, id);
-                        (Some(balance), Some(stake))
+                        let (balance, stake, hyper) = client.portfolio_balance(n, address, id);
+                        (Some(balance), Some(stake), hyper)
                     }
-                    None => (Some(client.balance_lookup(n, address)), None),
+                    None => (Some(client.balance_lookup(n, address)), None, None),
                 })),
                 Scope::Prices { .. } | Scope::Token { .. } => None,
             };
@@ -313,12 +317,13 @@ impl Target {
                     .previous_price(n, *time, price.used_backup)
                     .map(|(q, _)| q)
             });
-            let (balance, stake) = balance
+            let (balance, stake, hyper) = balance
                 .map(|job| job.join().map_err(|_| "Balance lookup failed"))
                 .transpose()?
                 .unwrap_or_default();
             Ok(Readings {
                 stake,
+                hyper,
                 token_balance: None,
                 balance,
                 price,
@@ -374,7 +379,7 @@ impl Profile {
             }
             data.version = 2;
         }
-        if !matches!(data.version, 2..=15)
+        if !matches!(data.version, 2..=16)
             || (data.version < 11 && !data.menu.group_order.is_empty())
             || (data.version < 10 && !data.menu.empty())
             || (data.version < 6 && !data.seeds.is_empty())
@@ -1055,6 +1060,7 @@ impl Profile {
             origin,
             stake: Default::default(),
             tokens: vec![],
+            hyper_missing: 0,
             selected_network: false,
             network: n.slug.to_string(),
             address,
@@ -1109,6 +1115,15 @@ impl Profile {
         let first = accounts.next().ok_or("Unknown account")?;
         let mut errors = vec![];
         let mut changed = false;
+        if let Some(hyper) = readings.hyper {
+            if first.network != "hypercore" {
+                return Err("Unexpected Hyperliquid balances");
+            }
+            if first.apply_hyper(hyper, &mut errors) {
+                self.data.version = self.data.version.max(16);
+                changed = true;
+            }
+        }
         if let Some(result) = readings.stake {
             first.stake.status = Some(result.is_ok());
             match result {
@@ -1167,6 +1182,7 @@ impl Profile {
             &a.target(),
             Readings {
                 stake: None,
+                hyper: None,
                 token_balance: None,
                 balance: Some(balance(a.chain(), a.address())),
                 price: price(a.chain()),
@@ -1594,6 +1610,7 @@ mod tests {
         let target = p.accounts()[i].target();
         let readings = |previous| Readings {
             stake: None,
+            hyper: None,
             token_balance: None,
             price: primary(Ok((Quote(90_000_000_000_000), 100_000))),
             balance: Some(primary(Ok(AtomicAmount(2 * 10u128.pow(24))))),

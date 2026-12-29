@@ -44,6 +44,17 @@ impl Account {
     pub fn stake_cached(&self) -> bool {
         self.stake.balance.is_some() && self.stake.status != Some(true)
     }
+    pub fn stake_change(&self) -> Option<MarketChange> {
+        if self.stake_failed() {
+            return None;
+        }
+        MarketChange::holdings(std::iter::once((
+            AtomicAmount(self.stake.balance.as_ref()?.number()),
+            self.chain().decimals,
+            Quote(self.price.as_ref()?.number()),
+            Quote(self.previous.as_ref()?.0),
+        )))
+    }
     pub fn stake_usd(&self) -> Option<String> {
         let amount = AtomicAmount(self.stake.balance.as_ref()?.number());
         Some(mnyawa_chains::usd_balance(
@@ -116,6 +127,16 @@ mod tests {
         a.stake.balance = Some(Snapshot::new(1_000_000));
         a.price = Some(Snapshot::new(1_000_000_000_000));
         a.network = "ada".into();
+        a.previous = Some(Quote(1_250_000_000_000));
+        assert_eq!(a.stake_change().unwrap().usd.as_deref(), Some("-$0.25"));
+        assert_eq!(
+            p.wallet_summary((MAIN, WATCH_ONLY))
+                .2
+                .unwrap()
+                .usd
+                .as_deref(),
+            Some("-$0.25")
+        );
         assert_eq!(p.portfolio_usd(), (Some("$1.00".into()), 0));
     }
 
@@ -137,6 +158,7 @@ mod tests {
             }),
             previous: Some(Quote(1_000_000_000_000)),
             stake: Some(stake),
+            hyper: None,
             token_balance: None,
         };
         let amount = 10_250_000_000_000_000_000_000_000;
@@ -145,16 +167,25 @@ mod tests {
         assert_eq!(p.data.version, 14);
         assert_eq!(p.portfolio_usd(), (Some("$21.54".into()), 0));
         assert!(!p.accounts()[0].stake_cached());
-        assert!(p.wallet_summary(("Main", "Test")).2.is_some());
+        assert_eq!(
+            p.accounts()[0].stake_change().unwrap().usd.as_deref(),
+            Some("+$10.25")
+        );
+        assert_eq!(
+            p.wallet_summary(("Main", "Test")).2.unwrap().usd.as_deref(),
+            Some("+$10.77")
+        );
         drop(p);
         let mut p = Profile::open(dir.path()).unwrap();
         assert!(p.accounts()[0].stake_cached());
+        assert!(p.accounts()[0].stake_change().is_none());
         assert!(
             !p.apply(&target, readings(Err("offline")))
                 .unwrap()
                 .is_empty()
         );
         assert!(p.accounts()[0].stake_failed());
+        assert!(p.accounts()[0].stake_change().is_none());
         assert_eq!(p.portfolio_usd().0.unwrap(), "$21.54");
         p.apply(&target, readings(Ok(AtomicAmount(0)))).unwrap();
         assert!(!p.accounts()[0].show_stake());

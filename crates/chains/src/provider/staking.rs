@@ -52,25 +52,32 @@ impl Client {
         n: &Network,
         a: &str,
         id: &str,
-    ) -> (Lookup<AtomicAmount>, Result<AtomicAmount>) {
+    ) -> (
+        Lookup<AtomicAmount>,
+        Result<AtomicAmount>,
+        Option<hyperliquid::Balances>,
+    ) {
         // Reuse native snapshots instead of submitting the same address twice.
         let snapshot = RefCell::new(Value::Null);
         let balance = n.balance_lookup(a, |url, body| {
             let v = self.request(url, body)?;
-            if matches!(n.kind, Tron | Near | Cardano) {
+            if matches!(n.kind, Tron | Near | Cardano | Spot) {
                 snapshot.replace(v.clone());
             }
             Ok(v)
         });
-        let stake = if n.validate(a) && n.valid_stake_id(id) {
-            stake(n, a, id, &snapshot.into_inner(), &|url, b| {
-                self.request(url, b)
+        let snapshot = snapshot.into_inner();
+        let hyper = (matches!(n.kind, Spot) && n.validate(a)).then(|| {
+            hyperliquid::fetch(&snapshot, a, |body| {
+                self.request(&format!("https://{}/info", n.host), Some(body))
             })
-            .map(AtomicAmount)
+        });
+        let stake = if n.validate(a) && n.valid_stake_id(id) {
+            stake(n, a, id, &snapshot, &|url, b| self.request(url, b)).map(AtomicAmount)
         } else {
             Err(INVALID)
         };
-        (balance, stake)
+        (balance, stake, hyper)
     }
 }
 

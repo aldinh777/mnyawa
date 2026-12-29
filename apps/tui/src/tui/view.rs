@@ -277,7 +277,7 @@ fn monero_heading(blocks: Option<(u64, u64)>) -> String {
 
 fn portfolio_scope(n: &mnyawa_chains::Network) -> &'static str {
     match n.slug {
-        "hypercore" => "Spot + delegated HYPE",
+        "hypercore" => "Spot · Earn · Staked",
         "tao" => "Free TAO + estimated stake",
         "near" => "Liquid + pool stake",
         "icp" => "Ledger account",
@@ -297,7 +297,7 @@ fn portfolio(
     let available = area.width;
     let min_network = if groups.iter().flatten().any(|&i| {
         let a = &p.accounts()[i];
-        a.chain().is_evm() || a.show_stake()
+        a.chain().is_evm() || a.show_stake() || a.chain().slug == "hypercore"
     }) {
         11
     } else {
@@ -353,7 +353,11 @@ fn portfolio(
                     t.symbol(),
                     Some(t.balance()),
                     t.price().map(|v| v.0),
-                    t.usd_balance(),
+                    if t.included() {
+                        Some("Included".into())
+                    } else {
+                        t.usd_balance()
+                    },
                     t.change(),
                     t.balance_status,
                     t.price_status,
@@ -432,7 +436,11 @@ fn portfolio(
                 n.slug.to_owned()
             };
             let name = if let Some(j) = pos {
-                branch(j + 1 == a.tokens().len()).to_owned()
+                let prefix = branch(j + 1 == a.tokens().len());
+                match a.tokens()[j].hyper_kind() {
+                    Some(kind) => format!("{prefix} {kind}"),
+                    None => prefix.to_owned(),
+                }
             } else {
                 format!("{indent}{name}")
             };
@@ -464,7 +472,18 @@ fn portfolio(
                     )
                 };
                 value.lines.resize(height, Line::default());
-                value.lines.extend(number(dollars, usd.into()).lines);
+                let stake_change = a.stake_change();
+                let stake_value = reading(
+                    dollars,
+                    usd,
+                    LookupStatus::default(),
+                    stake_change
+                        .as_ref()
+                        .and_then(|c| Some((c.usd.as_deref()?, c.direction))),
+                    active,
+                    theme,
+                );
+                value.lines.extend(stake_value.lines);
             }
             let height = height.max(amount.height()).max(value.height());
             let cells = vec![
@@ -914,7 +933,12 @@ impl App {
         );
         if self.screen == Screen::Home && self.token.is_some() {
             hints = vec![
-                Line::from("[↑↓] Row  [←→] Network  [d] Remove token").fg(theme.highlight),
+                Line::from(if p.accounts()[self.account].chain().slug == "hypercore" {
+                    "[↑↓] Row  ·  Auto-tracked balance"
+                } else {
+                    "[↑↓] Row  [←→] Network  [d] Remove token"
+                })
+                .fg(theme.highlight),
                 Line::from("[Enter] Details  [r] Refresh  [w] Wallets").fg(theme.highlight),
             ];
         }
@@ -1122,7 +1146,11 @@ impl App {
                     .map_or_else(|| a.price(), |t| t.price())
                     .map_or_else(|| "—".into(), |(_, t)| crate::age(t));
                 let scanning = self.monero.as_ref().and_then(|job| job.index(p));
-                let heading = if let Some(t) = token {
+                let heading = if let Some(t) = token
+                    && let Some(kind) = t.hyper_kind()
+                {
+                    format!(" Hyperliquid · {kind} · {} ", t.symbol())
+                } else if let Some(t) = token {
                     let heading =
                         format!(" {} · {} · {} decimals ", n.name, t.symbol(), t.decimals());
                     if heading.len() > usize::from(body.width) - 2 {
@@ -1242,7 +1270,9 @@ impl App {
                 let (primary, backup) = n.price_providers();
                 details.extend(provider_lines(
                     "Price",
-                    if token.is_some() {
+                    if token.is_some() && n.slug == "hypercore" {
+                        (n.host, None)
+                    } else if token.is_some() {
                         ("coins.llama.fi", None)
                     } else {
                         (primary, Some(backup))

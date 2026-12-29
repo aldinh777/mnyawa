@@ -103,6 +103,8 @@ The [account details](docs/FLOWS.md#terminal-account-details) QR code and clipbo
 
 [Native staking](docs/FLOWS.md#native-staking-in-the-interactive-terminal) appears beneath its network. The interactive terminal checks existing balance providers automatically and asks before using a linked provider. **Included** means the parent already counts those funds.
 
+[Hyperliquid Spot and Earn](docs/FLOWS.md#hyperliquid-in-the-interactive-terminal) refresh automatically under Hyperliquid. Spot HYPE stays on the main row. Portfolio values estimate gross assets before debt.
+
 To [track a token](docs/FLOWS.md#terminal-tokens), select its network, press **a**, paste the ERC-20 address, Solana mint or NEAR contract ID (such as `wrap.near`) and press **Enter**. Verify the address, balance and symbol before pressing **y**. The token appears beneath its network. Removing a token leaves the account intact.
 
 A single network or NEAR address appears as a plain row. The terminal remembers the selected member of each group across restarts. Deleting a shared EVM address removes all its listed networks in that wallet. Deleting a NEAR address removes only that address.

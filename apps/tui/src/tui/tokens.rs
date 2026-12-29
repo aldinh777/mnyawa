@@ -130,6 +130,33 @@ mod tests {
     use crate::tui::{Screen, tests::render};
 
     #[test]
+    fn hyperliquid_rows_are_labeled_and_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = format!("0x{}", "af".repeat(20));
+        let data = format!(
+            r#"{{"version":16,"accounts":[
+        {{"group":"Main","wallet":"Test","network":"hypercore","address":"{owner}",
+        "balance":{{"value":"100000000","time":1}},
+        "tokens":[{{"id":"spot:0","symbol":"USDC","decimals":2,"balance":{{"value":"210","time":1}}}},
+        {{"id":"earn:150","symbol":"HYPE","decimals":2,"balance":{{"value":"150","time":1}}}}]}}
+        ]}}"#
+        );
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        let screen = render(&app, &p, 86, 32);
+        assert!(screen.contains("├─ Spot") && screen.contains("└─ Earn"));
+        app.key(Key::Down, &mut p);
+        app.key(Key::Down, &mut p);
+        assert_eq!(app.token, Some(1));
+        let screen = render(&app, &p, 50, 21);
+        assert!(screen.contains("Earn · HYPE") && !screen.contains("Remove token"));
+        app.key(Key::Delete, &mut p);
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(p.accounts()[0].tokens().len(), 2);
+    }
+
+    #[test]
     fn token_near_group_selects_tokens_independently_of_stake_and_names() {
         let dir = tempfile::tempdir().unwrap();
         let owner = "ab".repeat(32);

@@ -213,6 +213,7 @@ impl Job {
             address: self.address.clone(),
             stake: Default::default(),
             tokens: vec![],
+            hyper_missing: 0,
             selected_network: false,
             origin: Some(Origin {
                 salt: self.seed.salt,

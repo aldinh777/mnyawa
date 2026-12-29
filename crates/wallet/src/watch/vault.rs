@@ -307,6 +307,7 @@ impl Profile {
                 wallet: wallet.into(),
                 stake: Default::default(),
                 tokens: vec![],
+                hyper_missing: 0,
                 selected_network: false,
                 network: c.network.slug.into(),
                 address: c.address.clone(),
@@ -809,6 +810,7 @@ mod tests {
             };
             let readings = Readings {
                 stake: None,
+                hyper: None,
                 token_balance: None,
                 balance: None,
                 price: Lookup {

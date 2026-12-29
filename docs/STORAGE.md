@@ -34,6 +34,8 @@ Version 14 starts on the first nonzero staking reading or confirmed staking link
 
 Version 15 starts on the first saved NEP-141 token. Earlier clients cannot open it. The same `tokens` list stores each NEAR contract ID under its owning account. Balances are unsigned 128-bit decimal strings. Existing staking records and other tokens are preserved.
 
+Version 16 starts on the first cached HyperCore Spot or Earn position. Earlier clients cannot open it. The plaintext `tokens` list uses `spot:<index>` and `earn:<index>` keys scoped to the Hyperliquid account. The saved decimal scale preserves the precision of the returned amount. The optional Earn flag `included` prevents counting margin supply twice. These entries refresh as a group through Hyperliquid and never queue contract lookups.
+
 The terminal syncs a temporary vault and installs it without replacing an existing file before saving the profile. A failed profile write rolls back new rows and attempts to remove the new vault. A crash between writes can leave an unreferenced encrypted file. Deleting accounts leaves the vault on disk, even after deleting its last entry.
 
 Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. Test any future migration with version 1 and 2 data before replacing this format.
