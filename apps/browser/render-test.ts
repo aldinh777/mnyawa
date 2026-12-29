@@ -21,7 +21,7 @@ const { body } = render(App, { props: { core } });
 for (const text of [
   'Mnyala Wallet',
   'Choose theme',
-  'Ember',
+  'Orange, mango, banana',
   'Lagoon',
   'Midnight',
   'Paper',

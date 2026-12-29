@@ -17,20 +17,20 @@
 }
 [data-theme="ember"] {
   color-scheme: dark;
-  --bg: #171619;
-  --ink: #fff5e6;
-  --sub: #c2bab5;
-  --muted: #bdb5ae;
-  --rule: #534c4a;
-  --field: #252326;
-  --soft: #302d32;
-  --accent: #ffb529;
-  --action: #ff582d;
-  --on-action: #171619;
-  --highlight: #ffb529;
-  --panel: #30272a;
-  --glow: #77361e;
-  --panel-text: #ffe8d9;
+  --bg: var(--mnyala-dark-chocolate);
+  --ink: var(--mnyala-white);
+  --sub: #c4c4c8;
+  --muted: #c4c4c8;
+  --rule: #46332b;
+  --field: #251a16;
+  --soft: #352621;
+  --accent: var(--mnyala-mango);
+  --action: var(--mnyala-orange);
+  --on-action: var(--mnyala-dark-chocolate);
+  --highlight: var(--mnyala-banana);
+  --panel: #251a16;
+  --glow: #752700;
+  --panel-text: var(--mnyala-white);
 }
 [data-theme="lagoon"] {
   color-scheme: dark;

@@ -1,9 +1,11 @@
 :root {
-  --mnyala-charcoal: #171619;
-  --mnyala-rice: #fff5e6;
-  --mnyala-ember: #ff582d;
+  --mnyala-dark-chocolate: #160e0b;
+  --mnyala-cream: #fffefa;
+  --mnyala-white: #fafafa;
+  --mnyala-orange: #ff7829;
   --mnyala-mango: #ffb529;
-  --mnyala-flame: linear-gradient(30deg, #ff4229, #ff7027 56%, #ffc032);
+  --mnyala-banana: #ffe45c;
+  --mnyala-flame: linear-gradient(30deg, var(--mnyala-orange), var(--mnyala-mango) 56%, var(--mnyala-banana));
   --mnyala-sans: "Adwaita Sans", system-ui, sans-serif;
   --mnyala-mono: "DejaVu Sans Mono", ui-monospace, monospace;
 }

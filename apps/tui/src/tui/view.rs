@@ -1,7 +1,7 @@
 mod confirmation;
 mod monitor;
 use super::recovery::{Recovery, WORD_SLOTS, WordGrid};
-use super::theme::{THEMES, Theme};
+use super::theme::{PAIRS, THEMES, Theme};
 use super::{App, NAME_LIMIT, Profile, Screen, Step};
 use mnyawa_wallet::watch::vault::monero::ScanStatus;
 use mnyawa_wallet::watch::{
@@ -43,7 +43,12 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
             ("t", "Theme"),
             ("q", "Quit"),
         ],
-        Screen::Themes => &[("↑↓", "Preview"), ("Enter", "Save"), ("Esc", "Cancel")],
+        Screen::Themes => &[
+            ("↑↓", "Move"),
+            ("←→", "Mode"),
+            ("Enter", "Save"),
+            ("Esc", "Back"),
+        ],
         Screen::Wallets | Screen::Groups => &[
             ("↑↓", "Select"),
             ("Shift+↑↓", "Move"),
@@ -1493,22 +1498,52 @@ impl App {
                 f.render_widget(Paragraph::new(details).block(block), info);
             }
             Screen::Themes => {
+                let visible = usize::from(body.height.saturating_sub(18)).clamp(4, PAIRS.len());
                 let [title, choices, sample] =
-                    Layout::vertical([Length(1), Length(THEMES.len() as u16), Min(11)]).areas(body);
-                f.render_widget(Line::from("Choose theme").bold(), title);
-                let items = THEMES
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| {
-                        format!(
-                            "{:<10} {}{}",
-                            t.name,
-                            t.description,
-                            if i == self.theme { " ✓" } else { "" }
-                        )
-                    })
-                    .collect();
-                list(f, choices, items, self.cursor, theme);
+                    Layout::vertical([Length(1), Length(visible as u16), Min(11)]).areas(body);
+                let row = self.cursor / 2;
+                let mode = self.cursor % 2;
+                let offset = self
+                    .theme_offset
+                    .get()
+                    .clamp(row.saturating_sub(visible - 2), row.saturating_sub(1))
+                    .min(PAIRS.len() - visible);
+                self.theme_offset.set(offset);
+                f.render_widget(
+                    Line::from(format!("Choose theme  {}/{}", row + 1, PAIRS.len())).bold(),
+                    title,
+                );
+                let tab = |index: usize| {
+                    let name = format!(" {} ", PAIRS[row][index].mode_name());
+                    if mode == index {
+                        name.fg(theme.background).bg(theme.highlight).bold()
+                    } else {
+                        name.fg(theme.muted).bg(theme.panel)
+                    }
+                };
+                f.render_widget(Line::from(vec![tab(0), tab(1)]).right_aligned(), title);
+                let mut lines = Vec::new();
+                for (i, pair) in PAIRS.iter().enumerate().skip(offset).take(visible) {
+                    let item = &pair[mode];
+                    let active = i == row;
+                    let marker = if active { " › " } else { "   " };
+                    let saved = if self.theme == i * 2 + mode {
+                        "✓"
+                    } else {
+                        " "
+                    };
+                    let line = Line::from(vec![
+                        format!("{marker}{:<13} {saved} ", item.name).into(),
+                        " ▀ ".fg(item.highlight).bg(item.background),
+                        format!(" {}", item.description).into(),
+                    ]);
+                    lines.push(if active {
+                        line.bg(theme.highlight).fg(theme.background).bold()
+                    } else {
+                        line
+                    });
+                }
+                f.render_widget(Paragraph::new(lines), choices);
                 theme_preview(f, sample, theme);
             }
             Screen::Wallets | Screen::Groups => {

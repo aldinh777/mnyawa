@@ -22,20 +22,25 @@ The flame has an M cut into its base. The three tips give it a recognizable silh
 
 ## Color and type
 
+The flame moves from Orange at the base through Mango at 56% to Banana at the tips. Use the same three stops for the mark at every size. The [brand colors](colors.css) match the [Mnyala terminal theme](../apps/tui/src/tui/theme.rs).
+
 | Color    | Hex     | Role                                      |
 | -------- | ------- | ----------------------------------------- |
-| Charcoal | #171619 | Dark canvas and text on bright buttons    |
-| Rice     | #FFF5E6 | Light canvas and primary text on Charcoal |
-| Ember    | #FF582D | Primary action fill and brand accents     |
-| Mango    | #FFB529 | Highlights on Charcoal                    |
+| Orange   | #FF7829 | Primary actions and dark-mode accents     |
+| Mango    | #FFB529 | Selection and emphasis on dark surfaces   |
+| Banana   | #FFE45C | Token rows and bright highlights in dark mode |
+| Dark Chocolate | #160E0B | Dark canvas and text on bright fills      |
+| Cream    | #FFFEFA | Light canvas and single-color light marks |
 
-Use Charcoal lettering on Ember and Mango. Pair state colors with an icon and plain text. Reserve the flame gradient for the mark. The custom logotype is outlined in every logo SVG and needs no installed fonts.
+In dark mode, use #FAFAFA for primary text and #C4C4C8 for secondary text. Use #251A16 for panels and #352621 for grouped accounts so the rows stand out. In light mode, use Dark Chocolate text on Cream. Darken Orange to #B04000 for accents, use #803000 for emphasis and #635000 for token rows.
+
+Use Dark Chocolate lettering on all three bright fills. Pair state colors with an icon and plain text. The custom logotype is outlined in every logo SVG and needs no installed fonts.
 
 Use Adwaita Sans or the system sans-serif for interface text, bold for headlines and regular for body copy. Use DejaVu Sans Mono or the platform monospace for commands, amounts and addresses. Fonts are not bundled.
 
 ## Interface themes and icons
 
-[Browser theme colors](themes.css) define the surfaces, text, controls and highlights for Ember, Lagoon, Midnight and Paper. Keep the flame in its original colors. Use the dark-background wordmark for the three dark themes and the light-background wordmark for Paper.
+[Browser theme colors](themes.css) define the surfaces, text, controls and highlights for Mnyala, Lagoon, Midnight and Paper. Keep the flame in its original colors. Choose the wordmark for the surface behind it, including dark panels in light themes.
 
 The [interface icon sheet](svg/ui-icons.svg) doubles as an SVG sprite. Open it to browse all 24 names. The browser build embeds its symbols so icons work offline. Use the same symbol for the same action across screens.
 
@@ -56,4 +61,4 @@ Keep the personality in the name and the illustrations. Use clear verbs and exac
 | Unknown fee          | Fee unavailable.                                                            |
 | Delayed confirmation | Still waiting for confirmation. Check the transaction before sending again. |
 
-The identity board shows a proposed terminal experience. It is a design example, not a running product.
+The [identity board](Mnyala-Identity.png) shows the palette, logo variants and a proposed terminal layout. Use the [PDF](Mnyala-Identity.pdf) for print.

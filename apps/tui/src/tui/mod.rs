@@ -58,6 +58,7 @@ struct App {
     name_review: Option<NameReview>,
     derived: Option<mnyawa_wallet::watch::vault::Derived>,
     theme: usize,
+    theme_offset: std::cell::Cell<usize>,
     account: usize,
     token: Option<usize>,
     form: tokens::TokenForm,
@@ -362,6 +363,7 @@ impl App {
                 Key::Char('q') => return Action::Exit,
                 Key::Char('t') => {
                     self.cursor = self.theme;
+                    self.theme_offset.set(0);
                     self.screen = Screen::Themes;
                 }
                 Key::Enter if count > 0 => {
@@ -453,8 +455,10 @@ impl App {
                 _ => {}
             },
             Screen::Themes => match k {
-                Key::Up => self.cursor = self.cursor.saturating_sub(1),
-                Key::Down if self.cursor + 1 < THEMES.len() => self.cursor += 1,
+                Key::Up if self.cursor >= 2 => self.cursor -= 2,
+                Key::Down if self.cursor + 2 < THEMES.len() => self.cursor += 2,
+                Key::Left => self.cursor -= self.cursor % 2,
+                Key::Right => self.cursor += 1 - self.cursor % 2,
                 Key::Enter => return Action::SaveTheme,
                 _ => {}
             },
@@ -1055,6 +1059,12 @@ mod tests {
         assert!(render(&app, &p, 50, 21).contains("[t] Themes"));
         app.key(Key::Char('t'), &mut p);
         for (i, theme) in THEMES.iter().enumerate() {
+            if i % 2 == 1 {
+                app.key(Key::Right, &mut p);
+            } else if i > 0 {
+                app.key(Key::Left, &mut p);
+                app.key(Key::Down, &mut p);
+            }
             let mut terminal = Terminal::new(TestBackend::new(50, 21)).unwrap();
             terminal.draw(|f| app.draw(f, &p)).unwrap();
             assert_eq!(terminal.backend().buffer()[(0, 0)].bg, theme.background);
@@ -1109,14 +1119,19 @@ mod tests {
                     assert!(line(33).contains("└─ Token"));
                     assert!(line(36).contains("Balance now"));
                 }
-                assert!(screen.contains(theme.name) && screen.contains("[Enter] Save"));
+                assert!(screen.contains(theme.description));
+                assert!(
+                    screen.contains(&format!("› {}", theme.name))
+                        && screen.contains("[Enter] Save")
+                );
                 if h >= 24 {
                     assert!(screen.contains("Ethereum · EVM") && screen.contains("Balance now"));
                 }
                 let mut remaining = screen.as_str();
                 for label in [
-                    "Choose theme",
-                    "Paper",
+                    "Dark",
+                    "Light",
+                    theme.name,
                     "Portfolio preview",
                     "Total Portfolio",
                     "Hyperliquid",
@@ -1131,7 +1146,6 @@ mod tests {
                     remaining = remaining.split_once(label).unwrap().1;
                 }
             }
-            app.key(Key::Down, &mut p);
         }
         app.key(Key::Esc, &mut p);
         assert_eq!(app.theme, 0);
@@ -1147,11 +1161,84 @@ mod tests {
         assert!(matches!(app.key(Key::Enter, &mut p), Action::SaveTheme));
         app.save_theme(dir.path());
         assert_eq!(app.screen, Screen::Home);
-        assert_eq!(THEMES[theme::load(dir.path())].name, "Lagoon");
+        assert_eq!(THEMES[theme::load(dir.path())].name, "Monero");
         app.key(Key::Char('w'), &mut p);
         app.key(Key::Esc, &mut p);
-        assert_eq!(app.theme, 1);
+        assert_eq!(app.theme, 2);
         assert_eq!(std::fs::read(path).unwrap(), data);
+    }
+
+    #[test]
+    fn theme_list_keeps_a_neighbor_visible_in_both_directions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Char('t'), &mut p);
+        let count = theme::PAIRS.len();
+        for (i, [dark, light]) in theme::PAIRS.iter().enumerate() {
+            assert_eq!(dark.name, light.name);
+            assert_eq!((dark.mode_name(), light.mode_name()), ("Dark", "Light"));
+            let screen = render(&app, &p, 50, 21);
+            let start = i.saturating_sub(2).min(count - 4);
+            assert_eq!(app.theme_offset.get(), start);
+            assert!(screen.contains(&format!("› {}", dark.name)));
+            app.key(Key::Right, &mut p);
+            let screen = render(&app, &p, 50, 21);
+            assert_eq!(app.theme_offset.get(), start);
+            assert!(screen.contains(&format!("› {}", light.name)));
+            assert_eq!(app.cursor, 2 * i + 1);
+            app.key(Key::Left, &mut p);
+            assert_eq!(app.cursor, 2 * i);
+            app.key(Key::Down, &mut p);
+        }
+        app.key(Key::Right, &mut p);
+        assert_eq!(app.cursor, THEMES.len() - 1);
+        for i in (0..count).rev() {
+            render(&app, &p, 50, 21);
+            assert_eq!(app.theme_offset.get(), i.saturating_sub(1).min(count - 4));
+            assert_eq!(app.cursor, 2 * i + 1);
+            app.key(Key::Up, &mut p);
+        }
+        assert_eq!(app.cursor, 1);
+        app.save_theme(dir.path());
+        assert_eq!(theme::load(dir.path()), 1);
+    }
+
+    #[test]
+    fn legacy_theme_names_preserve_brightness() {
+        let dir = tempfile::tempdir().unwrap();
+        for (saved, name, mode) in [
+            ("Ember", "Mnyala", "Dark"),
+            ("Ember\nLight", "Mnyala", "Light"),
+            ("Phantom", "Phantom", "Dark"),
+            ("Gem Wallet", "Gem Wallet", "Light"),
+            ("near.com", "Near", "Dark"),
+            ("NEAR Protocol", "Near", "Dark"),
+            ("NEAR Protocol\nLight", "Near", "Light"),
+        ] {
+            std::fs::write(dir.path().join("theme"), saved).unwrap();
+            let loaded = &THEMES[theme::load(dir.path())];
+            assert_eq!((loaded.name, loaded.mode_name()), (name, mode));
+        }
+    }
+
+    #[test]
+    fn removed_themes_fall_back_to_mnyala() {
+        let dir = tempfile::tempdir().unwrap();
+        for saved in ["MEXC", "Coinbase\nLight", "Cake Wallet\nDark"] {
+            std::fs::write(dir.path().join("theme"), saved).unwrap();
+            let loaded = &THEMES[theme::load(dir.path())];
+            assert_eq!((loaded.name, loaded.mode_name()), ("Mnyala", "Dark"));
+        }
+    }
+
+    #[test]
+    fn every_theme_round_trips_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for index in 0..THEMES.len() {
+            theme::save(dir.path(), index).unwrap();
+            assert_eq!(theme::load(dir.path()), index);
+        }
     }
 
     #[test]
@@ -1182,8 +1269,8 @@ mod tests {
             terminal.draw(|f| App::default().draw(f, &p)).unwrap();
             let logo = &terminal.backend().buffer()[(3, 1)];
             assert_eq!(logo.symbol(), "M");
-            assert_eq!(logo.fg, Color::Rgb(23, 22, 25));
-            assert_eq!(logo.bg, Color::Rgb(255, 88, 45));
+            assert_eq!(logo.fg, Color::Rgb(0x16, 0x0e, 0x0b));
+            assert_eq!(logo.bg, Color::Rgb(255, 120, 41));
             let buffer = terminal.backend().buffer();
             let key = buffer
                 .content

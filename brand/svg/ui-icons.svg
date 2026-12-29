@@ -26,22 +26,22 @@
     <symbol id="mnyala-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9ZM16 2v6h6a9 9 0 0 0-6-6Z"/></symbol>
     <symbol id="mnyala-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6"/></symbol>
   </defs>
-  <rect width="800" height="492" fill="#171619"/>
-  <g font-family="system-ui, sans-serif" fill="#fff5e6">
+  <rect width="800" height="492" fill="#160e0b"/>
+  <g font-family="system-ui, sans-serif" fill="#fafafa">
     <text x="32" y="45" font-size="24" font-weight="700">Mnyala Wallet</text>
     <text x="768" y="43" text-anchor="end" fill="#ffb529" font-size="14">Interface icons · 24 px</text>
-    <path d="M32 68h736" stroke="#494447"/>
-    <use href="#mnyala-arrow" x="74" y="91" width="32" height="32" color="#fff5e6"/>
+    <path d="M32 68h736" stroke="#46332b"/>
+    <use href="#mnyala-arrow" x="74" y="91" width="32" height="32" color="#ff7829"/>
     <text x="90" y="148" font-size="14" text-anchor="middle">arrow</text>
-    <use href="#mnyala-back" x="198" y="91" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-back" x="198" y="91" width="32" height="32" color="#ff7829"/>
     <text x="214" y="148" font-size="14" text-anchor="middle">back</text>
-    <use href="#mnyala-down" x="322" y="91" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-down" x="322" y="91" width="32" height="32" color="#ff7829"/>
     <text x="338" y="148" font-size="14" text-anchor="middle">down</text>
-    <use href="#mnyala-close" x="446" y="91" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-close" x="446" y="91" width="32" height="32" color="#ff7829"/>
     <text x="462" y="148" font-size="14" text-anchor="middle">close</text>
-    <use href="#mnyala-paste" x="570" y="91" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-paste" x="570" y="91" width="32" height="32" color="#ff7829"/>
     <text x="586" y="148" font-size="14" text-anchor="middle">paste</text>
-    <use href="#mnyala-hidden" x="694" y="91" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-hidden" x="694" y="91" width="32" height="32" color="#ff7829"/>
     <text x="710" y="148" font-size="14" text-anchor="middle">hidden</text>
     <use href="#mnyala-eye" x="74" y="191" width="32" height="32" color="#ffb529"/>
     <text x="90" y="248" font-size="14" text-anchor="middle">eye</text>
@@ -55,29 +55,29 @@
     <text x="586" y="248" font-size="14" text-anchor="middle">help</text>
     <use href="#mnyala-refresh" x="694" y="191" width="32" height="32" color="#ffb529"/>
     <text x="710" y="248" font-size="14" text-anchor="middle">refresh</text>
-    <use href="#mnyala-moon" x="74" y="291" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-moon" x="74" y="291" width="32" height="32" color="#ffe45c"/>
     <text x="90" y="348" font-size="14" text-anchor="middle">moon</text>
-    <use href="#mnyala-sun" x="198" y="291" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-sun" x="198" y="291" width="32" height="32" color="#ffe45c"/>
     <text x="214" y="348" font-size="14" text-anchor="middle">sun</text>
-    <use href="#mnyala-trash" x="322" y="291" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-trash" x="322" y="291" width="32" height="32" color="#ffe45c"/>
     <text x="338" y="348" font-size="14" text-anchor="middle">trash</text>
-    <use href="#mnyala-wallet" x="446" y="291" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-wallet" x="446" y="291" width="32" height="32" color="#ffe45c"/>
     <text x="462" y="348" font-size="14" text-anchor="middle">wallet</text>
-    <use href="#mnyala-group" x="570" y="291" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-group" x="570" y="291" width="32" height="32" color="#ffe45c"/>
     <text x="586" y="348" font-size="14" text-anchor="middle">group</text>
-    <use href="#mnyala-edit" x="694" y="291" width="32" height="32" color="#fff5e6"/>
+    <use href="#mnyala-edit" x="694" y="291" width="32" height="32" color="#ffe45c"/>
     <text x="710" y="348" font-size="14" text-anchor="middle">edit</text>
-    <use href="#mnyala-copy" x="74" y="391" width="32" height="32" color="#ff7956"/>
+    <use href="#mnyala-copy" x="74" y="391" width="32" height="32" color="#fafafa"/>
     <text x="90" y="448" font-size="14" text-anchor="middle">copy</text>
-    <use href="#mnyala-palette" x="198" y="391" width="32" height="32" color="#ff7956"/>
+    <use href="#mnyala-palette" x="198" y="391" width="32" height="32" color="#fafafa"/>
     <text x="214" y="448" font-size="14" text-anchor="middle">palette</text>
-    <use href="#mnyala-offline" x="322" y="391" width="32" height="32" color="#ff7956"/>
+    <use href="#mnyala-offline" x="322" y="391" width="32" height="32" color="#fafafa"/>
     <text x="338" y="448" font-size="14" text-anchor="middle">offline</text>
-    <use href="#mnyala-network" x="446" y="391" width="32" height="32" color="#ff7956"/>
+    <use href="#mnyala-network" x="446" y="391" width="32" height="32" color="#fafafa"/>
     <text x="462" y="448" font-size="14" text-anchor="middle">network</text>
-    <use href="#mnyala-chart" x="570" y="391" width="32" height="32" color="#ff7956"/>
+    <use href="#mnyala-chart" x="570" y="391" width="32" height="32" color="#fafafa"/>
     <text x="586" y="448" font-size="14" text-anchor="middle">chart</text>
-    <use href="#mnyala-check" x="694" y="391" width="32" height="32" color="#ff7956"/>
+    <use href="#mnyala-check" x="694" y="391" width="32" height="32" color="#fafafa"/>
     <text x="710" y="448" font-size="14" text-anchor="middle">check</text>
   </g>
 </svg>

@@ -8,7 +8,7 @@ p {
   margin: 0;
 }
 body {
-  background: #fffcf7;
+  background: var(--mnyala-cream);
   font: 16px/1.55 var(--mnyala-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -62,7 +62,7 @@ aside {
   overflow: hidden;
   background:
     radial-gradient(ellipse 70% 51% at 48% 45%, var(--glow), transparent 94%), var(--panel);
-  color: var(--mnyala-rice);
+  color: var(--mnyala-white);
   display: grid;
   grid-template-rows: auto 1fr auto;
   padding: clamp(32px, 5vh, 60px) 12% clamp(56px, 10vh, 135px);

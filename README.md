@@ -37,7 +37,7 @@ Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a
 
 **Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. See **Refresh providers** for destinations. Press **r** to refresh the wallet or refresh one row. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
-Use the palette button or press **t** outside a form field to choose **Ember**, **Lagoon**, **Midnight** or **Paper**. Clicking a theme or using the arrow keys applies and saves it immediately.
+Use the palette button or press **t** outside a form field to choose **Mnyala**, **Lagoon**, **Midnight** or **Paper**. Clicking a theme or using the arrow keys applies and saves it immediately.
 
 Public portfolio data is unencrypted. Seed vaults are encrypted. Browser and terminal profiles are separate. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
 
@@ -63,7 +63,23 @@ For a public address, follow these steps.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save the address locally and fetch its native balance, USD price and 24-hour price comparison.
 
-Press **t** on the welcome or portfolio screen to choose a theme. Use **↑/↓** to preview the portfolio panel, grouped accounts and color-coded gains and losses. The preview sits above the shortcuts. Taller terminals also show the selected account’s detail panel. Save with **Enter** or cancel with **Esc**. Choose **Ember** (default), **Lagoon** (Hyperliquid-inspired teal and mint), **Midnight** (lilac and blue) or **Paper** (light). The terminal saves your selection locally.
+Press **t** on the welcome or portfolio screen. Use **↑/↓** to browse themes. Press **←** for dark mode or **→** for light mode. The preview updates immediately and keeps the mode as you browse. **Enter** saves the theme and mode locally. **Esc** cancels.
+
+The terminal defaults to Mnyala in dark mode. Each palette below adapts brand colors for terminal contrast. Some variants are original interpretations, including [Jupiter’s light palette](https://docs.jup.ag/user-docs/trade/spot/faq).
+
+| Theme and palette reference | Dark | Light |
+| --- | --- | --- |
+| Mnyala | Orange, mango and banana on dark chocolate | Burnt orange and banana gold on white |
+| [Monero](https://www.getmonero.org/press-kit/) | Orange on graphite | Rust on silver |
+| [Binance](https://www.designpieces.com/palette/binance-color-palette-hex-and-rgb/) | Gold on carbon | Bronze on ivory |
+| [Jupiter](https://www.webdesignhot.com/design.md/jupiter/) | Lime on slate | Olive on pale lime |
+| [Near](https://near.com/) | Mint on ink | Ink on mint |
+| [Hyperliquid](https://brandfetch.com/hyperliquid.xyz) | Seafoam on deep teal | Teal on sea glass |
+| [Gem Wallet](https://gemwallet.com/presskit/) | Ice blue on midnight | Sapphire on snow |
+| [Meteor Wallet](https://brandfetch.com/meteorwallet.app) | Periwinkle on indigo | Indigo on mist |
+| [Phantom](https://phantom.com/learn/blog/introducing-phantom-s-new-brand-identity) | Lavender on plum | Violet on lilac |
+| [Uniswap](https://brandfetch.com/uniswap.org) | Hot pink on graphite | Raspberry on blush |
+| [OKX](https://www.okx.com/en-us/help/preferences-faq) | White on black | Black on white |
 
 ### Terminal shortcuts
 
