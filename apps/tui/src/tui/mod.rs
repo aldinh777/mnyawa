@@ -1573,6 +1573,7 @@ mod tests {
         p.import(near, "07".repeat(32)).unwrap();
         p.import_into(near, "outside.near".into(), MAIN, "Other")
             .unwrap();
+        assert!(render(&app, &p, 130, 40).contains("Near Protocol"));
         assert!(!render(&app, &p, 80, 24).contains("[Near Accounts]"));
         p.import(near, "sample.near".into()).unwrap();
         for (width, height) in [(50, 21), (80, 24), (130, 40)] {

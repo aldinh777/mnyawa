@@ -171,7 +171,15 @@ networks![
     ),
     ("zec", "Zcash", "ZEC", 8, Zcash, "api.zecblock.com", "zcash"),
     ("sui", "Sui", "SUI", 9, Sui, "graphql.mainnet.sui.io", "sui"),
-    ("near", "NEAR", "NEAR", 24, Near, FASTNEAR_API, "near"),
+    (
+        "near",
+        "Near Protocol",
+        "NEAR",
+        24,
+        Near,
+        FASTNEAR_API,
+        "near"
+    ),
     (
         "hypercore",
         "Hyperliquid",

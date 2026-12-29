@@ -41,7 +41,7 @@ Track these coins together in one portfolio. The order follows the requested lis
 | Solana            | SOL  |
 | Zcash             | ZEC  |
 | Sui               | SUI  |
-| Near              | NEAR |
+| Near Protocol     | NEAR |
 | Hyperliquid       | HYPE |
 | HyperEVM          | HYPE |
 | TRON              | TRX  |
