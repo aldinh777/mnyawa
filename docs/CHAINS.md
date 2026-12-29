@@ -17,11 +17,17 @@ The [network registry](../crates/chains/src/lib.rs) records the provider, asset,
 - Cardano accepts one mainnet base or enterprise payment address. ICP accepts a ledger account ID, XRP a classic address and TON a friendly mainnet address. Stellar accepts G accounts. Sui and Starknet accept full-length hexadecimal addresses.
 - The original list below preserves the requested labels. The terminal uses OKB for [X Layer](https://www.okx.com/web3/explorer/xlayer), BNB Smart Chain for BNB, Avalanche C-Chain for AVAX, Arbitrum One for Arbitrum and Polygon PoS for POL.
 
+## Terminal token balances
+
+The [token adapter](../crates/chains/src/provider/token.rs) supports manually entered [ERC-20](https://eips.ethereum.org/EIPS/eip-20) contracts on registered EVM networks and [Solana mints](https://solana.com/docs/tokens). Hyperliquid spot is separate from HyperEVM. The EVM adapter verifies the chain ID and reads decimals, balance and optional symbol with `eth_call`. The Solana adapter checks the initialized mint and program, then sums raw amounts from [getTokenAccountsByOwner](https://solana.com/docs/rpc/http/gettokenaccountsbyowner) filtered by mint at finalized commitment. Both the original Token Program and Token-2022 support ordinary balances. Scaled, interest-bearing and confidential balance extensions are unsupported.
+
+Token quotes use only DefiLlama by chain and contract or mint, never by ticker. A missing market leaves the balance visible. Symbols come from the contract, Token-2022 metadata, the matching price entry or a local label. No external metadata URLs are opened. Offline fixtures exercise chain mismatch, full-width amounts, symbol parsing, quote identity, both Solana programs, duplicate accounts, zero balances and mint mismatch. Live coverage remains unverified.
+
 ## Provider checks and fallback
 
 The terminal discloses the ordered endpoints before lookup. Eighteen networks have a second balance endpoint in the [registry](../crates/chains/src/lib.rs). A confirmed zero ends the lookup. An invalid address, a chain ID mismatch or an out-of-range balance stops it. Each EVM endpoint must pass its own chain ID check before receiving an address.
 
-All assets except Bitcoin Blake2b use [DefiLlama](https://github.com/DefiLlama/api-docs/blob/main/llms-free.txt) by asset ID first. BTC and XMR can fall back to the latest USD trade from Kraken. The remaining DefiLlama assets can fall back to [CoinGecko](https://docs.coingecko.com/reference/simple-price). Require a positive quote with a source timestamp no older than one hour. Never substitute Kraken’s XBT market for Bitcoin Blake2b.
+All native assets except Bitcoin Blake2b use [DefiLlama](https://github.com/DefiLlama/api-docs/blob/main/llms-free.txt) by asset ID first. BTC and XMR can fall back to the latest USD trade from Kraken. The remaining DefiLlama assets can fall back to [CoinGecko](https://docs.coingecko.com/reference/simple-price). Require a positive quote with a source timestamp no older than one hour. Never substitute Kraken’s XBT market for Bitcoin Blake2b.
 
 Across the 2026-12-28 [provider audit](TESTING.md) and its targeted retry, the terminal client received a usable balance for all 30 address-based targets and a USD quote for all 31 targets, including XMR. Shared quotes were requested once per asset.
 

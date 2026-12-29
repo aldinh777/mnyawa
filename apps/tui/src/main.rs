@@ -71,6 +71,15 @@ fn deletion_summary(p: &Profile, index: usize) -> Result<String> {
             a.address()
         ));
     }
+    let tokens: usize = entries
+        .iter()
+        .map(|&i| p.accounts()[i].tokens().len())
+        .sum();
+    let token_note = match tokens {
+        0 => String::new(),
+        1 => " Includes 1 saved token.".into(),
+        _ => format!(" Includes {tokens} saved tokens."),
+    };
     let networks = entries
         .iter()
         .map(|&i| p.accounts()[i].chain().name)
@@ -96,13 +105,15 @@ fn deletion_summary(p: &Profile, index: usize) -> Result<String> {
         ""
     };
     Ok(format!(
-        "{vault}{group}  /  {wallet}\n{}\n\n{networks}\n\nRemove this address and saved balances from this device for every network shown.{last}\nFunds stay on-chain.",
+        "{vault}{group}  /  {wallet}\n{}\n\n{networks}\n\nRemove this address and saved balances from this device for every network shown.{token_note}{last}\nFunds stay on-chain.",
         masked_address(a.address())
     ))
 }
 fn portfolio_total(p: &Profile) -> String {
     let (value, missing) = p.portfolio_usd();
-    let note = if p.accounts().iter().any(Account::cached) {
+    let note = if p.accounts().iter().any(|a| !a.tokens().is_empty()) {
+        " (cached tokens included when priced · refresh tokens in the interactive terminal)"
+    } else if p.accounts().iter().any(Account::cached) {
         " (includes cached readings)"
     } else {
         ""

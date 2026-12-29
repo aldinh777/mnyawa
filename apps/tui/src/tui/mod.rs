@@ -4,6 +4,7 @@ mod recovery;
 use recovery::{Recovery, Step};
 use zeroize::Zeroizing;
 mod theme;
+mod tokens;
 mod view;
 use crate::{Network, Profile, Result, watch_networks};
 use crossterm::{
@@ -38,6 +39,8 @@ enum Screen {
     Address,
     Review,
     Names,
+    Token,
+    RemoveToken,
     Delete,
 }
 
@@ -52,6 +55,8 @@ struct App {
     derived: Option<mnyawa_wallet::watch::vault::Derived>,
     theme: usize,
     account: usize,
+    token: Option<usize>,
+    form: tokens::TokenForm,
     cursor: usize,
     group: String,
     wallet: String,
@@ -243,6 +248,17 @@ impl App {
                 self.network = 0;
                 &mut self.filter
             }
+            Screen::Token
+                if self.form.lookup.is_none()
+                    && self.form.label.is_none()
+                    && self
+                        .form
+                        .preview
+                        .as_ref()
+                        .is_none_or(|v| v.token().symbol().is_empty()) =>
+            {
+                &mut self.form.input
+            }
             Screen::Address => &mut self.address,
             _ => return,
         };
@@ -291,6 +307,7 @@ impl App {
             match self.screen {
                 Screen::Home if self.monero.is_some() => self.pause_monero(p),
                 Screen::Home => return Action::Exit,
+                Screen::RemoveToken => self.screen = Screen::Home,
                 Screen::AddGroup | Screen::RenameGroup | Screen::DeleteGroup => {
                     self.group.clear();
                     self.screen = Screen::Groups;
@@ -358,26 +375,19 @@ impl App {
                     self.screen = Screen::Networks;
                 }
                 Key::Up | Key::Down | Key::Left | Key::Right if count > 0 => {
-                    let (rows, row, network) = self.selection(p);
-                    let next = match k {
-                        Key::Up if row > 0 => p.preferred_network(rows[row - 1][0]),
-                        Key::Down if row + 1 < rows.len() => p.preferred_network(rows[row + 1][0]),
-                        Key::Left if network > 0 => rows[row][network - 1],
-                        Key::Right if network + 1 < rows[row].len() => rows[row][network + 1],
-                        _ => self.account,
-                    };
-                    if next != self.account {
-                        let remember = if matches!(k, Key::Left | Key::Right) {
-                            next
-                        } else {
-                            self.account
-                        };
-                        if rows[row].len() > 1 && p.remember_network(remember).is_err() {
-                            self.message = "Could not save network selection".into();
-                        }
-                        self.account = next;
-                    }
+                    self.move_row(k, p);
                 }
+                Key::Char('a')
+                    if count > 0
+                        && self.token.is_none()
+                        && p.accounts()[self.account].chain().supports_tokens() =>
+                {
+                    self.screen = Screen::Token
+                }
+                Key::Char('d') | Key::Delete if self.token.is_some() => {
+                    self.screen = Screen::RemoveToken
+                }
+                Key::Char('p') if self.token.is_some() => {}
                 Key::Char('n') if count > 0 && p.accounts()[self.account].can_find_names() => {
                     self.screen = Screen::Names;
                 }
@@ -709,6 +719,18 @@ impl App {
                     return Action::FindNames;
                 }
             }
+            Screen::Token => self.token_key(k, p),
+            Screen::RemoveToken => match k {
+                Key::Char('y') => match p.remove_token(self.account, self.token.unwrap()) {
+                    Ok(()) => {
+                        self.home();
+                        self.message = "Token removed".into();
+                    }
+                    Err(e) => self.message = e.into(),
+                },
+                Key::Char('n') | Key::Enter => self.screen = Screen::Home,
+                _ => {}
+            },
             Screen::Delete => match k {
                 Key::Char('n') | Key::Enter => self.home(),
                 Key::Char('y') => {
@@ -775,10 +797,12 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             live.add(p, i);
         }
         app.poll_names(p);
+        app.form.poll(&mut app.message);
         live.poll(p, &mut app);
         t.draw(|f| app.draw(f, p))?;
         if !event::poll(Duration::from_millis(
             if live.busy()
+                || app.form.lookup.is_some()
                 || app.name_lookup.is_some()
                 || app.monero.is_some()
                 || app.recovery.step == Step::Scanning
@@ -818,6 +842,9 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
                     }
                     if matches!(app.screen, Screen::Wallet | Screen::RenameWallet) {
                         app.wallet.clear();
+                    }
+                    if app.screen == Screen::Token {
+                        app.form.input.clear();
                     }
                     if app.screen == Screen::Address {
                         app.address.clear();
@@ -1645,21 +1672,24 @@ mod tests {
         for key in [
             Key::Right,
             Key::Down,
+            Key::Down,
+            Key::Down,
             Key::Right,
             Key::Right,
             Key::Right,
-            Key::Up,
         ] {
             app.key(key, &mut p);
         }
-        assert_eq!(app.account, 1);
+        assert_eq!(app.account, 7);
+        app.key(Key::Up, &mut p);
+        assert_eq!(app.account, 6);
         app.key(Key::Down, &mut p);
         assert_eq!(app.account, 7);
         let compact = render(&app, &p, 50, 21);
         assert!(compact.contains("[EVM Accounts]") && compact.contains("• Monad"));
         drop(p);
         let p = Profile::open(dir.path()).unwrap();
-        assert_eq!(p.preferred_network(0), 1);
+        assert_eq!(p.preferred_network(0), 3);
         assert_eq!(p.preferred_network(4), 7);
     }
 

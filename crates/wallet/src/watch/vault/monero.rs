@@ -211,6 +211,7 @@ impl Job {
             wallet: self.seed.wallet.clone(),
             network: "xmr".into(),
             address: self.address.clone(),
+            tokens: vec![],
             selected_network: false,
             origin: Some(Origin {
                 salt: self.seed.salt,
@@ -227,7 +228,7 @@ impl Job {
             price_status: LookupStatus::default(),
         });
         let previous = p.data.version;
-        p.data.version = 12;
+        p.data.version = p.data.version.max(12);
         if let Err(e) = p.save() {
             p.data.version = previous;
             p.data.accounts.pop();

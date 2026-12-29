@@ -1,4 +1,4 @@
-//! Watch-only native assets. Never infer network identity from a ticker.
+//! Watch-only native assets and manually selected tokens. Never infer network identity from a ticker.
 mod address;
 const FASTNEAR_API: &str = "api.fastnear.com";
 pub const FASTNEAR_RPC: &str = "free.rpc.fastnear.com";
@@ -6,9 +6,12 @@ mod market;
 pub use market::MarketChange;
 mod provider;
 use Kind::*;
+pub use num_bigint::BigUint;
 #[cfg(not(target_arch = "wasm32"))]
 pub use provider::Client;
-pub use provider::{Lookup, Quote, total_usd, usd_balance, usd_order, valuation};
+#[cfg(not(target_arch = "wasm32"))]
+pub use provider::token;
+pub use provider::{BaseUnits, Lookup, Quote, total_usd, usd_balance, usd_order, valuation};
 
 #[derive(Clone, Copy)]
 enum Kind {

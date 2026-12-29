@@ -1,0 +1,426 @@
+//! Explicit, read-only contract and mint lookups. Never enumerate a wallet's assets.
+use super::{Client, INVALID, Lookup, Network, Quote, Result, hexnum, quote};
+use crate::Kind;
+use num_bigint::BigUint;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+const SPL: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const UNSUPPORTED: &str = "Unsupported token or missing decimals";
+
+pub struct TokenBalance {
+    pub units: BigUint,
+    pub decimals: u8,
+    pub symbol: Option<String>,
+}
+
+pub struct TokenReadings {
+    pub balance: Lookup<TokenBalance>,
+    pub price: Result<(Quote, u64)>,
+    pub previous: Option<Quote>,
+    pub symbol: Option<String>,
+}
+
+pub fn valid_symbol(s: &str) -> bool {
+    (1..=16).contains(&s.len())
+        && s.bytes().any(|b| b.is_ascii_alphanumeric())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-$".contains(&b))
+}
+
+fn symbol(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| valid_symbol(s)).map(str::to_owned)
+}
+
+fn abi_bytes(v: &Value) -> Result<Vec<u8>> {
+    let hex = v
+        .as_str()
+        .and_then(|s| s.strip_prefix("0x"))
+        .ok_or(UNSUPPORTED)?;
+    if !matches!(hex.len(), 64 | 192) {
+        return Err(UNSUPPORTED);
+    }
+    hex::decode(hex).map_err(|_| UNSUPPORTED)
+}
+
+fn word(v: &Value) -> Result<[u8; 32]> {
+    abi_bytes(v)?.try_into().map_err(|_| UNSUPPORTED)
+}
+
+fn abi_symbol(v: &Value) -> Option<String> {
+    let bytes = abi_bytes(v).ok()?;
+    let (data, len) = if bytes.len() == 32 {
+        (&bytes[..], bytes.iter().position(|&b| b == 0).unwrap_or(32))
+    } else {
+        if bytes[..31] != [0; 31] || bytes[31] != 32 || bytes[32..63] != [0; 31] {
+            return None;
+        }
+        (&bytes[64..], usize::from(bytes[63]))
+    };
+    if data.get(len..)?.iter().any(|&b| b != 0) {
+        return None;
+    }
+    let s = std::str::from_utf8(&data[..len]).ok()?;
+    valid_symbol(s).then(|| s.into())
+}
+
+impl Network {
+    pub fn supports_tokens(&self) -> bool {
+        matches!(self.kind, Kind::Evm(_) | Kind::Solana)
+    }
+
+    pub fn token_id(&self, id: &str) -> Result<String> {
+        if !self.supports_tokens()
+            || !self.validate(id)
+            || (self.is_evm() && id[2..].bytes().all(|b| b == b'0'))
+        {
+            return Err("Invalid token contract or mint");
+        }
+        Ok(if self.is_evm() {
+            id.to_ascii_lowercase()
+        } else {
+            id.into()
+        })
+    }
+
+    fn token_market(&self, id: &str) -> Result<String> {
+        let chain = match self.slug {
+            "eth" => "ethereum",
+            "sol" => "solana",
+            "arb" => "arbitrum",
+            "op" => "optimism",
+            "pol" => "polygon",
+            "mon" => "monad",
+            "hyperevm" => "hyperliquid",
+            "bsc" | "avax" | "base" | "xlayer" | "robinhood" => self.slug,
+            _ => return Err("Token price unavailable"),
+        };
+        Ok(format!("{chain}:{id}"))
+    }
+
+    fn token_balance(
+        &self,
+        owner: &str,
+        id: &str,
+        metadata: bool,
+        request: &impl Fn(&str, Option<Value>) -> Result<Value>,
+    ) -> Result<TokenBalance> {
+        let url = format!("https://{}", self.host);
+        let rpc = |method: &str, params: Value| {
+            let mut v = request(
+                &url,
+                Some(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})),
+            )?;
+            if v["id"] != 1
+                || v["jsonrpc"] != "2.0"
+                || !v["error"].is_null()
+                || v["result"].is_null()
+            {
+                return Err("Token RPC lookup failed");
+            }
+            Ok(v["result"].take())
+        };
+        match self.kind {
+            Kind::Evm(chain) => {
+                if hexnum(&rpc("eth_chainId", json!([]))?)? != u128::from(chain) {
+                    return Err("Wrong network");
+                }
+                let call = |data: &str| rpc("eth_call", json!([{"to":id,"data":data},"latest"]));
+                let d = word(&call("0x313ce567")?)?;
+                if d[..31] != [0; 31] {
+                    return Err(UNSUPPORTED);
+                }
+                let units = BigUint::from_bytes_be(&word(&call(&format!(
+                    "0x70a08231{:0>64}",
+                    &owner[2..]
+                ))?)?);
+                let symbol = if metadata {
+                    call("0x95d89b41").ok().as_ref().and_then(abi_symbol)
+                } else {
+                    None
+                };
+                Ok(TokenBalance {
+                    units,
+                    decimals: d[31],
+                    symbol,
+                })
+            }
+            Kind::Solana => {
+                let config = json!({"commitment":"finalized","encoding":"jsonParsed"});
+                let mint = rpc("getAccountInfo", json!([id, config]))?;
+                let value = &mint["value"];
+                let program = value["owner"].as_str().ok_or(UNSUPPORTED)?;
+                let data = &value["data"]["parsed"];
+                let info = &data["info"];
+                if !matches!(program, SPL | TOKEN_2022)
+                    || data["type"] != "mint"
+                    || info["isInitialized"] != true
+                {
+                    return Err(UNSUPPORTED);
+                }
+                let decimals = u8::try_from(info["decimals"].as_u64().ok_or(UNSUPPORTED)?)
+                    .map_err(|_| UNSUPPORTED)?;
+                let mut ticker = None;
+                if let Some(extensions) = info.get("extensions") {
+                    for ext in extensions.as_array().ok_or(INVALID)? {
+                        match ext["extension"].as_str() {
+                            Some("tokenMetadata") if ext["state"]["mint"] == id => {
+                                ticker = symbol(&ext["state"]["symbol"])
+                            }
+                            Some(
+                                "scaledUiAmount"
+                                | "scaledUiAmountConfig"
+                                | "interestBearingConfig"
+                                | "confidentialTransferMint",
+                            ) => return Err("Unsupported token balance extension"),
+                            _ => {}
+                        }
+                    }
+                }
+                let list = rpc("getTokenAccountsByOwner", json!([owner,{"mint":id},config]))?;
+                let mut units = 0u64;
+                let mut seen = BTreeSet::new();
+                for row in list["value"].as_array().ok_or(INVALID)? {
+                    let key = row["pubkey"].as_str().ok_or(INVALID)?;
+                    let parsed = &row["account"]["data"]["parsed"];
+                    let a = &parsed["info"];
+                    let amount = &a["tokenAmount"];
+                    if !self.validate(key)
+                        || !seen.insert(key)
+                        || row["account"]["owner"] != program
+                        || parsed["type"] != "account"
+                        || a["mint"] != id
+                        || a["owner"] != owner
+                        || !matches!(a["state"].as_str(), Some("initialized" | "frozen"))
+                        || amount["decimals"] != decimals
+                    {
+                        return Err(INVALID);
+                    }
+                    let raw = amount["amount"].as_str().ok_or(INVALID)?;
+                    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(INVALID);
+                    }
+                    units = units
+                        .checked_add(raw.parse::<u64>().map_err(|_| INVALID)?)
+                        .ok_or("Balance out of range")?;
+                }
+                Ok(TokenBalance {
+                    units: units.into(),
+                    decimals,
+                    symbol: ticker,
+                })
+            }
+            _ => Err(UNSUPPORTED),
+        }
+    }
+
+    fn token_with(
+        &self,
+        owner: &str,
+        id: &str,
+        preview: bool,
+        request: impl Fn(&str, Option<Value>) -> Result<Value>,
+    ) -> Result<TokenReadings> {
+        let id = self.token_id(id)?;
+        if !self.validate(owner) {
+            return Err("Invalid public address");
+        }
+        let mut result = self.token_balance(owner, &id, preview, &request);
+        let mut used_backup = false;
+        if let Err(e) = result
+            && !matches!(
+                e,
+                "Wrong network" | "Balance out of range" | "Unsupported token balance extension"
+            )
+            && let Some(backup) = self.backup()
+        {
+            result = backup.token_balance(owner, &id, preview, &request);
+            used_backup = true;
+        }
+        if preview && let Err(e) = result {
+            return Err(e);
+        }
+        let balance = Lookup {
+            result,
+            used_backup,
+        };
+        let key = self.token_market(&id)?;
+        let item = |path: &str| {
+            let mut response =
+                request(&format!("https://coins.llama.fi/prices/{path}/{key}"), None)?;
+            let entry = response
+                .get_mut("coins")
+                .ok_or(INVALID)?
+                .get_mut(&key)
+                .ok_or("No token quote")?
+                .take();
+            if let Some(d) = entry.get("decimals")
+                && let Ok(b) = &balance.result
+                && *d != b.decimals
+            {
+                return Err(INVALID);
+            }
+            Ok(entry)
+        };
+        let mut symbol = None;
+        let price = item("current").and_then(|v| {
+            symbol = self::symbol(&v["symbol"]);
+            Network::fresh(quote(&v["price"])?, v["timestamp"].as_u64())
+        });
+        let previous = price.as_ref().ok().and_then(|(_, time)| {
+            let target = time.checked_sub(86_400)?;
+            let v = item(&format!("historical/{target}")).ok()?;
+            if v["timestamp"].as_u64()?.abs_diff(target) > 1800 {
+                return None;
+            }
+            quote(&v["price"]).ok()
+        });
+        Ok(TokenReadings {
+            balance,
+            price,
+            previous,
+            symbol,
+        })
+    }
+}
+
+impl Client {
+    pub fn token(
+        &self,
+        network: &Network,
+        owner: &str,
+        id: &str,
+        preview: bool,
+    ) -> Result<TokenReadings> {
+        network.token_with(owner, id, preview, |url, body| self.request(url, body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn network(slug: &str) -> &'static Network {
+        crate::NETWORKS.iter().find(|n| n.slug == slug).unwrap()
+    }
+    fn rpc(result: Value) -> Value {
+        json!({"jsonrpc":"2.0","id":1,"result":result})
+    }
+
+    #[test]
+    fn token_evm_checks_chain_before_disclosure_and_prices_by_contract() {
+        let eth = network("eth");
+        let owner = format!("0x{}", "af".repeat(20));
+        let contract = format!("0x{}", "bc".repeat(20));
+        assert!(eth.token_id("0x00").is_err());
+        assert!(network("hypercore").token_id(&contract).is_err());
+        assert!(
+            network("base")
+                .token_market(&contract)
+                .unwrap()
+                .starts_with("base:")
+        );
+        assert!(
+            eth.token_with(&owner, &contract, true, |url, body| {
+                assert_eq!(url, format!("https://{}", eth.host));
+                assert_eq!(body.unwrap()["method"], "eth_chainId");
+                Ok(rpc(json!("0x2")))
+            })
+            .is_err()
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let key = format!("ethereum:{contract}");
+        let reading = eth
+            .token_with(&owner, &contract, true, |url, body| {
+                if let Some(req) = body {
+                    if req["method"] == "eth_chainId" {
+                        return Ok(rpc(json!("0x1")));
+                    }
+                    assert_eq!(req["method"], "eth_call");
+                    assert_eq!(req["params"][0]["to"], contract);
+                    let data = req["params"][0]["data"].as_str().unwrap();
+                    let result = match data {
+                        "0x313ce567" => format!("0x{:064x}", 6),
+                        "0x95d89b41" => format!("0x{:064x}{:064x}{:0<64}", 32, 4, "55534443"),
+                        _ => {
+                            assert_eq!(
+                                data,
+                                format!("0x70a08231{}{}", "0".repeat(24), &owner[2..])
+                            );
+                            format!("0x{}", "ff".repeat(32))
+                        }
+                    };
+                    return Ok(rpc(json!(result)));
+                }
+                assert!(!url.contains(&owner));
+                let time = if url == format!("https://coins.llama.fi/prices/current/{key}") {
+                    now
+                } else {
+                    assert_eq!(
+                        url,
+                        format!(
+                            "https://coins.llama.fi/prices/historical/{}/{key}",
+                            now - 86400
+                        )
+                    );
+                    now - 86400
+                };
+                Ok(json!({"coins":{(key.clone()):{"price":1,"timestamp":time,"decimals":6}}}))
+            })
+            .unwrap();
+        let b = reading.balance.result.unwrap();
+        assert_eq!(b.symbol.as_deref(), Some("USDC"));
+        assert_eq!(b.units.bits(), 256);
+        assert_eq!(reading.price.unwrap().0.0, 1_000_000_000_000);
+        assert!(reading.previous.is_some());
+        assert_eq!(
+            abi_symbol(&json!(format!("0x{:0<64}", "4c494e4b"))).as_deref(),
+            Some("LINK")
+        );
+        assert!(abi_symbol(&json!(format!("0x{:0<64}", "1b5b"))).is_none());
+        assert!(abi_symbol(&json!("0x1234")).is_none());
+        assert!(word(&json!("0x")).is_err());
+    }
+
+    #[test]
+    fn token_solana_filters_by_mint_and_sums_only_valid_accounts() {
+        let sol = network("sol");
+        let key = |b: u8| bs58::encode([b; 32]).into_string();
+        let owner = key(1);
+        let mint = key(2);
+        for program in [SPL, TOKEN_2022] {
+            let row = |b: u8| {
+                json!({"pubkey":key(b),"account":{"owner":program,"data":{"parsed":{"type":"account","info":{
+                    "mint":mint,"owner":owner,"state":"initialized","tokenAmount":{"amount":"123","decimals":6}
+                }}}}})
+            };
+            let fetch = |accounts: Value| {
+                sol.token_with(&owner,&mint,true,|url,body|{
+                let Some(body)=body else {
+                    assert!(url.ends_with(&format!("solana:{mint}")));
+                    return Ok(json!({"coins":{}}));
+                };
+                match body["method"].as_str().unwrap(){
+                    "getAccountInfo"=>{assert_eq!(body["params"][0],mint);Ok(rpc(json!({"value":{"owner":program,"data":{"parsed":{"type":"mint","info":{"decimals":6,"isInitialized":true}}}}})))}
+                    "getTokenAccountsByOwner"=>{assert_eq!(body["params"][0],owner);assert_eq!(body["params"][1],json!({"mint":mint}));Ok(rpc(json!({"value":accounts})))}
+                    _=>panic!("unexpected RPC")
+                }
+            })
+            };
+            let r = fetch(json!([row(3), row(4)])).unwrap();
+            assert_eq!(r.balance.result.unwrap().units, BigUint::from(246u32));
+            assert!(r.price.is_err());
+            assert_eq!(
+                fetch(json!([])).unwrap().balance.result.unwrap().units,
+                BigUint::default()
+            );
+            assert!(fetch(json!([row(3), row(3)])).is_err());
+            let mut bad = row(3);
+            bad["account"]["data"]["parsed"]["info"]["mint"] = json!(key(5));
+            assert!(fetch(json!([bad])).is_err());
+        }
+    }
+}

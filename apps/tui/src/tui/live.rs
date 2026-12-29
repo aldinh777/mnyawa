@@ -17,7 +17,13 @@ pub(super) struct Live {
 
 impl Live {
     pub(super) fn begin(&mut self, p: &Profile, indices: Vec<usize>) {
-        self.queue(indices.into_iter().map(|i| p.accounts()[i].target()), false);
+        self.queue(
+            indices.into_iter().flat_map(|i| {
+                let a = &p.accounts()[i];
+                std::iter::once(a.target()).chain(a.token_targets())
+            }),
+            false,
+        );
     }
 
     pub(super) fn prices(&mut self, targets: Vec<Target>) {

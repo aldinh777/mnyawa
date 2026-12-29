@@ -303,6 +303,7 @@ impl Profile {
             accounts.push(Account {
                 group: group.into(),
                 wallet: wallet.into(),
+                tokens: vec![],
                 selected_network: false,
                 network: c.network.slug.into(),
                 address: c.address.clone(),
@@ -804,6 +805,7 @@ mod tests {
                 _ => panic!("unexpected market"),
             };
             let readings = Readings {
+                token_balance: None,
                 balance: None,
                 price: Lookup {
                     result,

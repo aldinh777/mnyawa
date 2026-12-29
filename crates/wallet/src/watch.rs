@@ -1,5 +1,7 @@
 //! Versioned, local watch-only profile. No key material or trusted endpoints.
 pub mod names;
+pub mod tokens;
+use tokens::Token;
 pub mod vault;
 use mnyawa_chains::{Client, Lookup, MarketChange, NETWORKS, Network, Quote, valuation};
 use mnyawa_domain::AtomicAmount;
@@ -54,6 +56,8 @@ impl LookupStatus {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Account {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<Token>,
     #[serde(default)]
     group: String,
     #[serde(default)]
@@ -211,6 +215,10 @@ pub struct Target {
 #[derive(Clone, PartialEq, Eq)]
 enum Scope {
     Address(String),
+    Token {
+        owner: String,
+        id: String,
+    },
     Prices {
         group: String,
         wallet: String,
@@ -219,6 +227,7 @@ enum Scope {
 }
 
 pub struct Readings {
+    token_balance: Option<Lookup<mnyawa_chains::token::TokenBalance>>,
     balance: Option<Lookup<AtomicAmount>>,
     price: Lookup<(Quote, u64)>,
     previous: Option<Quote>,
@@ -244,6 +253,11 @@ impl Account {
 impl Target {
     pub fn matches(&self, account: &Account) -> bool {
         match &self.scope {
+            Scope::Token { owner, id } => {
+                self.slug == account.network
+                    && *owner == account.address
+                    && account.tokens.iter().any(|t| t.id() == id)
+            }
             Scope::Address(address) => self.slug == account.network && *address == account.address,
             Scope::Prices {
                 group,
@@ -258,10 +272,22 @@ impl Target {
             .iter()
             .find(|n| n.slug == self.slug)
             .ok_or("Unknown network")?;
+        if let Scope::Token { owner, id } = &self.scope {
+            let values = client.token(n, owner, id, false)?;
+            return Ok(Readings {
+                balance: None,
+                token_balance: Some(values.balance),
+                price: Lookup {
+                    result: values.price,
+                    used_backup: false,
+                },
+                previous: values.previous,
+            });
+        }
         std::thread::scope(|scope| {
             let balance = match &self.scope {
                 Scope::Address(address) => Some(scope.spawn(|| client.balance_lookup(n, address))),
-                Scope::Prices { .. } => None,
+                Scope::Prices { .. } | Scope::Token { .. } => None,
             };
             let price = client.price_lookup(n);
             let previous = price.result.as_ref().ok().and_then(|(_, time)| {
@@ -270,6 +296,7 @@ impl Target {
                     .map(|(q, _)| q)
             });
             Ok(Readings {
+                token_balance: None,
                 balance: balance
                     .map(|job| job.join().map_err(|_| "Balance lookup failed"))
                     .transpose()?,
@@ -326,7 +353,7 @@ impl Profile {
             }
             data.version = 2;
         }
-        if !matches!(data.version, 2..=12)
+        if !matches!(data.version, 2..=13)
             || (data.version < 11 && !data.menu.group_order.is_empty())
             || (data.version < 10 && !data.menu.empty())
             || (data.version < 6 && !data.seeds.is_empty())
@@ -365,6 +392,7 @@ impl Profile {
             {
                 return Err(INVALID);
             }
+            a.validate_tokens(data.version, valid_time)?;
             if a.selected_network {
                 let group = a.portfolio_group().ok_or(INVALID)?;
                 if data.version < 8
@@ -440,13 +468,16 @@ impl Profile {
     }
     pub fn portfolio_usd(&self) -> (Option<String>, usize) {
         let mut missing = 0;
-        let holdings = self.accounts().iter().filter_map(|account| {
-            let holding = account.holding();
-            if holding.is_none() {
-                missing += 1;
-            }
-            holding
-        });
+        let holdings = self
+            .accounts()
+            .iter()
+            .flat_map(Account::holdings)
+            .filter_map(|(holding, _)| {
+                if holding.is_none() {
+                    missing += 1;
+                }
+                holding
+            });
         (mnyawa_chains::total_usd(holdings), missing)
     }
 
@@ -454,23 +485,26 @@ impl Profile {
         &self,
         location: (&str, &str),
     ) -> (Option<String>, usize, Option<MarketChange>) {
-        let accounts = self.accounts().iter().filter(|a| a.location() == location);
+        let accounts = self
+            .accounts()
+            .iter()
+            .filter(|a| a.location() == location)
+            .flat_map(Account::holdings);
         let mut missing = 0;
-        let total = mnyawa_chains::total_usd(accounts.clone().filter_map(|a| {
-            let value = a.holding();
+        let total = mnyawa_chains::total_usd(accounts.clone().filter_map(|(value, _)| {
             missing += usize::from(value.is_none());
             value
         }));
         let mut complete = missing == 0;
-        let change = MarketChange::holdings(accounts.filter_map(|a| {
-            let (amount, decimals, now) = a.holding()?;
-            if amount.0 == 0 {
+        let change = MarketChange::holdings(accounts.filter_map(|(holding, previous)| {
+            let (amount, decimals, now) = holding?;
+            if amount == mnyawa_chains::BigUint::default() {
                 return None;
             }
-            if a.previous.is_none() {
+            if previous.is_none() {
                 complete = false;
             }
-            Some((amount, decimals, now, Quote(a.previous.as_ref()?.0)))
+            Some((amount, decimals, now, previous?))
         }));
         (total, missing, change.filter(|_| complete))
     }
@@ -494,7 +528,10 @@ impl Profile {
         }
         let value = |indices: &[usize]| {
             std::cmp::Reverse(mnyawa_chains::usd_order(
-                indices.iter().filter_map(|&i| self.accounts()[i].holding()),
+                indices
+                    .iter()
+                    .flat_map(|&i| self.accounts()[i].holdings())
+                    .filter_map(|(value, _)| value),
             ))
         };
         for row in &mut rows {
@@ -976,6 +1013,7 @@ impl Profile {
             group: group.into(),
             wallet: wallet.into(),
             origin,
+            tokens: vec![],
             selected_network: false,
             network: n.slug.to_string(),
             address,
@@ -1023,6 +1061,9 @@ impl Profile {
     }
 
     pub fn apply(&mut self, target: &Target, readings: Readings) -> Result<Vec<&'static str>> {
+        if let Scope::Token { id, .. } = &target.scope {
+            return self.apply_token(target, id, readings);
+        }
         let mut accounts = self.data.accounts.iter_mut().filter(|a| target.matches(a));
         let first = accounts.next().ok_or("Unknown account")?;
         let mut errors = vec![];
@@ -1071,6 +1112,7 @@ impl Profile {
         self.apply(
             &a.target(),
             Readings {
+                token_balance: None,
                 balance: Some(balance(a.chain(), a.address())),
                 price: price(a.chain()),
                 previous: None,
@@ -1496,6 +1538,7 @@ mod tests {
         let i = p.import(near, "current.near".into()).unwrap();
         let target = p.accounts()[i].target();
         let readings = |previous| Readings {
+            token_balance: None,
             price: primary(Ok((Quote(90_000_000_000_000), 100_000))),
             balance: Some(primary(Ok(AtomicAmount(2 * 10u128.pow(24))))),
             previous,

@@ -9,10 +9,12 @@ Run `just check` for formatting, lint, tests and local links. For documentation 
 | Test suite | Coverage |
 | --- | --- |
 | [Terminal](../apps/tui/src/tui/mod.rs) | Theme preview and persistence, keyboard navigation, search, import confirmation, protected deletion and layouts at 50, 80 and 130 columns |
+| [Token and Monero confirmations](../apps/tui/src/tui/view/confirmation.rs) | Separate owner and token addresses, exact amounts, missing quotes, local labels, scan privacy, restart warning and actions at 50, 80 and 130 columns |
 | [Portfolio](../apps/tui/src/tui/view.rs) | Provider colors, reading indicators, wrapped changes, selected rows and scan progress |
 | [Background refresh](../apps/tui/src/tui/live.rs) | Switching wallets replaces queued requests and ignores late results |
 | [Line prompts](../apps/tui/tests/watch.rs) | Onboarding, cancellation, invalid addresses, rejection of the old offline shortcut, duplicates and reopen |
 | [Wallet](../crates/wallet/src/watch.rs) | Profile migrations, locking, exact totals, USD ordering, cached readings, partial failures and rollback |
+| [Token RPC](../crates/chains/src/provider/token.rs), [storage](../crates/wallet/src/watch/tokens.rs) and [TUI](../apps/tui/src/tui/tokens.rs) | Run `just test token_` for EVM and Solana fixtures, version 12 migration, rollback, duplicate checks, cached totals, scrolling and removal |
 | [NEAR names](../crates/wallet/src/watch/names.rs) | Funded names, duplicates, zero balances, incomplete results, cancellation, rollback and watch-only status after reopen |
 | [Monero](../crates/chains/src/monero/tests.rs) | Cake BIP39 vector, legacy and encrypted payments, spent outputs, duplicate keys, ordered parallel scanning, adaptive batch sizing, recovery and contiguous downloads to the tip, streamed download sizes with and without a known total, four-batch buffering, refill and rewind, live worker counts, [scan monitor layout](../apps/tui/src/tui/view/monitor.rs) at 50 × 21, short responses, provider failures, mid-batch cancellation, next-block resume, unchanged tip, malformed batches and reorganization |
 | [Monero cache](../crates/wallet/src/watch/vault/monero.rs) | Version 11 migration, wrong password, damaged checkpoint, 256-block save interval, pause and reopen, write rollback, price-only refresh targets and deletion |
@@ -26,7 +28,7 @@ Use an isolated profile and synthetic entries with external traffic blocked.
 2. Open a wallet with **Enter**. Highlight another wallet and cancel. Reopen the terminal and verify that it restores the opened wallet and the saved order.
 3. Open **g** and move a group. Confirm that the Wallets order stays unchanged. Rename the moved group and verify its position after a restart. Check that only empty groups and wallets can be deleted.
 4. Check single and grouped EVM and NEAR rows. Switch members with **←/→**, then restart. Check that each selection survives USD reordering. Deleting one NEAR address must preserve the others.
-5. Check [profile migrations](STORAGE.md#current-terminal-profile) through version 12 and failed writes. Verify that failed menu changes leave the saved order and active wallet intact.
+5. Check [profile migrations](STORAGE.md#current-terminal-profile) through version 13 and failed writes. Verify that failed menu changes leave the saved order and active wallet intact.
 
 Passing offline fixtures does not establish endpoint availability or mainnet correctness.
 

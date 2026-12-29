@@ -88,13 +88,16 @@ The terminal saves the two menu orders independently and reopens the last active
 
 | Portfolio key | Action |
 | --- | --- |
-| **↑ / ↓** | Select an account |
+| **↑ / ↓** | Select each network, address or token row in order |
+| **a** | Add a token on the selected EVM network or Solana account |
 | **← / →** | Switch networks under **[EVM Accounts]** or addresses under **[Near Accounts]** |
 | **i** | Add an account to the current wallet |
 | **r / R** | Refresh balances and prices in the current wallet. XMR refreshes price only |
 | **m** | Resume the selected Monero account. Press **r** on the confirmation screen to restart from a new height |
-| **d / Delete** | Review removal of the selected account. Confirm with **y** |
+| **d / Delete** | Review removal of the selected token or account. Confirm with **y** |
 | **q** | Quit from the home screen |
+
+To [track a token](docs/FLOWS.md#terminal-tokens), select its network, press **a**, paste the ERC-20 contract address or Solana mint and press **Enter**. Verify the address, balance and symbol before pressing **y**. The token appears beneath its network. Removing a token leaves the account intact.
 
 A single network or NEAR address appears as a plain row. The terminal remembers the selected member of each group across restarts. Deleting a shared EVM address removes all its listed networks in that wallet. Deleting a NEAR address removes only that address.
 

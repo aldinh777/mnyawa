@@ -1,5 +1,6 @@
 //! Market movement at fixed quantities. Keep full precision until display.
 use crate::Quote;
+#[cfg(test)]
 use mnyawa_domain::AtomicAmount;
 use num_bigint::BigUint;
 use std::cmp::Ordering;
@@ -43,7 +44,7 @@ impl MarketChange {
 
     /// Sum unrounded values at both prices before computing the percentage.
     pub fn holdings(
-        entries: impl Iterator<Item = (AtomicAmount, u8, Quote, Quote)>,
+        entries: impl Iterator<Item = (impl crate::BaseUnits, u8, Quote, Quote)>,
     ) -> Option<Self> {
         let mut current = BigUint::default();
         let mut past = BigUint::default();
@@ -55,8 +56,7 @@ impl MarketChange {
                 past *= scale;
                 precision = decimals;
             }
-            let units =
-                BigUint::from(amount.0) * BigUint::from(10u8).pow(u32::from(precision - decimals));
+            let units = amount.units() * BigUint::from(10u8).pow(u32::from(precision - decimals));
             current += &units * now.0;
             past += units * previous.0;
         }

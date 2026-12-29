@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+pub mod token;
 use super::{Kind::*, Network, address::substrate_key};
 use blake2::{Blake2b, Digest, digest::consts::U16};
 use mnyawa_domain::AtomicAmount;
@@ -356,18 +358,34 @@ fn quote(v: &Value) -> Result<Quote> {
     }
     Ok(Quote(n))
 }
-fn cent_ratio(amount: AtomicAmount, decimals: u8, q: &Quote) -> (BigUint, BigUint) {
-    let divisor = BigUint::from(10u8).pow(u32::from(decimals) + 10);
-    (BigUint::from(amount.0) * q.0, divisor)
+pub trait BaseUnits {
+    fn units(self) -> BigUint;
 }
 
-pub fn usd_balance(amount: AtomicAmount, decimals: u8, q: &Quote) -> String {
+impl BaseUnits for AtomicAmount {
+    fn units(self) -> BigUint {
+        self.0.into()
+    }
+}
+
+impl BaseUnits for BigUint {
+    fn units(self) -> BigUint {
+        self
+    }
+}
+
+fn cent_ratio(amount: impl BaseUnits, decimals: u8, q: &Quote) -> (BigUint, BigUint) {
+    let divisor = BigUint::from(10u8).pow(u32::from(decimals) + 10);
+    (amount.units() * q.0, divisor)
+}
+
+pub fn usd_balance(amount: impl BaseUnits, decimals: u8, q: &Quote) -> String {
     format_usd(cent_ratio(amount, decimals, q))
 }
 
 /// Align powers of ten before adding, then round the portfolio once.
 fn usd_ratio(
-    holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>,
+    holdings: impl Iterator<Item = (impl BaseUnits, u8, Quote)>,
 ) -> Option<(BigUint, BigUint)> {
     holdings
         .map(|(amount, decimals, price)| cent_ratio(amount, decimals, &price))
@@ -380,12 +398,13 @@ fn usd_ratio(
         })
 }
 
-pub fn total_usd(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> Option<String> {
+pub fn total_usd(holdings: impl Iterator<Item = (impl BaseUnits, u8, Quote)>) -> Option<String> {
     usd_ratio(holdings).map(format_usd)
 }
 
-pub fn usd_order(holdings: impl Iterator<Item = (AtomicAmount, u8, Quote)>) -> Option<BigUint> {
-    let precision = super::NETWORKS.iter().map(|n| n.decimals).max()?;
+pub fn usd_order(holdings: impl Iterator<Item = (impl BaseUnits, u8, Quote)>) -> Option<BigUint> {
+    // Token precision is a u8. Use one common scale even across separate sort keys.
+    let precision = u8::MAX;
     let scale = BigUint::from(10u8).pow(u32::from(precision) + 10);
     usd_ratio(holdings).map(|(amount, divisor)| amount * scale / divisor)
 }

@@ -1,0 +1,204 @@
+use super::{App, Key, Profile, Result};
+use mnyawa_wallet::watch::tokens::Preview;
+use std::thread::{self, JoinHandle};
+
+#[derive(Default)]
+pub(super) struct TokenForm {
+    pub input: String,
+    pub label: Option<String>,
+    pub lookup: Option<JoinHandle<Result<Preview>>>,
+    pub preview: Option<Preview>,
+}
+
+impl TokenForm {
+    pub fn poll(&mut self, message: &mut String) {
+        if self.lookup.as_ref().is_some_and(|job| job.is_finished()) {
+            let job = self.lookup.take().unwrap();
+            match job.join().unwrap_or(Err("Token lookup failed")) {
+                Ok(preview) => {
+                    self.input.clear();
+                    self.preview = Some(preview);
+                }
+                Err(e) => *message = e.into(),
+            }
+        }
+    }
+}
+
+impl App {
+    pub(super) fn move_row(&mut self, k: Key, p: &mut Profile) {
+        let (groups, group, network) = self.selection(p);
+        let siblings = &groups[group];
+        let next = match k {
+            Key::Left | Key::Right => {
+                let next = if k == Key::Left {
+                    network.checked_sub(1)
+                } else {
+                    Some(network + 1)
+                };
+                next.and_then(|i| siblings.get(i)).map(|&i| (i, None))
+            }
+            _ => {
+                let rows: Vec<_> = groups
+                    .iter()
+                    .flatten()
+                    .flat_map(|&i| {
+                        std::iter::once((i, None))
+                            .chain((0..p.accounts()[i].tokens().len()).map(move |t| (i, Some(t))))
+                    })
+                    .collect();
+                let Some(pos) = rows.iter().position(|&r| r == (self.account, self.token)) else {
+                    return;
+                };
+                let next = if k == Key::Up {
+                    pos.checked_sub(1)
+                } else {
+                    Some(pos + 1)
+                };
+                next.and_then(|i| rows.get(i)).copied()
+            }
+        };
+        if let Some((account, token)) = next {
+            if account != self.account
+                && groups.iter().any(|g| g.len() > 1 && g.contains(&account))
+                && p.remember_network(account).is_err()
+            {
+                self.message = "Could not save network selection".into();
+            }
+            self.account = account;
+            self.token = token;
+        }
+    }
+
+    pub(super) fn token_key(&mut self, k: Key, p: &mut Profile) {
+        if self.form.lookup.is_some() {
+            return;
+        }
+        let preview = self.form.preview.as_ref();
+        let needs_label =
+            preview.is_some_and(|v| v.token().symbol().is_empty()) && self.form.label.is_none();
+        if needs_label && k == Key::Enter {
+            if !mnyawa_chains::token::valid_symbol(&self.form.input) {
+                self.message = "Use 1–16 letters, digits or . _ - $ with a letter or digit".into();
+                return;
+            }
+            self.form.label = Some(std::mem::take(&mut self.form.input));
+        } else if preview.is_some() && k == Key::Char('y') && !needs_label {
+            let preview = self.form.preview.take().unwrap();
+            match p.save_token(
+                self.account,
+                preview,
+                self.form.label.as_deref().unwrap_or_default(),
+            ) {
+                Ok(pos) => {
+                    self.home();
+                    self.token = Some(pos);
+                    self.message = "Token added".into();
+                }
+                Err(e) => {
+                    self.home();
+                    self.message = e.into();
+                }
+            }
+        } else if preview.is_none() || needs_label {
+            match k {
+                Key::Char(c) => self.input(&c.to_string()),
+                Key::Backspace => {
+                    self.form.input.pop();
+                }
+                Key::Enter => match p.accounts()[self.account].preview_token(&self.form.input) {
+                    Ok(fetch) => self.form.lookup = Some(thread::spawn(fetch)),
+                    Err(e) => self.message = e.into(),
+                },
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::{Screen, tests::render};
+
+    #[test]
+    fn token_solana_mint_and_zero_fit_at_minimum_width() {
+        let dir = tempfile::tempdir().unwrap();
+        let mint = "JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG";
+        let data = format!(
+            r#"{{"version":13,"accounts":[{{
+            "group":"Main","wallet":"Watch Only","network":"sol",
+            "address":"US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx",
+            "tokens":[{{"id":"{mint}","symbol":"SAMPLE","decimals":9,
+            "balance":{{"value":"0","time":1}}}}]
+        }}]}}"#
+        );
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Char('a'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Solana mint"));
+        app.input(mint);
+        app.key(Key::Enter, &mut p);
+        assert!(app.form.lookup.is_none() && app.message.contains("already saved"));
+        app.key(Key::Esc, &mut p);
+        app.key(Key::Down, &mut p);
+        let screen = render(&app, &p, 50, 21);
+        assert!(
+            screen.contains(mint) && screen.contains("0.000000000") && screen.contains("SAMPLE")
+        );
+        assert_eq!(p.portfolio_usd(), (None, 2));
+    }
+
+    #[test]
+    fn token_rows_scroll_and_remove_only_the_selected_asset() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = format!("0x{}", "ab".repeat(20));
+        let tokens=(1..=12).map(|i|format!(r#"{{"id":"0x{i:040x}","symbol":"T{i}","decimals":6,"balance":{{"value":"{i}000000","time":1}},"price":{{"value":"1000000000000","time":1}}}}"#)).collect::<Vec<_>>().join(",");
+        let data = format!(
+            r#"{{"version":13,"accounts":[
+            {{"group":"Main","wallet":"Watch Only","network":"eth","address":"{owner}","tokens":[{tokens}]}},
+            {{"group":"Main","wallet":"Watch Only","network":"base","address":"{owner}"}}
+        ]}}"#
+        );
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        assert!(render(&app, &p, 50, 21).contains("[a] Add Token"));
+        app.key(Key::Char('a'), &mut p);
+        assert_eq!(app.screen, Screen::Token);
+        let screen = render(&app, &p, 50, 21);
+        assert!(screen.contains("ERC-20 contract") && screen.contains("coins.llama.fi"));
+        app.input("bad");
+        app.key(Key::Enter, &mut p);
+        assert!(app.form.lookup.is_none() && app.message.contains("Invalid"));
+        app.key(Key::Esc, &mut p);
+        for pos in 0..12 {
+            app.key(Key::Down, &mut p);
+            assert_eq!(app.token, Some(pos));
+        }
+        for (w, h) in [(50, 21), (80, 24), (130, 40)] {
+            let screen = render(&app, &p, w, h);
+            assert!(
+                screen.contains("└─")
+                    && screen.contains("12.000000")
+                    && screen.contains("T12")
+                    && screen.contains("coins.llama.fi"),
+                "{w}"
+            );
+        }
+        app.key(Key::Right, &mut p);
+        assert_eq!((app.account, app.token), (1, None));
+        app.key(Key::Up, &mut p);
+        assert_eq!((app.account, app.token), (0, Some(11)));
+        app.key(Key::Char('d'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Remove T12"));
+        app.key(Key::Esc, &mut p);
+        assert_eq!(p.accounts()[0].tokens().len(), 12);
+        app.key(Key::Delete, &mut p);
+        app.key(Key::Char('y'), &mut p);
+        assert_eq!(p.accounts()[0].tokens().len(), 11);
+        assert_eq!(p.accounts().len(), 2);
+        assert_eq!(app.token, None);
+    }
+}

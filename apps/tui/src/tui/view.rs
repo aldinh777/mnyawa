@@ -1,3 +1,4 @@
+mod confirmation;
 mod monitor;
 use super::recovery::{Recovery, WORD_SLOTS, WordGrid};
 use super::theme::{THEMES, Theme};
@@ -33,7 +34,7 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
         Screen::Home => &[
             ("g", "Groups"),
             ("w", "Wallets"),
-            ("↑↓", "Account"),
+            ("↑↓", "Row"),
             ("i", "Add"),
             ("d", "Delete Account"),
             ("r", "Refresh Wallet"),
@@ -69,6 +70,8 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
         Screen::Recovery => &[("Esc", "Cancel")],
         Screen::Networks => &[("↑↓", "Select"), ("Enter", "Choose"), ("Esc", "Back")],
         Screen::Address => &[("Enter", "Review"), ("Ctrl+U", "Clear"), ("Esc", "Back")],
+        Screen::Token => &[("Esc", "Cancel")],
+        Screen::RemoveToken => &[("y", "Remove token"), ("Esc", "Cancel")],
         Screen::Delete => &[
             ("y", "Delete Account"),
             ("Esc", "Cancel"),
@@ -274,7 +277,7 @@ fn portfolio(
     area: Rect,
     p: &Profile,
     groups: &[Vec<usize>],
-    selected: usize,
+    selected: (usize, Option<usize>),
     scanning: Option<usize>,
     theme: &Theme,
 ) {
@@ -308,40 +311,77 @@ fn portfolio(
         .enumerate()
         .flat_map(|(group, indices)| indices.iter().map(move |&i| (group, i)));
     let rows: Vec<_> = indices
-        .map(|(group, i)| {
+        .flat_map(|(group, i)| {
+            std::iter::once(None)
+                .chain((0..p.accounts()[i].tokens().len()).map(Some))
+                .map(move |pos| (group, i, pos))
+        })
+        .map(|(group, i, pos)| {
             let a = &p.accounts()[i];
             let n = a.chain();
-            let active = i == selected;
-            let change = a.change();
+            let active = (i, pos) == selected;
+            let token = pos.map(|j| &a.tokens()[j]);
+            let (
+                symbol,
+                balance_value,
+                unit_price,
+                usd_value,
+                change,
+                balance_status,
+                price_status,
+                cached_balance,
+                cached_price,
+            ) = if let Some(t) = token {
+                (
+                    t.symbol(),
+                    Some(t.balance()),
+                    t.price().map(|v| v.0),
+                    t.usd_balance(),
+                    t.change(),
+                    t.balance_status,
+                    t.price_status,
+                    t.cached_balance(),
+                    t.cached_price(),
+                )
+            } else {
+                (
+                    n.symbol,
+                    a.balance(),
+                    a.unit_price(),
+                    a.usd_balance(),
+                    a.change(),
+                    a.balance_status,
+                    a.price_status,
+                    a.cached_balance(),
+                    a.cached_price(),
+                )
+            };
             let label = |v: String, cached| if cached { format!("~{v}") } else { v };
             let amount = if scanning == Some(i) {
                 Text::from(Line::from("Scanning").right_aligned())
             } else {
                 reading(
                     label(
-                        a.balance()
+                        balance_value
                             .map_or_else(|| "-".into(), |(v, _)| crate::compact_balance(&v)),
-                        a.cached_balance(),
+                        cached_balance,
                     ),
                     balance,
-                    a.balance_status,
+                    balance_status,
                     None,
                     active,
                     theme,
                 )
             };
             let quote = reading(
-                label(
-                    a.unit_price().unwrap_or_else(|| "-".into()),
-                    a.cached_price(),
-                ),
+                label(unit_price.unwrap_or_else(|| "-".into()), cached_price),
                 price,
-                a.price_status,
+                price_status,
                 change
                     .as_ref()
                     .map(|c| (c.percent.as_str(), c.direction))
                     .or_else(|| {
-                        a.price_status
+                        price_status
                             .success()
                             .filter(|ok| *ok)
                             .map(|_| ("n/a", Ordering::Equal))
@@ -350,8 +390,7 @@ fn portfolio(
                 theme,
             );
             let value = reading(
-                a.usd_balance()
-                    .map_or_else(|| "-".into(), |v| label(v, a.cached())),
+                usd_value.map_or_else(|| "-".into(), |v| label(v, cached_balance || cached_price)),
                 usd,
                 LookupStatus::default(),
                 change
@@ -375,10 +414,23 @@ fn portfolio(
             } else {
                 n.slug.to_owned()
             };
-            let name = format!("{indent}{name}");
+            let name = if let Some(j) = pos {
+                let branch = if j + 1 == a.tokens().len() {
+                    "└─"
+                } else {
+                    "├─"
+                };
+                format!("  {branch}")
+            } else {
+                format!("{indent}{name}")
+            };
             let cells = vec![
                 Cell::from(name),
-                Cell::from(n.symbol),
+                Cell::from(if symbol.len() > 5 {
+                    format!("{}…", &symbol[..4])
+                } else {
+                    symbol.into()
+                }),
                 Cell::from(amount),
                 Cell::from(quote),
                 Cell::from(value),
@@ -389,7 +441,7 @@ fn portfolio(
             } else {
                 row
             };
-            (group, i, row, height as u16)
+            (group, (i, pos), row, height as u16)
         })
         .collect();
 
@@ -438,7 +490,7 @@ fn portfolio(
     );
     for (y, group) in headings {
         let count = groups[group].len();
-        let color = if groups[group].contains(&selected) {
+        let color = if groups[group].contains(&selected.0) {
             theme.highlight
         } else {
             theme.text
@@ -772,6 +824,23 @@ impl App {
             monitor::draw(f, &job.details(), theme);
             return;
         }
+        if self.screen == Screen::Recovery && self.recovery.step == Step::MoneroConfirm {
+            confirmation::monero(f, self.recovery.monero_plan(), theme);
+            return;
+        }
+        if self.screen == Screen::Token
+            && let Some(preview) = &self.form.preview
+        {
+            confirmation::token(
+                f,
+                &p.accounts()[self.account],
+                preview.token(),
+                &self.form,
+                &self.message,
+                theme,
+            );
+            return;
+        }
         let width = area.width.min(92);
         let mut pane = Rect::new((area.width - width) / 2 + 2, 1, width - 4, area.height - 2);
         let status_height = if self.screen == Screen::Home && !p.accounts().is_empty() {
@@ -791,6 +860,20 @@ impl App {
             pane.width.into(),
             theme,
         );
+        if self.screen == Screen::Home && self.token.is_some() {
+            hints = vec![
+                Line::from("[↑↓] Row  [←→] Network  [d] Remove token").fg(theme.highlight),
+                Line::from("[r] Refresh Wallet  [w] Wallets  [q] Quit").fg(theme.highlight),
+            ];
+        }
+        if self.screen == Screen::Token {
+            let hint = if self.form.lookup.is_some() {
+                "[Esc] Cancel lookup"
+            } else {
+                "[Enter] Look up  [Ctrl+U] Clear  [Esc] Cancel"
+            };
+            hints = vec![Line::from(hint).fg(theme.highlight)];
+        }
         if self.screen == Screen::Wallets
             && self
                 .wallet_entries(p)
@@ -820,7 +903,7 @@ impl App {
                 Step::Preview => "[Tab] All checks & providers",
                 Step::Details => "[↑↓] Check   [PgUp/PgDn] Jump   [Tab] Back",
                 Step::PickContract => "[↑↓] Contract   [Enter] Select   [Esc] Back",
-                Step::MoneroConfirm => "[y] Confirm   [Esc] Cancel",
+                Step::MoneroConfirm => unreachable!("Dedicated scan confirmation"),
                 Step::Scanning => "[Esc] Cancel · active requests may finish",
                 Step::Overview => "[Enter] Details   [s] Save funded   [Esc] Exit",
                 Step::Results => "[↑↓] Review  [Tab] Grid  [s] Save  [Esc] Exit",
@@ -923,7 +1006,13 @@ impl App {
                 let (group, wallet) = self.location(p);
                 let (total, missing, change) = p.wallet_summary((group, wallet));
                 let inner_width = usize::from(body.width - 3);
-                let cached = members.iter().flatten().any(|&i| p.accounts()[i].cached());
+                let cached = members.iter().flatten().any(|&i| {
+                    let a = &p.accounts()[i];
+                    a.cached()
+                        || a.tokens()
+                            .iter()
+                            .any(|t| t.cached_balance() || t.cached_price())
+                });
                 let mut summary = vec![Line::from(vec![
                     group.fg(theme.muted),
                     "  /  ".fg(theme.accent),
@@ -973,12 +1062,23 @@ impl App {
                     .sum::<u16>();
                 let a = &p.accounts()[self.account];
                 let n = a.chain();
-                let balance_age = a
-                    .balance()
+                let token = self.token.map(|i| &a.tokens()[i]);
+                let balance_age = token
+                    .map_or_else(|| a.balance(), |t| Some(t.balance()))
                     .map_or_else(|| "—".into(), |(_, t)| crate::age(t));
-                let price_age = a.price().map_or_else(|| "—".into(), |(_, t)| crate::age(t));
+                let price_age = token
+                    .map_or_else(|| a.price(), |t| t.price())
+                    .map_or_else(|| "—".into(), |(_, t)| crate::age(t));
                 let scanning = self.monero.as_ref().and_then(|job| job.index(p));
-                let heading = if scanning == Some(self.account) {
+                let heading = if let Some(t) = token {
+                    let heading =
+                        format!(" {} · {} · {} decimals ", n.name, t.symbol(), t.decimals());
+                    if heading.len() > usize::from(body.width) - 2 {
+                        format!(" {} · {} · {} decimals ", n.slug, t.symbol(), t.decimals())
+                    } else {
+                        heading
+                    }
+                } else if scanning == Some(self.account) {
                     monero_heading(self.monero.as_ref().and_then(|job| job.blocks()))
                 } else if let Some(contract) = a.candidate().and_then(|c| c.contract()) {
                     format!(" {} · {} ", n.name, contract.label())
@@ -1001,7 +1101,9 @@ impl App {
                         Line::from(format!(" Balance {balance_age} · Price {price_age} "))
                             .fg(theme.text),
                     )
-                    .padding(Padding::horizontal(1));
+                    .padding(Padding::horizontal(u16::from(
+                        token.is_none() || body.width >= 48,
+                    )));
                 let width = usize::from(block.inner(body).width);
                 let mut scope = if n.slug == "xmr" {
                     match a.monero_status() {
@@ -1027,19 +1129,40 @@ impl App {
                 } else {
                     Line::from(n.scope()).fg(theme.muted)
                 };
+                if n.supports_tokens() {
+                    scope.push_span("   [a] Add Token".fg(theme.highlight).bold());
+                }
                 if a.can_find_names() {
                     scope.push_span("   [n] Names".fg(theme.highlight).bold());
                 }
-                let mut details = vec![scope];
-                for (i, part) in a.address().as_bytes().chunks(width - 9).enumerate() {
-                    let label = if i == 0 { "Address  " } else { "         " };
-                    details.push(Line::from(vec![
-                        label.fg(theme.highlight),
-                        std::str::from_utf8(part)
-                            .expect("ASCII watch address")
-                            .bold(),
-                    ]));
-                }
+                let mut details = if let Some(t) = token {
+                    let mut lines: Vec<_> = t
+                        .id()
+                        .as_bytes()
+                        .chunks(width)
+                        .map(|part| {
+                            Line::from(String::from_utf8_lossy(part).into_owned())
+                                .fg(theme.highlight)
+                        })
+                        .collect();
+                    let amount = t.balance().0;
+                    for chunk in amount.as_bytes().chunks(width) {
+                        lines.push(Line::from(String::from_utf8_lossy(chunk).into_owned()).bold());
+                    }
+                    lines
+                } else {
+                    let mut details = vec![scope];
+                    for (i, part) in a.address().as_bytes().chunks(width - 9).enumerate() {
+                        let label = if i == 0 { "Address  " } else { "         " };
+                        details.push(Line::from(vec![
+                            label.fg(theme.highlight),
+                            std::str::from_utf8(part)
+                                .expect("ASCII watch address")
+                                .bold(),
+                        ]));
+                    }
+                    details
+                };
                 details.extend(provider_lines(
                     "Balance",
                     if n.slug == "xmr" {
@@ -1047,7 +1170,7 @@ impl App {
                     } else {
                         n.balance_providers()
                     },
-                    a.balance_status,
+                    token.map_or(a.balance_status, |t| t.balance_status),
                     a.monero_status() == ScanStatus::Active,
                     width,
                     theme,
@@ -1055,8 +1178,12 @@ impl App {
                 let (primary, backup) = n.price_providers();
                 details.extend(provider_lines(
                     "Price",
-                    (primary, Some(backup)),
-                    a.price_status,
+                    if token.is_some() {
+                        ("coins.llama.fi", None)
+                    } else {
+                        (primary, Some(backup))
+                    },
+                    token.map_or(a.price_status, |t| t.price_status),
                     false,
                     width,
                     theme,
@@ -1085,7 +1212,15 @@ impl App {
                         .wrap(Wrap { trim: false }),
                     title,
                 );
-                portfolio(f, rows, p, &members, self.account, scanning, theme);
+                portfolio(
+                    f,
+                    rows,
+                    p,
+                    &members,
+                    (self.account, self.token),
+                    scanning,
+                    theme,
+                );
                 f.render_widget(Paragraph::new(details).block(block), info);
             }
             Screen::Themes => {
@@ -1519,6 +1654,44 @@ impl App {
                     body,
                 );
             }
+            Screen::Token | Screen::RemoveToken => {
+                let a = &p.accounts()[self.account];
+                let n = a.chain();
+                let mut lines = vec![
+                    Line::from(n.name).bold(),
+                    Line::from(a.address()).fg(theme.muted),
+                ];
+                if self.screen == Screen::RemoveToken {
+                    let t = &a.tokens()[self.token.unwrap()];
+                    lines.push(
+                        Line::from(format!("Remove {} from this account?", t.symbol()))
+                            .fg(theme.danger)
+                            .bold(),
+                    );
+                    lines.push(Line::from(t.id()));
+                    lines.push(Line::from("Only this token and its saved readings will be removed. Funds stay on-chain."));
+                } else {
+                    let kind = if n.is_evm() {
+                        "ERC-20 contract"
+                    } else {
+                        "Solana mint"
+                    };
+                    lines.extend([
+                        Line::from(format!("{kind} address")).bold(),
+                        Line::from(format!("{}▏", self.form.input)).fg(theme.highlight),
+                        Line::from("Balance providers receive both addresses.").fg(theme.muted),
+                        Line::from(n.balance_hosts()),
+                        Line::from(
+                            "coins.llama.fi receives the network and token address for prices.",
+                        ),
+                        Line::from("Refreshes on wallet open and switch.").fg(theme.muted),
+                    ]);
+                    if self.form.lookup.is_some() {
+                        lines.push(Line::from("Looking up token…").fg(theme.highlight));
+                    }
+                }
+                f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+            }
             Screen::Delete => {
                 let [heading, details] = Layout::vertical([Length(1), Min(1)]).areas(body);
                 f.render_widget(
@@ -1659,7 +1832,24 @@ mod tests {
         let mut app = App::default();
         app.key(Key::Char('m'), &mut p);
         assert!(app.recovery.step == Step::MoneroConfirm);
-        assert!(app.recovery.lines(&p, 0).contains("next unscanned block"));
+        for (w, h) in [(50, 21), (80, 24), (130, 40)] {
+            let text = crate::tui::tests::render(&app, &p, w, h);
+            for label in [
+                "next unscanned block",
+                "[r]",
+                "Primary address only",
+                "IP and block range",
+                "plaintext",
+                "encrypted",
+                "locked funds",
+                "mempool",
+                "[y]",
+                "[Esc]",
+                mnyawa_chains::monero::NODE,
+            ] {
+                assert!(text.contains(label), "missing {label} at {w}");
+            }
+        }
         app.key(Key::Char('y'), &mut p);
         assert!(app.recovery.step == Step::MoneroUnlock);
         app.key(Key::Esc, &mut p);
@@ -1668,11 +1858,8 @@ mod tests {
         assert!(app.recovery.step == Step::MoneroHeight);
         app.input("42");
         app.key(Key::Enter, &mut p);
-        assert!(
-            app.recovery
-                .lines(&p, 0)
-                .contains("Replace progress from block 42")
-        );
+        let text = crate::tui::tests::render(&app, &p, 50, 21);
+        assert!(text.contains("Restart from block 42") && text.contains("replaces saved progress"));
     }
 
     #[test]
@@ -1726,7 +1913,9 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 4)).unwrap();
             for scanning in [Some(0), None] {
                 terminal
-                    .draw(|f| portfolio(f, f.area(), &p, &[vec![0]], 0, scanning, &THEMES[0]))
+                    .draw(|f| {
+                        portfolio(f, f.area(), &p, &[vec![0]], (0, None), scanning, &THEMES[0])
+                    })
                     .unwrap();
                 let row: String = (0..width)
                     .map(|x| terminal.backend().buffer()[(x, 1)].symbol())

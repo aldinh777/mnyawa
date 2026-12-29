@@ -60,7 +60,21 @@ pub(super) struct Recovery {
     last_input: Option<Instant>,
 }
 
+pub(super) enum MoneroPlan {
+    Resume,
+    Start(u64),
+    Restart(u64),
+}
+
 impl Recovery {
+    pub fn monero_plan(&self) -> MoneroPlan {
+        match self.restore {
+            None => MoneroPlan::Resume,
+            Some(height) if self.resume => MoneroPlan::Restart(height),
+            Some(height) => MoneroPlan::Start(height),
+        }
+    }
+
     pub fn exporting(&self) -> bool {
         matches!(self.step, Export | Backup | Revealed | ConfirmCopy)
     }
@@ -227,19 +241,7 @@ impl Recovery {
                     "Start before your first payment."
                 }
             ),
-            MoneroConfirm => format!(
-                "Scan Monero · primary address only?\n{}\n{}\nNode sees your IP and block range.\nKeys and address stay on this device.\n\nSave address and balance in plaintext.\nEncrypt scan progress. No auto-scan.\nIncludes locked funds. Excludes mempool.",
-                self.restore.map_or_else(
-                    || "Resume at the next unscanned block.\n[r] Restart from a different height"
-                        .into(),
-                    |h| if self.resume {
-                        format!("Replace progress from block {h}")
-                    } else {
-                        format!("Start at block {h}")
-                    }
-                ),
-                mnyawa_chains::monero::NODE
-            ),
+            MoneroConfirm => unreachable!("Dedicated scan confirmation"),
             MoneroUnlock => "Monero · Unlock for one scan\nEnter starts the scan.".into(),
             Words => unreachable!("Word entry uses the masked grid"),
             UnlockImport => "Use the same password for every seed wallet.\nUnlock once to encrypt this import.".into(),
