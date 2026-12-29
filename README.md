@@ -89,6 +89,7 @@ The terminal saves the two menu orders independently and reopens the last active
 | Portfolio key | Action |
 | --- | --- |
 | **↑ / ↓** | Select each network, address or token row in order |
+| **Enter** | Open account details and the address QR code. **w** toggles double-width QR, **b** changes the border, **c** copies the account address, **Tab** switches views and **Esc** returns |
 | **a** | Add a token on the selected EVM network or Solana account |
 | **← / →** | Switch networks under **[EVM Accounts]** or addresses under **[Near Accounts]** |
 | **i** | Add an account to the current wallet |
@@ -96,6 +97,8 @@ The terminal saves the two menu orders independently and reopens the last active
 | **m** | Resume the selected Monero account. Press **r** on the confirmation screen to restart from a new height |
 | **d / Delete** | Review removal of the selected token or account. Confirm with **y** |
 | **q** | Quit from the home screen |
+
+The [account details](docs/FLOWS.md#terminal-account-details) QR code and clipboard contain the public address only. On a token row, both use the owner’s address. Verify the network and any required memo separately.
 
 To [track a token](docs/FLOWS.md#terminal-tokens), select its network, press **a**, paste the ERC-20 contract address or Solana mint and press **Enter**. Verify the address, balance and symbol before pressing **y**. The token appears beneath its network. Removing a token leaves the account intact.
 

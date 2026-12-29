@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 const UNAVAILABLE: &str = "Clipboard unavailable. Use [u] for manual backup.";
 
-fn helper() -> Result<Command> {
+fn helper(sensitive: bool) -> Result<Command> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = sensitive;
     #[cfg(target_os = "macos")]
     return Ok(Command::new("/usr/bin/pbcopy"));
 
@@ -13,17 +15,18 @@ fn helper() -> Result<Command> {
     {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
             let mut cmd = Command::new("/usr/bin/wl-copy");
-            cmd.args([
-                "--sensitive",
-                "--paste-once",
-                "--type",
-                "text/plain;charset=utf-8",
-            ]);
+            if sensitive {
+                cmd.args(["--sensitive", "--paste-once"]);
+            }
+            cmd.args(["--type", "text/plain;charset=utf-8"]);
             return Ok(cmd);
         }
         if std::env::var_os("DISPLAY").is_some() {
             let mut cmd = Command::new("/usr/bin/xclip");
-            cmd.args(["-selection", "clipboard", "-loops", "1"]);
+            cmd.args(["-selection", "clipboard"]);
+            if sensitive {
+                cmd.args(["-loops", "1"]);
+            }
             return Ok(cmd);
         }
     }
@@ -33,13 +36,26 @@ fn helper() -> Result<Command> {
 
 // Never pass words through a shell, command arguments or the terminal escape stream.
 pub(super) fn copy(phrase: &bip39::Mnemonic) -> Result<()> {
-    let mut child = helper()?
+    send(helper(true)?, |out| write_words(out, phrase))
+}
+
+pub(super) fn copy_address(address: &str) -> Result<()> {
+    helper(false)
+        .and_then(|command| send(command, |mut out| out.write_all(address.as_bytes())))
+        .map_err(|_| "Clipboard unavailable. Copy the address manually.")
+}
+
+fn send(
+    mut command: Command,
+    write: impl FnOnce(std::process::ChildStdin) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| UNAVAILABLE)?;
-    let sent = write_words(child.stdin.take().ok_or(UNAVAILABLE)?, phrase);
+    let sent = write(child.stdin.take().ok_or(UNAVAILABLE)?);
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match child.try_wait() {

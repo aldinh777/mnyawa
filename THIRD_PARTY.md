@@ -14,6 +14,7 @@ The Rust workspace resolves dependencies through [Cargo.lock](Cargo.lock). The i
 | blake2, bs58, crc32fast, dirs, hex, num-bigint, reqwest, serde, serde_json, sha3 | MIT or Apache-2.0 |
 | bech32, crossterm, data-encoding, monero-epee, monero-wallet, ratatui | MIT |
 | tempfile | MIT or Apache-2.0 |
+| qrcode 0.14.1 | MIT or Apache-2.0 |
 
 Before distributing binaries, bundle applicable copyright notices and license texts for the complete target-specific dependency graph. Include ring’s bundled ISC and Apache notices, Unicode data notices, the BSD notice for subtle and the MITNFA notice for hex_lit. Keep the MPL-2.0 source for option-ext available to recipients. Check platform-specific dependencies separately. This inventory describes the source workspace and is not a binary distribution notice bundle.
 
@@ -24,3 +25,26 @@ The native contract adapter uses [starknet-crypto](https://github.com/xJonathanL
 ## Browser
 
 The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The build embeds the MIT notices for Svelte, clsx, esm-env and devalue in the page. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The watch-only browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation. The separate test worker uses the existing Rust vault and derivation dependencies listed above, including bitcoin and bip39. It excludes reqwest and the Monero scanner.
+
+## Terminal QR codes
+
+[qrcode 0.14.1](https://github.com/kennytm/qrcode-rust) uses the following MIT license. Include it with distributions.
+
+Copyright (c) 2016 kennytm
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

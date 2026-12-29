@@ -10,6 +10,7 @@ pub(super) struct Theme {
     pub description: &'static str,
     pub background: Color,
     pub panel: Color,
+    pub qr: (Color, Color),
     pub text: Color,
     pub muted: Color,
     pub accent: Color,
@@ -28,6 +29,7 @@ const EMBER: Color = Rgb(255, 88, 45);
 pub(super) const THEMES: &[Theme] = &[
     Theme {
         name: "Ember",
+        qr: (INK, Rgb(255, 213, 146)),
         description: "Mnyala classic",
         background: INK,
         panel: Rgb(48, 45, 50),
@@ -44,6 +46,7 @@ pub(super) const THEMES: &[Theme] = &[
     },
     Theme {
         name: "Lagoon",
+        qr: (Rgb(7, 17, 20), Rgb(151, 252, 228)),
         description: "Inspired by Hyperliquid",
         background: Rgb(7, 17, 20),
         panel: Rgb(17, 37, 41),
@@ -60,6 +63,7 @@ pub(super) const THEMES: &[Theme] = &[
     },
     Theme {
         name: "Midnight",
+        qr: (Rgb(17, 20, 39), Rgb(215, 195, 255)),
         description: "Lilac and ice blue",
         background: Rgb(17, 20, 39),
         panel: Rgb(35, 40, 67),
@@ -76,6 +80,7 @@ pub(super) const THEMES: &[Theme] = &[
     },
     Theme {
         name: "Paper",
+        qr: (Rgb(11, 88, 89), Rgb(255, 252, 245)),
         description: "Warm light",
         background: Rgb(255, 252, 245),
         panel: Rgb(242, 234, 221),

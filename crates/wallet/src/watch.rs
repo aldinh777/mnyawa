@@ -107,6 +107,9 @@ impl Account {
             .find(|n| n.slug == self.network)
             .expect("validated network")
     }
+    pub fn derivation_path(&self) -> Option<&str> {
+        self.origin.as_ref().map(|origin| origin.path.as_str())
+    }
     pub fn address(&self) -> &str {
         &self.address
     }

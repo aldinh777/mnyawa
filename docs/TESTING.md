@@ -9,6 +9,7 @@ Run `just check` for formatting, lint, tests and local links. For documentation 
 | Test suite | Coverage |
 | --- | --- |
 | [Terminal](../apps/tui/src/tui/mod.rs) | Theme preview and persistence, keyboard navigation, search, import confirmation, protected deletion and layouts at 50, 80 and 130 columns |
+| [Account details](../apps/tui/src/tui/details.rs) | Public path without vault access, watch-only fallback, address-only copy success and failure, centered QR modules with both border sizes across all four themes at 50, 80 and 130 columns, full-height QR, wallet above and address below in both modes, duplicated columns at unchanged height, resize and toggle back |
 | [Token and Monero confirmations](../apps/tui/src/tui/view/confirmation.rs) | Separate owner and token addresses, exact amounts, missing quotes, local labels, scan privacy, restart warning and actions at 50, 80 and 130 columns |
 | [Portfolio](../apps/tui/src/tui/view.rs) | Provider colors, reading indicators, wrapped changes, selected rows and scan progress |
 | [Background refresh](../apps/tui/src/tui/live.rs) | Switching wallets replaces queued requests and ignores late results |

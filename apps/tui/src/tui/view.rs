@@ -36,9 +36,10 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
             ("w", "Wallets"),
             ("↑↓", "Row"),
             ("i", "Add"),
+            ("Enter", "Details"),
             ("d", "Delete Account"),
-            ("r", "Refresh Wallet"),
             ("p", "Proof"),
+            ("r", "Refresh Wallet"),
             ("t", "Theme"),
             ("q", "Quit"),
         ],
@@ -811,11 +812,20 @@ impl App {
                 Paragraph::new(Line::from(vec![
                     "Resize to 50 × 21 or larger · ".into(),
                     "[Esc]".fg(theme.highlight).bold(),
-                    (if self.monitor_open { " Back" } else { " Quit" }).into(),
+                    (if self.monitor_open || self.details.is_some() {
+                        " Back"
+                    } else {
+                        " Quit"
+                    })
+                    .into(),
                 ]))
                 .wrap(Wrap { trim: true }),
                 area,
             );
+            return;
+        }
+        if let Some(view) = &self.details {
+            view.draw(f, &p.accounts()[self.account], self.token, theme);
             return;
         }
         if self.monitor_open
@@ -863,7 +873,7 @@ impl App {
         if self.screen == Screen::Home && self.token.is_some() {
             hints = vec![
                 Line::from("[↑↓] Row  [←→] Network  [d] Remove token").fg(theme.highlight),
-                Line::from("[r] Refresh Wallet  [w] Wallets  [q] Quit").fg(theme.highlight),
+                Line::from("[Enter] Details  [r] Refresh  [w] Wallets").fg(theme.highlight),
             ];
         }
         if self.screen == Screen::Token {

@@ -50,6 +50,16 @@ Start with watch-only. Choose the network, validate the address locally and show
 
 Let users choose networks and tokens explicitly. An empty balance never hides a saved account. A balance-only lookup never requests history. Show an unavailable value with the last successful timestamp if available. Keep same-symbol tokens distinct. Wallet groups and pins affect presentation only.
 
+### Terminal account details
+
+Press **Enter** on a portfolio row. The terminal shows the account address, network, group, wallet, source, account type, available derivation path, balances, price readings, providers and tracked tokens. Watch-only addresses have no saved path. The QR code sits in the center. When space allows, the wallet and derivation path appear above the code. The address, selected balance, USD value and 24-hour change appear below. **Tab** switches between the QR code and the full details. **↑/↓** and **Page Up/Down** scroll the details.
+
+The QR colors follow the terminal theme. The default border is two modules wide. If scanning fails, press **b** to restore the [recommended four-module margin](https://www.qrcode.com/en/howto/code.html). Press **b** again for the narrow border.
+
+Press **w** inside account details to double the QR width. Each column appears twice. The height stays the same. Press **w** again for compact mode. If the code needs more space, the terminal shows the minimum size. A full-screen QR code can hide the shortcuts. **Esc** returns to the same row.
+
+The QR code is generated locally. **c** copies the same public address using `wl-copy` on Wayland, `xclip` on X11 or `pbcopy` on macOS. If copying fails, use the displayed address. Check the pasted or scanned address and network. No network ID, payment amount, tag or memo is encoded. A token row uses the parent account address. Its contract or mint is listed separately. Opening details and copying need no unlock or additional provider request.
+
 ### Terminal tokens
 
 Select an EVM network or Solana account in the interactive portfolio and press **a**. Watch-only and seed-derived accounts use the same public lookup. Paste the ERC-20 contract address or Solana mint. Review the providers before pressing **Enter**. Balance providers receive both the account and token addresses. DefiLlama receives the network and token address. These requests repeat for saved tokens when you open or switch wallets or press **r**.

@@ -1,4 +1,5 @@
 mod clipboard;
+mod details;
 mod live;
 mod recovery;
 use recovery::{Recovery, Step};
@@ -48,6 +49,7 @@ enum Screen {
 struct App {
     screen: Screen,
     recovery: Recovery,
+    details: Option<details::Details>,
     monitor_open: bool,
     monero: Option<mnyawa_wallet::watch::vault::monero::Job>,
     name_lookup: Option<NameLookup>,
@@ -77,6 +79,7 @@ enum Action {
     FetchNamePrice,
     FindNames,
     SaveTheme,
+    CopyAddress,
     CopySeed,
 }
 
@@ -291,6 +294,14 @@ impl App {
     fn key(&mut self, k: Key, p: &mut Profile) -> Action {
         self.message.clear();
         let count = p.accounts().len();
+        if let Some(details) = &mut self.details {
+            match k {
+                Key::Esc | Key::Char('q') => self.details = None,
+                Key::Char('c') => return Action::CopyAddress,
+                _ => details.key(k),
+            }
+            return Action::Stay;
+        }
         if self.monitor_open {
             match k {
                 Key::Esc | Key::Char('s') => self.monitor_open = false,
@@ -350,6 +361,9 @@ impl App {
                 Key::Char('t') => {
                     self.cursor = self.theme;
                     self.screen = Screen::Themes;
+                }
+                Key::Enter if count > 0 => {
+                    self.details = Some(details::Details::new(&p.accounts()[self.account]));
                 }
                 Key::Enter if count == 0 && p.wallets().is_empty() => self.start_wallet(p),
                 Key::Char('g') => {
@@ -860,6 +874,10 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
         }
         let size = t.size()?;
         if !view::fits(size.width, size.height) {
+            if app.details.is_some() && matches!(key.code, Key::Esc | Key::Char('q')) {
+                app.details = None;
+                continue;
+            }
             if app.monitor_open && key.code == Key::Esc {
                 app.monitor_open = false;
                 continue;
@@ -902,6 +920,11 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             }
             Action::Exit => break,
             Action::SaveTheme => app.save_theme(dir),
+            Action::CopyAddress => {
+                if let Some(view) = &mut app.details {
+                    view.copy(clipboard::copy_address);
+                }
+            }
             Action::CopySeed => {
                 if let Some(phrase) = &app.recovery.phrase {
                     app.message = match clipboard::copy(phrase) {
@@ -1186,6 +1209,8 @@ mod tests {
         }
         assert!(home.contains("api.fastnear.com") && home.contains("coins.llama.fi"));
         assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
+        assert!(render(&app, &p, 80, 24).contains("Account details"));
+        app.key(Key::Esc, &mut p);
         assert!(matches!(
             app.key(Key::Char('r'), &mut p),
             Action::FetchWallet(_)

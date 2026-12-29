@@ -148,6 +148,15 @@ mod tests {
             screen.contains(mint) && screen.contains("0.000000000") && screen.contains("SAMPLE")
         );
         assert_eq!(p.portfolio_usd(), (None, 2));
+        app.key(Key::Enter, &mut p);
+        app.details.as_mut().unwrap().copy(|value| {
+            assert_eq!(value, p.accounts()[0].address());
+            assert_ne!(value, mint);
+            Ok(())
+        });
+        app.key(Key::Down, &mut p);
+        app.key(Key::Esc, &mut p);
+        assert_eq!((app.account, app.token), (0, Some(0)));
     }
 
     #[test]
