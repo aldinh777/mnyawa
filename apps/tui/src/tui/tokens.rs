@@ -2,6 +2,14 @@ use super::{App, Key, Profile, Result};
 use mnyawa_wallet::watch::tokens::Preview;
 use std::thread::{self, JoinHandle};
 
+pub(super) fn standard(slug: &str) -> &'static str {
+    match slug {
+        "sol" => "SPL",
+        "near" => "NEP-141",
+        _ => "ERC-20",
+    }
+}
+
 pub(super) fn kind(slug: &str) -> &'static str {
     match slug {
         "sol" => "Solana mint",
@@ -129,6 +137,44 @@ mod tests {
     use super::*;
     use crate::tui::{Screen, tests::render};
 
+    fn check_row_colors(app: &App, p: &Profile, expected: &[(&str, ratatui::style::Color)]) {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(90, 32)).unwrap();
+        terminal.draw(|f| app.draw(f, p)).unwrap();
+        for &(label, color) in expected {
+            let row = terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(90)
+                .find(|row| {
+                    row.iter()
+                        .map(|c| c.symbol())
+                        .collect::<String>()
+                        .contains(label)
+                })
+                .unwrap();
+            assert!(
+                row.iter()
+                    .any(|c| c.symbol().starts_with(|c: char| c.is_ascii_digit()))
+            );
+            if label.ends_with("Token") {
+                let ticker = row
+                    .windows(4)
+                    .find(|cells| cells.iter().map(|c| c.symbol()).collect::<String>() == "DEMO")
+                    .unwrap();
+                assert!(
+                    ticker
+                        .iter()
+                        .all(|c| c.modifier.contains(ratatui::style::Modifier::BOLD))
+                );
+            }
+            for cell in row.iter().filter(|c| c.symbol() != " ") {
+                assert_eq!(cell.fg, color, "{label} {}", cell.symbol());
+            }
+        }
+    }
+
     #[test]
     fn hyperliquid_rows_are_labeled_and_read_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -145,6 +191,17 @@ mod tests {
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
         let screen = render(&app, &p, 86, 32);
+        for (index, theme) in crate::tui::THEMES.iter().enumerate() {
+            app.theme = index;
+            check_row_colors(
+                &app,
+                &p,
+                &[
+                    ("├─ Spot", theme.holdings.spot),
+                    ("└─ Earn", theme.holdings.earn),
+                ],
+            );
+        }
         assert!(screen.contains("├─ Spot") && screen.contains("└─ Earn"));
         app.key(Key::Down, &mut p);
         app.key(Key::Down, &mut p);
@@ -174,6 +231,17 @@ mod tests {
         let screen = render(&app, &p, 50, 21);
         assert!(screen.contains("[a] Add Token") && screen.contains("[n] Names"));
         let screen = render(&app, &p, 90, 32);
+        for (index, theme) in crate::tui::THEMES.iter().enumerate() {
+            app.theme = index;
+            check_row_colors(
+                &app,
+                &p,
+                &[
+                    ("├─ Staked", theme.selected_holdings.staked),
+                    ("└─ Token", theme.holdings.token),
+                ],
+            );
+        }
         let cells = screen.chars().collect::<Vec<_>>();
         let stake = cells.iter().position(|&c| c == '├').unwrap();
         let token = cells.iter().position(|&c| c == '└').unwrap();
@@ -189,6 +257,7 @@ mod tests {
         app.key(Key::Down, &mut p);
         assert_eq!((app.account, app.token), (0, Some(0)));
         let token = render(&app, &p, 90, 32);
+        assert!(token.contains("└─ Token") && token.contains("NEP-141"));
         assert!(token.contains("sample.ft.near") && token.contains("free.rpc.fastnear.com"));
         app.key(Key::Right, &mut p);
         assert_eq!((app.account, app.token), (1, None));
@@ -219,10 +288,17 @@ mod tests {
         app.key(Key::Down, &mut p);
         let screen = render(&app, &p, 50, 21);
         assert!(
-            screen.contains(mint) && screen.contains("0.000000000") && screen.contains("SAMPLE")
+            screen.contains("└─ Token")
+                && screen.contains("SPL")
+                && screen.contains(mint)
+                && screen.contains("0.000000000")
+                && screen.contains("SAMPLE")
         );
         assert_eq!(p.portfolio_usd(), (None, 2));
         app.key(Key::Enter, &mut p);
+        app.key(Key::Tab, &mut p);
+        let details = render(&app, &p, 90, 60);
+        assert!(details.contains("Token standard") && details.contains("SPL"));
         app.details.as_mut().unwrap().copy(|value| {
             assert_eq!(value, p.accounts()[0].address());
             assert_ne!(value, mint);
@@ -263,7 +339,8 @@ mod tests {
         for (w, h) in [(50, 21), (80, 24), (130, 40)] {
             let screen = render(&app, &p, w, h);
             assert!(
-                screen.contains("└─")
+                screen.contains("└─ Token")
+                    && screen.contains("ERC-20")
                     && screen.contains("12.000000")
                     && screen.contains("T12")
                     && screen.contains("coins.llama.fi"),

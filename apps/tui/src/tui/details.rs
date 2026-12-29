@@ -303,8 +303,8 @@ impl Details {
         }
         if let Some(change) = change {
             let color = match change.direction {
-                std::cmp::Ordering::Greater => theme.success,
-                std::cmp::Ordering::Less => theme.failure,
+                std::cmp::Ordering::Greater => theme.holdings.gain,
+                std::cmp::Ordering::Less => theme.holdings.loss,
                 _ => theme.text,
             };
             let delta = format!("{} 24h", change.percent);
@@ -503,6 +503,7 @@ impl Details {
                 }
             } else {
                 field(&format!("{mark} · {}", t.symbol()), "");
+                field("Token standard", super::tokens::standard(network.slug));
                 field(
                     if network.slug == "sol" {
                         "Mint"

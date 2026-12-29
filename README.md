@@ -63,7 +63,7 @@ For a public address, follow these steps.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save the address locally and fetch its native balance, USD price and 24-hour price comparison.
 
-Press **t** on the welcome or portfolio screen to choose a theme. Preview the header and portfolio colors with **↑/↓**, save with **Enter** or cancel with **Esc**. Choose **Ember** (default), **Lagoon** (Hyperliquid-inspired teal and mint), **Midnight** (lilac and blue) or **Paper** (light). The terminal saves your selection locally.
+Press **t** on the welcome or portfolio screen to choose a theme. Use **↑/↓** to preview the portfolio panel, grouped accounts and color-coded gains and losses. The preview sits above the shortcuts. Taller terminals also show the selected account’s detail panel. Save with **Enter** or cancel with **Esc**. Choose **Ember** (default), **Lagoon** (Hyperliquid-inspired teal and mint), **Midnight** (lilac and blue) or **Paper** (light). The terminal saves your selection locally.
 
 ### Terminal shortcuts
 

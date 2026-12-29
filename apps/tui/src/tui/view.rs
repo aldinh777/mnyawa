@@ -142,8 +142,8 @@ fn change_color(direction: Ordering, selected: bool, theme: &Theme) -> Color {
                 theme.muted
             }
         }
-        Ordering::Greater => status_color_on_row(true, selected, theme),
-        Ordering::Less => status_color_on_row(false, selected, theme),
+        Ordering::Greater => theme.holding_colors(selected).gain,
+        Ordering::Less => theme.holding_colors(selected).loss,
     }
 }
 
@@ -285,6 +285,181 @@ fn portfolio_scope(n: &mnyawa_chains::Network) -> &'static str {
     }
 }
 
+fn portfolio_columns(available: u16, min_network: u16) -> [u16; 5] {
+    let network = available.saturating_sub(56).clamp(min_network, 20);
+    let numeric = available - network - 9;
+    let balance = (numeric / 4).max(9);
+    let price = (numeric - balance) / 2;
+    let usd = numeric - balance - price;
+    [network, 5, balance, price, usd]
+}
+
+fn portfolio_table(rows: Vec<Row<'static>>, widths: [u16; 5], theme: &Theme) -> Table<'static> {
+    let [_, _, _, price, usd] = widths;
+    let header = vec![
+        Cell::from("Network"),
+        Cell::from("Asset"),
+        Cell::from(Line::from("Balance").right_aligned()),
+        Cell::from(Line::from(if price < 9 { "Price $" } else { "Price USD" }).right_aligned()),
+        Cell::from(Line::from(if usd < 11 { "Value USD" } else { "USD Balance" }).right_aligned()),
+    ];
+    Table::new(rows, widths.map(Length)).header(Row::new(header).fg(theme.muted).bold())
+}
+
+fn group_heading(near: bool, count: usize, active: bool, theme: &Theme) -> Line<'static> {
+    let (title, unit) = if near {
+        ("[Near Accounts]", "addresses")
+    } else {
+        ("[EVM Accounts]", "networks")
+    };
+    let color = if active { theme.highlight } else { theme.text };
+    Line::from(vec![
+        title.fg(color).bold(),
+        format!("  {count} {unit}").fg(theme.muted),
+    ])
+    .bg(theme.group_header)
+}
+
+fn portfolio_panel(theme: &Theme, pad: u16) -> Block<'static> {
+    Block::default()
+        .bg(theme.panel)
+        .borders(Borders::LEFT)
+        .border_style(theme.accent)
+        .padding(Padding::new(1, 1, pad, pad))
+}
+
+fn theme_preview(f: &mut Frame, area: Rect, theme: &Theme) {
+    let details_height = if area.height >= 14 { 3 } else { 0 };
+    let show_wallet = area.height >= 12 + details_height;
+    let pad = u16::from(area.height >= 17);
+    let [_, summary, area, details] = Layout::vertical([
+        Fill(1),
+        Length(2 + u16::from(show_wallet) + 2 * pad),
+        Length(9),
+        Length(details_height),
+    ])
+    .areas(area);
+    let mut lines = Vec::new();
+    if show_wallet {
+        lines.push(Line::from(vec![
+            "Main".fg(theme.muted),
+            "  /  ".fg(theme.accent),
+            "Watch Only".fg(theme.text).bold(),
+            "  ·  24h change".fg(theme.muted),
+        ]));
+    }
+    lines.push(Line::from(vec![
+        "Total Portfolio  $175.00 USD  ".fg(theme.highlight).bold(),
+        "(+$5.00)".fg(theme.holdings.gain),
+    ]));
+    let panel = portfolio_panel(theme, pad)
+        .borders(Borders::TOP | Borders::LEFT)
+        .title(
+            Line::from(" Portfolio preview ")
+                .fg(theme.text)
+                .bold()
+                .centered(),
+        );
+    f.render_widget(Paragraph::new(lines).block(panel), summary);
+    if details_height > 0 {
+        let block = Block::bordered()
+            .bg(theme.panel)
+            .border_style(theme.accent)
+            .title(
+                Line::from(" [←→] 1/2   Ethereum · EVM ")
+                    .fg(theme.highlight)
+                    .bold(),
+            )
+            .title_bottom(" Balance now · Price now ")
+            .padding(Padding::horizontal(1));
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                "Address  ".fg(theme.highlight),
+                "0x1234…abcd".bold(),
+            ]))
+            .block(block),
+            details,
+        );
+    }
+    let widths = portfolio_columns(area.width, 11);
+    let colors = &theme.holdings;
+    let row = |[name, symbol, balance, price, value, delta]: [&'static str; 6], color, active| {
+        let direction = if delta.starts_with('+') {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        let dollars = reading(
+            value.into(),
+            widths[4],
+            LookupStatus::default(),
+            (!delta.is_empty()).then_some((delta, direction)),
+            active,
+            theme,
+        );
+        let ticker = if name.starts_with("  ") {
+            Cell::from(symbol).bold()
+        } else {
+            Cell::from(symbol)
+        };
+        Row::new(vec![
+            Cell::from(name),
+            ticker,
+            Cell::from(Line::from(balance).right_aligned()),
+            Cell::from(Line::from(price).right_aligned()),
+            Cell::from(dollars),
+        ])
+        .fg(color)
+    };
+    let mut rows = vec![
+        row(
+            ["Hyperliquid", "HYPE", "2", "$40", "$80", "+$4"],
+            theme.text,
+            false,
+        ),
+        row(
+            ["  ├─ Staked", "", "1", "", "$40", "+$2"],
+            colors.staked,
+            false,
+        ),
+        row(
+            ["  ├─ Spot", "USDC", "25", "$1", "$25", ""],
+            colors.spot,
+            false,
+        ),
+        row(
+            ["  └─ Earn", "XYZ", "5", "$3", "$15", "-$1"],
+            colors.earn,
+            false,
+        ),
+    ];
+    let heading = Rect::new(area.x, area.y + 1 + rows.len() as u16, area.width, 1);
+    rows.extend([
+        Row::new([""]),
+        row(
+            ["• Ethereum", "ETH", "0.004", "$2,000", "$8", "+$1"],
+            theme.background,
+            true,
+        )
+        .bg(theme.highlight)
+        .bold(),
+        row(
+            ["• Base", "ETH", "0.002", "$2,000", "$4", ""],
+            theme.text,
+            false,
+        )
+        .bg(theme.group_row),
+        row(
+            ["  └─ Token", "ABC", "3", "$1", "$3", "-$1"],
+            colors.token,
+            false,
+        )
+        .bg(theme.group_row),
+    ]);
+    f.render_widget(portfolio_table(rows, widths, theme), area);
+    f.render_widget(group_heading(false, 2, true, theme), heading);
+}
+
 fn portfolio(
     f: &mut Frame,
     area: Rect,
@@ -297,32 +472,18 @@ fn portfolio(
     let available = area.width;
     let min_network = if groups.iter().flatten().any(|&i| {
         let a = &p.accounts()[i];
-        a.chain().is_evm() || a.show_stake() || a.chain().slug == "hypercore"
+        a.chain().is_evm()
+            || !a.tokens().is_empty()
+            || a.show_stake()
+            || a.chain().slug == "hypercore"
     }) {
         11
     } else {
         7
     };
     let branch = |last: bool| if last { "  └─" } else { "  ├─" };
-    let network = available.saturating_sub(56).clamp(min_network, 20);
-    let numeric = available - network - 9;
-    let balance = (numeric / 4).max(9);
-    let price = (numeric - balance) / 2;
-    let usd = numeric - balance - price;
-    let widths = vec![
-        Length(network),
-        Length(5),
-        Length(balance),
-        Length(price),
-        Length(usd),
-    ];
-    let header = vec![
-        Cell::from("Network"),
-        Cell::from("Asset"),
-        Cell::from(Line::from("Balance").right_aligned()),
-        Cell::from(Line::from(if price < 9 { "Price $" } else { "Price USD" }).right_aligned()),
-        Cell::from(Line::from(if usd < 11 { "Value USD" } else { "USD Balance" }).right_aligned()),
-    ];
+    let widths = portfolio_columns(available, min_network);
+    let [network, _, balance, price, usd] = widths;
     let indices = groups
         .iter()
         .enumerate()
@@ -337,6 +498,7 @@ fn portfolio(
             let a = &p.accounts()[i];
             let n = a.chain();
             let active = (i, pos) == selected;
+            let colors = theme.holding_colors(active);
             let token = pos.map(|j| &a.tokens()[j]);
             let (
                 symbol,
@@ -425,8 +587,9 @@ fn portfolio(
                 .max(quote.height())
                 .max(value.height())
                 .max(1);
-            let indent = if groups[group].len() > 1 { "• " } else { "" };
-            let name = if groups[group].len() > 1 && n.slug == "near" {
+            let grouped = groups[group].len() > 1;
+            let indent = if grouped { "• " } else { "" };
+            let name = if grouped && n.slug == "near" {
                 near_label(a.address(), usize::from(network) - 2)
             } else if n.name.len() + indent.chars().count() <= usize::from(network) {
                 n.name.to_owned()
@@ -435,22 +598,24 @@ fn portfolio(
             } else {
                 n.slug.to_owned()
             };
-            let name = if let Some(j) = pos {
+            let (name, foreground) = if let Some(j) = pos {
                 let prefix = branch(j + 1 == a.tokens().len());
-                match a.tokens()[j].hyper_kind() {
-                    Some(kind) => format!("{prefix} {kind}"),
-                    None => prefix.to_owned(),
-                }
+                let kind = a.tokens()[j].hyper_kind().unwrap_or("Token");
+                let color = match kind {
+                    "Spot" => colors.spot,
+                    "Earn" => colors.earn,
+                    _ => colors.token,
+                };
+                (format!("{prefix} {kind}"), color)
             } else {
-                format!("{indent}{name}")
+                let color = if active { theme.background } else { theme.text };
+                (format!("{indent}{name}"), color)
             };
             let mut name = Text::from(name);
             // Stake belongs to the network row. Keep token indices and scrolling stable.
             if pos.is_none() && a.show_stake() {
-                let mut title = Line::from(format!("{} Staked", branch(a.tokens().is_empty())));
-                if !active {
-                    title = title.fg(theme.accent);
-                }
+                let title = Line::from(format!("{} Staked", branch(a.tokens().is_empty())))
+                    .fg(colors.staked);
                 name.lines.resize(height, Line::default());
                 name.lines.push(title);
                 let quantity = match a.staked() {
@@ -460,7 +625,12 @@ fn portfolio(
                     None => "-".into(),
                 };
                 amount.lines.resize(height, Line::default());
-                amount.lines.extend(number(quantity, balance.into()).lines);
+                amount.lines.extend(
+                    number(quantity, balance.into())
+                        .lines
+                        .into_iter()
+                        .map(|line| line.fg(colors.staked)),
+                );
                 let dollars = if a.stake_failed() {
                     "Failed".to_owned()
                 } else if n.stake_in_balance() {
@@ -483,23 +653,35 @@ fn portfolio(
                     active,
                     theme,
                 );
-                value.lines.extend(stake_value.lines);
+                value
+                    .lines
+                    .extend(stake_value.lines.into_iter().map(|mut line| {
+                        line.style.fg.get_or_insert(colors.staked);
+                        line
+                    }));
             }
             let height = height.max(amount.height()).max(value.height());
+            let ticker = Cell::from(if symbol.len() > 5 {
+                format!("{}…", &symbol[..4])
+            } else {
+                symbol.to_owned()
+            });
             let cells = vec![
                 Cell::from(name),
-                Cell::from(if symbol.len() > 5 {
-                    format!("{}…", &symbol[..4])
+                if token.is_some() {
+                    ticker.bold()
                 } else {
-                    symbol.into()
-                }),
+                    ticker
+                },
                 Cell::from(amount),
                 Cell::from(quote),
                 Cell::from(value),
             ];
-            let row = Row::new(cells).height(height as u16);
+            let row = Row::new(cells).height(height as u16).fg(foreground);
             let row = if active {
-                row.bg(theme.highlight).fg(theme.background).bold()
+                row.bg(theme.highlight).bold()
+            } else if grouped {
+                row.bg(theme.group_row)
             } else {
                 row
             };
@@ -546,27 +728,14 @@ fn portfolio(
         y += height;
         previous = Some(group);
     }
-    f.render_widget(
-        Table::new(visible, widths).header(Row::new(header).fg(theme.muted).bold()),
-        area,
-    );
+    f.render_widget(portfolio_table(visible, widths, theme), area);
     for (y, group) in headings {
-        let count = groups[group].len();
-        let color = if groups[group].contains(&selected.0) {
-            theme.highlight
-        } else {
-            theme.text
-        };
-        let (title, unit) = if p.accounts()[groups[group][0]].chain().slug == "near" {
-            ("[Near Accounts]", "addresses")
-        } else {
-            ("[EVM Accounts]", "networks")
-        };
-        let line = Line::from(vec![
-            title.fg(color).bold(),
-            format!("  {count} {unit}").fg(theme.muted),
-        ]);
-        f.render_widget(line.bg(theme.panel), Rect::new(area.x, y, area.width, 1));
+        let members = &groups[group];
+        let near = p.accounts()[members[0]].chain().slug == "near";
+        f.render_widget(
+            group_heading(near, members.len(), members.contains(&selected.0), theme),
+            Rect::new(area.x, y, area.width, 1),
+        );
     }
 }
 
@@ -917,14 +1086,17 @@ impl App {
         let status_height = if self.screen == Screen::Home && !p.accounts().is_empty() {
             pane = Rect::new(area.x + 2, area.y + 1, area.width - 4, area.height - 1);
             1
+        } else if self.screen == Screen::Themes {
+            1
         } else {
             3
         };
-        let header_height = if pane.height == 20 && status_height == 1 {
-            1
-        } else {
-            2
-        };
+        let header_height =
+            if self.screen == Screen::Themes || (pane.height == 20 && status_height == 1) {
+                1
+            } else {
+                2
+            };
         let mut hints = shortcuts(
             self.screen,
             p.accounts().is_empty(),
@@ -1007,7 +1179,11 @@ impl App {
             Length(header_height),
             Min(0),
             Length(status_height),
-            Length(hints.len().max(2) as u16),
+            Length(
+                hints
+                    .len()
+                    .max(if self.screen == Screen::Themes { 1 } else { 2 }) as u16,
+            ),
         ])
         .areas(pane);
         f.render_widget(
@@ -1151,10 +1327,13 @@ impl App {
                 {
                     format!(" Hyperliquid · {kind} · {} ", t.symbol())
                 } else if let Some(t) = token {
+                    let standard = super::tokens::standard(n.slug);
+                    let symbol = t.symbol();
+                    let decimals = t.decimals();
                     let heading =
-                        format!(" {} · {} · {} decimals ", n.name, t.symbol(), t.decimals());
-                    if heading.len() > usize::from(body.width) - 2 {
-                        format!(" {} · {} · {} decimals ", n.slug, t.symbol(), t.decimals())
+                        format!(" {} · {symbol} · {standard} · {decimals} decimals ", n.name);
+                    if heading.chars().count() > usize::from(body.width) - 2 {
+                        format!(" {} · {symbol} · {standard} · {decimals} dec ", n.slug)
                     } else {
                         heading
                     }
@@ -1284,11 +1463,7 @@ impl App {
                 ));
                 let info_height = details.len() as u16 + 2;
                 let pad = u16::from(body.height >= content_height + info_height + 9);
-                let panel = Block::default()
-                    .bg(theme.panel)
-                    .borders(Borders::LEFT)
-                    .border_style(theme.accent)
-                    .padding(Padding::new(1, 1, pad, pad));
+                let panel = portfolio_panel(theme, pad);
                 let [title, rows, info] = Layout::vertical([
                     Length(content_height + 2 * pad),
                     Min(2),
@@ -1319,8 +1494,7 @@ impl App {
             }
             Screen::Themes => {
                 let [title, choices, sample] =
-                    Layout::vertical([Length(2), Length(THEMES.len() as u16 + 1), Min(3)])
-                        .areas(body);
+                    Layout::vertical([Length(1), Length(THEMES.len() as u16), Min(11)]).areas(body);
                 f.render_widget(Line::from("Choose theme").bold(), title);
                 let items = THEMES
                     .iter()
@@ -1335,21 +1509,7 @@ impl App {
                     })
                     .collect();
                 list(f, choices, items, self.cursor, theme);
-                let preview = Paragraph::new(vec![
-                    Line::from("Portfolio preview").fg(theme.muted),
-                    Line::from("Total Portfolio  $1,234.56 USD")
-                        .fg(theme.highlight)
-                        .bold(),
-                    Line::from("Main  /  Watch Only").fg(theme.text),
-                ])
-                .block(
-                    Block::default()
-                        .bg(theme.panel)
-                        .borders(Borders::LEFT)
-                        .border_style(theme.accent)
-                        .padding(Padding::new(2, 1, 1, 0)),
-                );
-                f.render_widget(preview, sample);
+                theme_preview(f, sample, theme);
             }
             Screen::Wallets | Screen::Groups => {
                 let groups = self.screen == Screen::Groups;
@@ -2050,6 +2210,56 @@ mod tests {
     }
 
     #[test]
+    fn grouped_rows_keep_selection_and_leave_single_accounts_plain() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let chain = |slug: &str| {
+            mnyawa_chains::NETWORKS
+                .iter()
+                .find(|n| n.slug == slug)
+                .unwrap()
+        };
+        for slug in ["eth", "base"] {
+            p.import(chain(slug), format!("0x{}", "12".repeat(20)))
+                .unwrap();
+        }
+        p.import(chain("near"), "07".repeat(32)).unwrap();
+        for theme in THEMES {
+            for other in [
+                theme.background,
+                theme.panel,
+                theme.group_header,
+                theme.highlight,
+            ] {
+                assert_ne!(theme.group_row, other, "{}", theme.name);
+            }
+            let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+            terminal
+                .draw(|f| {
+                    f.render_widget(Block::default().bg(theme.background), f.area());
+                    portfolio(
+                        f,
+                        f.area(),
+                        &p,
+                        &[vec![0, 1], vec![2]],
+                        (0, None),
+                        None,
+                        theme,
+                    );
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            for x in [0, 79] {
+                assert_eq!(buffer[(x, 1)].bg, theme.group_header);
+                assert_eq!(buffer[(x, 2)].bg, theme.highlight);
+                assert_eq!(buffer[(x, 3)].bg, theme.group_row);
+                assert_eq!(buffer[(x, 4)].bg, theme.background);
+            }
+        }
+    }
+
+    #[test]
     fn monero_balance_shows_scanning_only_while_active() {
         use ratatui::{Terminal, backend::TestBackend};
         let dir = tempfile::tempdir().unwrap();
@@ -2212,7 +2422,7 @@ mod tests {
                     .iter()
                     .find(|cell| cell.symbol() == "%")
                     .unwrap();
-                assert_eq!(pct.fg, theme.selected_failure);
+                assert_eq!(pct.fg, theme.selected_holdings.loss);
                 assert_eq!(pct.bg, theme.highlight);
             }
         }

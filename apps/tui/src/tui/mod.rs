@@ -1062,8 +1062,75 @@ mod tests {
             assert_eq!(header.fg, theme.background);
             assert_eq!(header.bg, theme.accent);
             assert_eq!(app.cursor, i);
-            let screen = render(&app, &p, 50, 21);
-            assert!(screen.contains(theme.name) && screen.contains("[Enter] Save"));
+            let buffer = terminal.backend().buffer();
+            let row = |label: &str| {
+                buffer
+                    .content
+                    .chunks(50)
+                    .find(|cells| {
+                        cells
+                            .iter()
+                            .map(|c| c.symbol())
+                            .collect::<String>()
+                            .contains(label)
+                    })
+                    .unwrap()
+            };
+            let divider = row("Portfolio preview");
+            assert_eq!(divider[3].symbol(), "─");
+            assert_eq!(divider[3].fg, theme.accent);
+            let summary = row("Total Portfolio");
+            assert_eq!(summary[2].symbol(), "│");
+            assert_eq!(summary[3].bg, theme.panel);
+            let token = row("└─ Token");
+            assert!(token[14].modifier.contains(ratatui::style::Modifier::BOLD));
+            assert_eq!(token[14].fg, theme.holdings.token);
+            assert_eq!(token[14].bg, theme.group_row);
+            assert_eq!(token[44].fg, theme.holdings.loss);
+            let stake = row("├─ Staked");
+            assert!(
+                stake[14..19]
+                    .iter()
+                    .chain(&stake[30..38])
+                    .all(|cell| cell.symbol() == " ")
+            );
+            assert_eq!(stake[44].fg, theme.holdings.gain);
+            assert_eq!(row("[EVM Accounts]")[2].bg, theme.group_header);
+            let selected = row("• Ethereum");
+            assert_eq!(selected[2].bg, theme.highlight);
+            assert_eq!(selected[44].fg, theme.selected_holdings.gain);
+            for (w, h) in [(50, 21), (80, 24), (100, 40)] {
+                let screen = render(&app, &p, w, h);
+                if h == 40 {
+                    let rows = screen.chars().collect::<Vec<_>>();
+                    let line = |y: usize| rows[y * 100..(y + 1) * 100].iter().collect::<String>();
+                    assert!(line(19).trim().is_empty());
+                    assert!(line(20).contains("Portfolio preview"));
+                    assert!(line(33).contains("└─ Token"));
+                    assert!(line(36).contains("Balance now"));
+                }
+                assert!(screen.contains(theme.name) && screen.contains("[Enter] Save"));
+                if h >= 24 {
+                    assert!(screen.contains("Ethereum · EVM") && screen.contains("Balance now"));
+                }
+                let mut remaining = screen.as_str();
+                for label in [
+                    "Choose theme",
+                    "Paper",
+                    "Portfolio preview",
+                    "Total Portfolio",
+                    "Hyperliquid",
+                    "├─ Staked",
+                    "├─ Spot",
+                    "└─ Earn",
+                    "[EVM Accounts]  2 networks",
+                    "• Ethereum",
+                    "• Base",
+                    "└─ Token",
+                ] {
+                    remaining = remaining.split_once(label).unwrap().1;
+                }
+            }
             app.key(Key::Down, &mut p);
         }
         app.key(Key::Esc, &mut p);
