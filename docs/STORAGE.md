@@ -30,6 +30,10 @@ Version 12 starts when you unlock and add Monero. The wallet saves the row and e
 
 Version 13 starts on the first saved token. Earlier clients cannot open it. Each EVM or Solana account may contain a plaintext `tokens` list with a unique contract or mint ID, symbol, decimals, exact atomic balance and optional USD quote with timestamps. EVM contract IDs use lowercase hex. Solana mint IDs preserve Base58 case. Balance strings support unsigned 256-bit EVM and 64-bit Solana amounts. Comparisons and provider status stay in memory. Renames preserve holdings. Removing an account removes its nested tokens. Failed additions and removals roll back in memory.
 
+Version 14 starts on the first nonzero staking reading or confirmed staking link. Older profiles open without staking data. Earlier clients cannot open version 14. Each optional plaintext `stake` record stores a public link ID where needed and an optional timestamped atomic balance. Zero clears the cached amount. Removing the link clears its balance. Provider URLs and session status are never stored in the record.
+
+Version 15 starts on the first saved NEP-141 token. Earlier clients cannot open it. The same `tokens` list stores each NEAR contract ID under its owning account. Balances are unsigned 128-bit decimal strings. Existing staking records and other tokens are preserved.
+
 The terminal syncs a temporary vault and installs it without replacing an existing file before saving the profile. A failed profile write rolls back new rows and attempts to remove the new vault. A crash between writes can leave an unreferenced encrypted file. Deleting accounts leaves the vault on disk, even after deleting its last entry.
 
 Treat the plaintext file as sensitive. The client locks the profile, writes a temporary file beside it and replaces the saved file atomically. Unknown versions and invalid records block opening. Test any future migration with version 1 and 2 data before replacing this format.

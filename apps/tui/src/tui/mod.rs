@@ -42,6 +42,8 @@ enum Screen {
     Names,
     Token,
     RemoveToken,
+    Stake,
+    ReviewStake,
     Delete,
 }
 
@@ -262,7 +264,7 @@ impl App {
             {
                 &mut self.form.input
             }
-            Screen::Address => &mut self.address,
+            Screen::Address | Screen::Stake => &mut self.address,
             _ => return,
         };
         if target.len() + s.len() <= if naming { NAME_LIMIT } else { 128 } {
@@ -409,6 +411,14 @@ impl App {
                     if self.monero.as_ref().and_then(|j| j.index(p)) == Some(self.account) =>
                 {
                     self.monitor_open = true;
+                }
+                Key::Char('s')
+                    if count > 0
+                        && self.token.is_none()
+                        && p.accounts()[self.account].chain().stake_link().is_some() =>
+                {
+                    self.address.clear();
+                    self.screen = Screen::Stake;
                 }
                 Key::Char('m') if count > 0 && p.accounts()[self.account].chain().slug == "xmr" => {
                     let (group, wallet) = self.location(p);
@@ -733,6 +743,38 @@ impl App {
                     return Action::FindNames;
                 }
             }
+            Screen::Stake => match k {
+                Key::Char(c) => self.input(&c.to_string()),
+                Key::Backspace => {
+                    self.address.pop();
+                }
+                Key::Enter => {
+                    let a = &p.accounts()[self.account];
+                    if a.chain().valid_stake_id(&self.address)
+                        || (self.address.is_empty() && !a.stake_id().is_empty())
+                    {
+                        self.screen = Screen::ReviewStake;
+                    } else {
+                        self.message = "Invalid public staking ID".into();
+                    }
+                }
+                _ => {}
+            },
+            Screen::ReviewStake if k == Key::Char('y') => {
+                match p.link_stake(self.account, &self.address) {
+                    Ok(()) => {
+                        let unlink = self.address.is_empty();
+                        self.home();
+                        if unlink {
+                            self.message = "Staking link removed".into();
+                        } else {
+                            return Action::FetchNew(self.account);
+                        }
+                    }
+                    Err(e) => self.message = e.into(),
+                }
+            }
+            Screen::ReviewStake => {}
             Screen::Token => self.token_key(k, p),
             Screen::RemoveToken => match k {
                 Key::Char('y') => match p.remove_token(self.account, self.token.unwrap()) {
@@ -860,7 +902,7 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
                     if app.screen == Screen::Token {
                         app.form.input.clear();
                     }
-                    if app.screen == Screen::Address {
+                    if matches!(app.screen, Screen::Address | Screen::Stake) {
                         app.address.clear();
                     }
                     if app.screen == Screen::Networks {
@@ -959,6 +1001,46 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    #[test]
+    fn staking_row_follows_network_and_link_requires_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let data=br#"{"version":14,"accounts":[{"group":"Main","wallet":"Test","network":"near","address":"test.near","balance":{"value":"520000000000000000000000","time":1},"stake":{"balance":{"value":"10250000000000000000000000","time":1}}}]}"#;
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        for width in [50, 80, 120] {
+            let screen = render(&app, &p, width, 24);
+            let rows = screen
+                .chars()
+                .collect::<Vec<_>>()
+                .chunks(width.into())
+                .map(|v| v.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            let i = rows.iter().position(|s| s.contains("~0.52")).unwrap();
+            assert!(rows[i + 1].contains("└─ Staked") && rows[i + 1].contains("~10.25"));
+        }
+        let n = NETWORKS.iter().find(|n| n.slug == "eth").unwrap();
+        app.account = p
+            .import_into(n, format!("0x{}", "ab".repeat(20)), "Main", "Test")
+            .unwrap();
+        let screen = render(&app, &p, 50, 21);
+        assert!(screen.contains("[s] Stake link") && screen.contains("[a] Add Token"));
+        app.key(Key::Char('s'), &mut p);
+        app.input("123");
+        app.key(Key::Enter, &mut p);
+        assert!(render(&app, &p, 50, 21).contains("ethereum-beacon-api.publicnode.com"));
+        assert!(p.accounts()[app.account].stake_id().is_empty());
+        assert!(matches!(
+            app.key(Key::Char('y'), &mut p),
+            Action::FetchNew(_)
+        ));
+        assert_eq!(p.accounts()[app.account].stake_id(), "123");
+        app.key(Key::Char('s'), &mut p);
+        app.key(Key::Enter, &mut p);
+        app.key(Key::Char('y'), &mut p);
+        assert!(p.accounts()[app.account].stake_id().is_empty());
     }
 
     #[test]

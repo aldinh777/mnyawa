@@ -71,6 +71,8 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
         Screen::Recovery => &[("Esc", "Cancel")],
         Screen::Networks => &[("↑↓", "Select"), ("Enter", "Choose"), ("Esc", "Back")],
         Screen::Address => &[("Enter", "Review"), ("Ctrl+U", "Clear"), ("Esc", "Back")],
+        Screen::Stake => &[("Enter", "Review"), ("Ctrl+U", "Clear"), ("Esc", "Cancel")],
+        Screen::ReviewStake => &[("y", "Confirm"), ("Esc", "Cancel")],
         Screen::Token => &[("Esc", "Cancel")],
         Screen::RemoveToken => &[("y", "Remove token"), ("Esc", "Cancel")],
         Screen::Delete => &[
@@ -273,6 +275,16 @@ fn monero_heading(blocks: Option<(u64, u64)>) -> String {
     format!(" Monero · Privacy  {} ", monero_status(blocks))
 }
 
+fn portfolio_scope(n: &mnyawa_chains::Network) -> &'static str {
+    match n.slug {
+        "hypercore" => "Spot + delegated HYPE",
+        "tao" => "Free TAO + estimated stake",
+        "near" => "Liquid + pool stake",
+        "icp" => "Ledger account",
+        _ => n.scope(),
+    }
+}
+
 fn portfolio(
     f: &mut Frame,
     area: Rect,
@@ -283,11 +295,15 @@ fn portfolio(
     theme: &Theme,
 ) {
     let available = area.width;
-    let min_network = if groups.iter().any(|g| p.accounts()[g[0]].chain().is_evm()) {
+    let min_network = if groups.iter().flatten().any(|&i| {
+        let a = &p.accounts()[i];
+        a.chain().is_evm() || a.show_stake()
+    }) {
         11
     } else {
         7
     };
+    let branch = |last: bool| if last { "  └─" } else { "  ├─" };
     let network = available.saturating_sub(56).clamp(min_network, 20);
     let numeric = available - network - 9;
     let balance = (numeric / 4).max(9);
@@ -358,7 +374,7 @@ fn portfolio(
                 )
             };
             let label = |v: String, cached| if cached { format!("~{v}") } else { v };
-            let amount = if scanning == Some(i) {
+            let mut amount = if scanning == Some(i) {
                 Text::from(Line::from("Scanning").right_aligned())
             } else {
                 reading(
@@ -390,7 +406,7 @@ fn portfolio(
                 active,
                 theme,
             );
-            let value = reading(
+            let mut value = reading(
                 usd_value.map_or_else(|| "-".into(), |v| label(v, cached_balance || cached_price)),
                 usd,
                 LookupStatus::default(),
@@ -416,15 +432,41 @@ fn portfolio(
                 n.slug.to_owned()
             };
             let name = if let Some(j) = pos {
-                let branch = if j + 1 == a.tokens().len() {
-                    "└─"
-                } else {
-                    "├─"
-                };
-                format!("  {branch}")
+                branch(j + 1 == a.tokens().len()).to_owned()
             } else {
                 format!("{indent}{name}")
             };
+            let mut name = Text::from(name);
+            // Stake belongs to the network row. Keep token indices and scrolling stable.
+            if pos.is_none() && a.show_stake() {
+                let mut title = Line::from(format!("{} Staked", branch(a.tokens().is_empty())));
+                if !active {
+                    title = title.fg(theme.accent);
+                }
+                name.lines.resize(height, Line::default());
+                name.lines.push(title);
+                let quantity = match a.staked() {
+                    Some((v, _)) => label(crate::compact_balance(&v), a.stake_cached()),
+                    None if a.stake_failed() => "?".into(),
+                    None if a.stake_zero() => "0".into(),
+                    None => "-".into(),
+                };
+                amount.lines.resize(height, Line::default());
+                amount.lines.extend(number(quantity, balance.into()).lines);
+                let dollars = if a.stake_failed() {
+                    "Failed".to_owned()
+                } else if n.stake_in_balance() {
+                    "Included".to_owned()
+                } else {
+                    a.stake_usd().map_or_else(
+                        || "-".into(),
+                        |v| label(v, a.stake_cached() || a.cached_price()),
+                    )
+                };
+                value.lines.resize(height, Line::default());
+                value.lines.extend(number(dollars, usd.into()).lines);
+            }
+            let height = height.max(amount.height()).max(value.height());
             let cells = vec![
                 Cell::from(name),
                 Cell::from(if symbol.len() > 5 {
@@ -726,7 +768,7 @@ fn address_review(f: &mut Frame, area: Rect, theme: &Theme, r: &Recovery) {
         if let Some(host) = backup {
             lines.push(Line::from(vec!["Fallback ".fg(theme.muted), host.into()]));
         }
-        lines.push(Line::from(n.scope()).fg(theme.muted));
+        lines.push(Line::from(portfolio_scope(n)).fg(theme.muted));
         if n.slug == "near" {
             lines.push(
                 Line::from(format!("FullAccess via {}", mnyawa_chains::FASTNEAR_RPC))
@@ -1137,10 +1179,20 @@ impl App {
                         }
                     }
                 } else {
-                    Line::from(n.scope()).fg(theme.muted)
+                    let scope = if width < 47 && a.can_find_names() {
+                        "NEAR"
+                    } else if width < 47 && n.supports_tokens() && n.stake_link().is_some() {
+                        "Native"
+                    } else {
+                        portfolio_scope(n)
+                    };
+                    Line::from(scope).fg(theme.muted)
                 };
                 if n.supports_tokens() {
                     scope.push_span("   [a] Add Token".fg(theme.highlight).bold());
+                }
+                if n.stake_link().is_some() {
+                    scope.push_span("   [s] Stake link".fg(theme.highlight).bold());
                 }
                 if a.can_find_names() {
                     scope.push_span("   [n] Names".fg(theme.highlight).bold());
@@ -1177,6 +1229,8 @@ impl App {
                     "Balance",
                     if n.slug == "xmr" {
                         ("xmr-node.cakewallet.com:18081", None)
+                    } else if token.is_some() {
+                        n.token_providers()
                     } else {
                         n.balance_providers()
                     },
@@ -1637,7 +1691,7 @@ impl App {
                                 "BIP39 unavailable. Use a watch wallet."
                             }
                         } else {
-                            n.scope()
+                            portfolio_scope(n)
                         }
                     });
                 f.render_widget(
@@ -1653,7 +1707,7 @@ impl App {
                     Paragraph::new(vec![
                         Line::from(format!("{} · {}", n.name, n.symbol)).bold(),
                         Line::from(n.account_type()).fg(theme.highlight),
-                        Line::from(n.scope()).fg(theme.muted),
+                        Line::from(portfolio_scope(n)).fg(theme.muted),
                         Line::raw(""),
                         Line::raw("Public address"),
                         Line::from(format!("{}▏", self.address)).fg(theme.highlight),
@@ -1663,6 +1717,51 @@ impl App {
                     .wrap(Wrap { trim: false }),
                     body,
                 );
+            }
+            Screen::Stake | Screen::ReviewStake => {
+                let a = &p.accounts()[self.account];
+                let n = a.chain();
+                let (label, host) = n.stake_link().unwrap();
+                let review = self.screen == Screen::ReviewStake;
+                let mut lines = vec![
+                    Line::from(format!("{}  /  Native staking", n.name)).bold(),
+                    Line::from(a.address()).fg(theme.muted),
+                    Line::raw(""),
+                ];
+                if !a.stake_id().is_empty() && (!review || self.address.is_empty()) {
+                    lines.push(Line::from("Current link").fg(theme.muted));
+                    lines.push(Line::from(a.stake_id()));
+                }
+                if review && self.address.is_empty() {
+                    lines.push(
+                        Line::from("Remove this link and its saved balance?")
+                            .fg(theme.danger)
+                            .bold(),
+                    );
+                    lines.push(Line::from("Funds stay on-chain."));
+                } else {
+                    lines.extend([
+                        Line::from(label).bold(),
+                        Line::from(format!("{}{}", self.address, if review { "" } else { "▏" }))
+                            .fg(theme.highlight),
+                        Line::raw(""),
+                        Line::from(format!("Provider  {host}")).bold(),
+                        Line::from("Allow lookups on open, switch and refresh?"),
+                        Line::from(if matches!(n.slug, "pol" | "strk" | "ton") {
+                            "Sends the contract and your address."
+                        } else {
+                            "Sends the public ID."
+                        }),
+                        Line::from("Saved locally in plaintext. Verify ownership.").fg(theme.muted),
+                    ]);
+                    if !a.stake_id().is_empty() && !review {
+                        lines.insert(3, Line::from("Replace ID or leave blank to unlink.").bold());
+                    }
+                    if review && !a.stake_id().is_empty() {
+                        lines.insert(2, Line::from("Replace current link?").fg(theme.highlight));
+                    }
+                }
+                f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
             }
             Screen::Token | Screen::RemoveToken => {
                 let a = &p.accounts()[self.account];
@@ -1681,16 +1780,21 @@ impl App {
                     lines.push(Line::from(t.id()));
                     lines.push(Line::from("Only this token and its saved readings will be removed. Funds stay on-chain."));
                 } else {
-                    let kind = if n.is_evm() {
-                        "ERC-20 contract"
+                    let kind = super::tokens::kind(n.slug);
+                    let prompt = if n.slug == "near" {
+                        format!("{kind} ID · e.g. wrap.near")
                     } else {
-                        "Solana mint"
+                        format!("{kind} address")
                     };
+                    let (host, backup) = n.token_providers();
                     lines.extend([
-                        Line::from(format!("{kind} address")).bold(),
+                        Line::from(prompt).bold(),
                         Line::from(format!("{}▏", self.form.input)).fg(theme.highlight),
                         Line::from("Balance providers receive both addresses.").fg(theme.muted),
-                        Line::from(n.balance_hosts()),
+                        Line::from(backup.map_or_else(
+                            || host.to_owned(),
+                            |b| format!("{host} then {b} on failure"),
+                        )),
                         Line::from(
                             "coins.llama.fi receives the network and token address for prices.",
                         ),
@@ -1783,9 +1887,10 @@ impl App {
                         Line::from(format!("{group}  /  {wallet}")).fg(theme.muted),
                         Line::from(format!("Confirm import · {}", n.name)).bold(),
                         Line::from(
-                            self.derived
-                                .as_ref()
-                                .map_or_else(|| n.scope(), |d| d.candidate().path.as_str()),
+                            self.derived.as_ref().map_or_else(
+                                || portfolio_scope(n),
+                                |d| d.candidate().path.as_str(),
+                            ),
                         )
                         .fg(theme.muted),
                         Line::from(self.address.as_str()).fg(theme.highlight),

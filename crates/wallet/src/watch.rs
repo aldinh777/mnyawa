@@ -1,5 +1,6 @@
 //! Versioned, local watch-only profile. No key material or trusted endpoints.
 pub mod names;
+mod staking;
 pub mod tokens;
 use tokens::Token;
 pub mod vault;
@@ -56,6 +57,8 @@ impl LookupStatus {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Account {
+    #[serde(default, skip_serializing_if = "staking::Stake::empty")]
+    stake: staking::Stake,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tokens: Vec<Token>,
     #[serde(default)]
@@ -120,7 +123,7 @@ impl Account {
         self.price.is_some() && self.price_status.success() != Some(true)
     }
     pub fn cached(&self) -> bool {
-        self.cached_balance() || self.cached_price()
+        self.cached_balance() || self.cached_price() || self.stake_cached()
     }
     pub fn balance(&self) -> Option<(String, u64)> {
         self.balance.as_ref().map(|v| {
@@ -217,7 +220,7 @@ pub struct Target {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Scope {
-    Address(String),
+    Address(String, Option<String>),
     Token {
         owner: String,
         id: String,
@@ -230,6 +233,7 @@ enum Scope {
 }
 
 pub struct Readings {
+    stake: Option<Result<AtomicAmount>>,
     token_balance: Option<Lookup<mnyawa_chains::token::TokenBalance>>,
     balance: Option<Lookup<AtomicAmount>>,
     price: Lookup<(Quote, u64)>,
@@ -247,7 +251,7 @@ impl Account {
                     market: self.chain().market_id(),
                 }
             } else {
-                Scope::Address(self.address.clone())
+                Scope::Address(self.address.clone(), None)
             },
         }
     }
@@ -261,7 +265,11 @@ impl Target {
                     && *owner == account.address
                     && account.tokens.iter().any(|t| t.id() == id)
             }
-            Scope::Address(address) => self.slug == account.network && *address == account.address,
+            Scope::Address(address, id) => {
+                self.slug == account.network
+                    && *address == account.address
+                    && id.as_ref().is_none_or(|v| v == account.stake_id())
+            }
             Scope::Prices {
                 group,
                 wallet,
@@ -279,6 +287,7 @@ impl Target {
             let values = client.token(n, owner, id, false)?;
             return Ok(Readings {
                 balance: None,
+                stake: None,
                 token_balance: Some(values.balance),
                 price: Lookup {
                     result: values.price,
@@ -289,7 +298,13 @@ impl Target {
         }
         std::thread::scope(|scope| {
             let balance = match &self.scope {
-                Scope::Address(address) => Some(scope.spawn(|| client.balance_lookup(n, address))),
+                Scope::Address(address, id) => Some(scope.spawn(|| match id {
+                    Some(id) => {
+                        let (balance, stake) = client.portfolio_balance(n, address, id);
+                        (Some(balance), Some(stake))
+                    }
+                    None => (Some(client.balance_lookup(n, address)), None),
+                })),
                 Scope::Prices { .. } | Scope::Token { .. } => None,
             };
             let price = client.price_lookup(n);
@@ -298,11 +313,14 @@ impl Target {
                     .previous_price(n, *time, price.used_backup)
                     .map(|(q, _)| q)
             });
+            let (balance, stake) = balance
+                .map(|job| job.join().map_err(|_| "Balance lookup failed"))
+                .transpose()?
+                .unwrap_or_default();
             Ok(Readings {
+                stake,
                 token_balance: None,
-                balance: balance
-                    .map(|job| job.join().map_err(|_| "Balance lookup failed"))
-                    .transpose()?,
+                balance,
                 price,
                 previous,
             })
@@ -356,7 +374,7 @@ impl Profile {
             }
             data.version = 2;
         }
-        if !matches!(data.version, 2..=13)
+        if !matches!(data.version, 2..=15)
             || (data.version < 11 && !data.menu.group_order.is_empty())
             || (data.version < 10 && !data.menu.empty())
             || (data.version < 6 && !data.seeds.is_empty())
@@ -375,6 +393,7 @@ impl Profile {
             .unwrap_or_default()
             .as_secs();
         let valid_time = |s: &Snapshot| s.time > 0 && s.time <= now.saturating_add(300);
+        let mut unique_stakes = BTreeSet::new();
         let mut selections = BTreeSet::new();
         let mut xmr_addresses = BTreeSet::new();
         let mut xmr_wallets = BTreeSet::new();
@@ -396,6 +415,24 @@ impl Profile {
                 return Err(INVALID);
             }
             a.validate_tokens(data.version, valid_time)?;
+            if !a.stake.empty() && (data.version < 14 || !a.chain().valid_stake_id(a.stake_id())) {
+                return Err(INVALID);
+            }
+            if matches!(a.network.as_str(), "eth" | "avax" | "icp")
+                && !a.stake_id().is_empty()
+                && !unique_stakes.insert((a.chain().slug, a.stake_id().to_ascii_lowercase()))
+            {
+                return Err(INVALID);
+            }
+            if a.network == "icp" && !unique_stakes.insert(("icp", a.address.to_ascii_lowercase()))
+            {
+                return Err(INVALID);
+            }
+            if let Some(v) = &a.stake.balance
+                && (!valid_time(v) || v.value.parse::<u128>().ok().is_none_or(|u| u == 0))
+            {
+                return Err(INVALID);
+            }
             if a.selected_network {
                 let group = a.portfolio_group().ok_or(INVALID)?;
                 if data.version < 8
@@ -1008,7 +1045,7 @@ impl Profile {
             .data
             .accounts
             .iter()
-            .any(|a| a.network == n.slug && n.same_address(&a.address, &address))
+            .any(|a| a.tracks_address(n, &address))
         {
             return Err("Already watching this address on this network");
         }
@@ -1016,6 +1053,7 @@ impl Profile {
             group: group.into(),
             wallet: wallet.into(),
             origin,
+            stake: Default::default(),
             tokens: vec![],
             selected_network: false,
             network: n.slug.to_string(),
@@ -1071,6 +1109,19 @@ impl Profile {
         let first = accounts.next().ok_or("Unknown account")?;
         let mut errors = vec![];
         let mut changed = false;
+        if let Some(result) = readings.stake {
+            first.stake.status = Some(result.is_ok());
+            match result {
+                Ok(amount) => {
+                    if amount.0 != 0 || first.stake.balance.is_some() {
+                        first.stake.balance = (amount.0 != 0).then(|| Snapshot::new(amount.0));
+                        self.data.version = self.data.version.max(14);
+                        changed = true;
+                    }
+                }
+                Err(e) => errors.extend(["Staking update failed", e]),
+            }
+        }
         if let Some(balance) = readings.balance {
             match first.balance_status.record(balance) {
                 Ok(v) => {
@@ -1115,6 +1166,7 @@ impl Profile {
         self.apply(
             &a.target(),
             Readings {
+                stake: None,
                 token_balance: None,
                 balance: Some(balance(a.chain(), a.address())),
                 price: price(a.chain()),
@@ -1541,6 +1593,7 @@ mod tests {
         let i = p.import(near, "current.near".into()).unwrap();
         let target = p.accounts()[i].target();
         let readings = |previous| Readings {
+            stake: None,
             token_balance: None,
             price: primary(Ok((Quote(90_000_000_000_000), 100_000))),
             balance: Some(primary(Ok(AtomicAmount(2 * 10u128.pow(24))))),

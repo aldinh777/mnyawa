@@ -20,7 +20,7 @@ impl Live {
         self.queue(
             indices.into_iter().flat_map(|i| {
                 let a = &p.accounts()[i];
-                std::iter::once(a.target()).chain(a.token_targets())
+                std::iter::once(a.portfolio_target()).chain(a.token_targets())
             }),
             false,
         );
@@ -52,7 +52,7 @@ impl Live {
                 .any(|a| t.matches(a) && a.location() == account.location())
         });
         self.prices_only = false;
-        self.pending.push_front(account.target());
+        self.pending.push_front(account.portfolio_target());
         self.total = self.pending.len() + self.running.len();
     }
 

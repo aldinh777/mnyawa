@@ -432,6 +432,27 @@ impl Details {
                 ),
             );
         }
+        if !account.stake_id().is_empty() {
+            let (label, provider) = network.stake_link().unwrap();
+            field(label, account.stake_id());
+            field("Staking provider", provider);
+        }
+        if account.show_stake() {
+            let label = match network.slug {
+                "ada" | "dot" => "Staked · included in balance",
+                "tao" => "Staked · estimated TAO",
+                "sui" => "Staked · principal",
+                _ => "Staked",
+            };
+            if account.stake_zero() {
+                field(label, "0");
+            } else {
+                field(label, &reading(account.staked(), account.stake_cached()));
+            }
+            if account.stake_failed() {
+                field("Staking status", "Refresh failed");
+            }
+        }
         field("Providers", "");
         if network.slug == "xmr" {
             use mnyawa_wallet::watch::vault::monero::ScanStatus;
@@ -450,6 +471,9 @@ impl Details {
         }
         field("Price providers", &network.price_host());
         if !account.tokens().is_empty() {
+            if network.slug == "near" {
+                field("Token balances", network.token_providers().0);
+            }
             field("Token prices", "coins.llama.fi");
         }
         for (i, t) in account.tokens().iter().enumerate() {
@@ -460,7 +484,14 @@ impl Details {
             };
             field(&format!("{mark} · {}", t.symbol()), "");
             field("Balance", &reading(Some(t.balance()), t.cached_balance()));
-            field(if network.is_evm() { "Contract" } else { "Mint" }, t.id());
+            field(
+                if network.slug == "sol" {
+                    "Mint"
+                } else {
+                    "Contract"
+                },
+                t.id(),
+            );
             field("Decimals", &t.decimals().to_string());
             field("Unit price (USD)", &reading(t.price(), t.cached_price()));
             field(

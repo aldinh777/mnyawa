@@ -4,7 +4,7 @@ use crate::{NETWORKS, address::crc16};
 use blake2::Blake2b512;
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD};
 
-fn address(n: &Network) -> String {
+pub(super) fn address(n: &Network) -> String {
     match n.kind {
         Bitcoin | Blake | Tron | Doge | Zcash => {
             let mut b = match n.kind {

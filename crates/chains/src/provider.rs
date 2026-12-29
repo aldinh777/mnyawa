@@ -1,4 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
+mod staking;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod token;
 use super::{Kind::*, Network, address::substrate_key};
 use blake2::{Blake2b, Digest, digest::consts::U16};

@@ -109,6 +109,7 @@ impl Profile {
                 network: a.network.clone(),
                 address,
                 origin: None,
+                stake: Default::default(),
                 tokens: vec![],
                 selected_network: false,
                 balance: Some(Snapshot::new(amount.0)),

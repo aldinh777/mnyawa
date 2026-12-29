@@ -295,14 +295,17 @@ impl Profile {
         let mut accounts = Vec::new();
         for &(i, ref snapshot, status) in funded {
             let c = &import.candidates[i];
-            if self.accounts().iter().any(|a| {
-                a.network == c.network.slug && c.network.same_address(&a.address, &c.address)
-            }) {
+            if self
+                .accounts()
+                .iter()
+                .any(|a| a.tracks_address(c.network, &c.address))
+            {
                 continue;
             }
             accounts.push(Account {
                 group: group.into(),
                 wallet: wallet.into(),
+                stake: Default::default(),
                 tokens: vec![],
                 selected_network: false,
                 network: c.network.slug.into(),
@@ -805,6 +808,7 @@ mod tests {
                 _ => panic!("unexpected market"),
             };
             let readings = Readings {
+                stake: None,
                 token_balance: None,
                 balance: None,
                 price: Lookup {

@@ -156,6 +156,20 @@ impl Account {
             )
         })
         .chain(
+            std::iter::once_with(|| {
+                let holding = self
+                    .stake
+                    .balance
+                    .as_ref()
+                    .zip(self.price.as_ref())
+                    .map(|(v, p)| (v.number().into(), self.chain().decimals, Quote(p.number())));
+                (holding, self.previous.as_ref().map(|v| Quote(v.0)))
+            })
+            .take(usize::from(
+                self.show_stake() && !self.stake_zero() && !self.chain().stake_in_balance(),
+            )),
+        )
+        .chain(
             self.tokens
                 .iter()
                 .map(|t| (t.holding(), t.previous.as_ref().map(|v| Quote(v.0)))),
@@ -166,19 +180,25 @@ impl Account {
         version: u8,
         valid_time: impl Fn(&Snapshot) -> bool,
     ) -> Result<()> {
+        let near = self.network == "near";
+        let bits = match self.network.as_str() {
+            "near" => 128,
+            "sol" => 64,
+            _ => 256,
+        };
         let mut ids = BTreeSet::new();
         for t in &self.tokens {
             let raw = &t.balance.value;
             if version < 13
+                || (near && version < 15)
                 || self.chain().token_id(&t.id).as_deref() != Ok(t.id.as_str())
                 || !ids.insert(&t.id)
                 || !valid_symbol(&t.symbol)
                 || !valid_time(&t.balance)
                 || raw.len() > 78
-                || !raw.parse::<BigUint>().is_ok_and(|a| {
-                    a.bits() <= if self.chain().is_evm() { 256 } else { 64 }
-                        && a.to_string() == *raw
-                })
+                || !raw
+                    .parse::<BigUint>()
+                    .is_ok_and(|a| a.bits() <= bits && a.to_string() == *raw)
                 || t.price.as_ref().is_some_and(|s| {
                     !valid_time(s)
                         || !s
@@ -229,7 +249,10 @@ impl Profile {
         let pos = a.tokens.len();
         a.tokens.push(preview.token);
         let old = self.data.version;
-        self.data.version = 13;
+        self.data.version = self
+            .data
+            .version
+            .max(if a.network == "near" { 15 } else { 13 });
         if let Err(e) = self.save() {
             self.data.version = old;
             self.data.accounts[index].tokens.pop();
@@ -329,6 +352,31 @@ mod tests {
     }
 
     #[test]
+    fn token_near_migrates_staked_account_and_preserves_u128() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("watch.json");
+        fs::write(&path,br#"{"version":14,"accounts":[{"group":"Main","wallet":"Test","network":"near","address":"fixture.near","stake":{"balance":{"value":"1","time":1}}}]}"#).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut token = preview(&p.accounts()[0], "fixture.ft.near", u128::MAX.into());
+        token.token.decimals = 24;
+        p.save_token(0, token, "TEST").unwrap();
+        drop(p);
+        let mut p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.data.version, 15);
+        let a = &p.accounts()[0];
+        assert_eq!(
+            a.tokens()[0].balance().0,
+            "340282366920938.463463374607431768211455"
+        );
+        assert!(a.preview_token("fixture.ft.near").is_err());
+        assert!(a.show_stake());
+        assert!(a.token_targets().next().unwrap().matches(a));
+        p.remove_token(0, 0).unwrap();
+        assert!(p.accounts()[0].show_stake());
+        assert!(p.accounts()[0].tokens().is_empty());
+    }
+
+    #[test]
     fn token_migration_cache_rollback_and_parent_deletion() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
@@ -393,6 +441,7 @@ mod tests {
         let target = p.accounts()[1].token_targets().next().unwrap();
         let failed = || Readings {
             balance: None,
+            stake: None,
             token_balance: Some(Lookup {
                 result: Err("offline"),
                 used_backup: true,

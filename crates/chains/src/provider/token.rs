@@ -67,7 +67,15 @@ fn abi_symbol(v: &Value) -> Option<String> {
 
 impl Network {
     pub fn supports_tokens(&self) -> bool {
-        matches!(self.kind, Kind::Evm(_) | Kind::Solana)
+        matches!(self.kind, Kind::Evm(_) | Kind::Solana | Kind::Near)
+    }
+
+    pub fn token_providers(&self) -> (&'static str, Option<&'static str>) {
+        if matches!(self.kind, Kind::Near) {
+            (crate::FASTNEAR_RPC, None)
+        } else {
+            self.balance_providers()
+        }
     }
 
     pub fn token_id(&self, id: &str) -> Result<String> {
@@ -75,7 +83,11 @@ impl Network {
             || !self.validate(id)
             || (self.is_evm() && id[2..].bytes().all(|b| b == b'0'))
         {
-            return Err("Invalid token contract or mint");
+            return Err(if matches!(self.kind, Kind::Near) {
+                "Invalid NEAR contract ID"
+            } else {
+                "Invalid token contract or mint"
+            });
         }
         Ok(if self.is_evm() {
             id.to_ascii_lowercase()
@@ -88,6 +100,7 @@ impl Network {
         let chain = match self.slug {
             "eth" => "ethereum",
             "sol" => "solana",
+            "near" => "near",
             "arb" => "arbitrum",
             "op" => "optimism",
             "pol" => "polygon",
@@ -106,7 +119,7 @@ impl Network {
         metadata: bool,
         request: &impl Fn(&str, Option<Value>) -> Result<Value>,
     ) -> Result<TokenBalance> {
-        let url = format!("https://{}", self.host);
+        let url = format!("https://{}", self.token_providers().0);
         let rpc = |method: &str, params: Value| {
             let mut v = request(
                 &url,
@@ -144,6 +157,32 @@ impl Network {
                     units,
                     decimals: d[31],
                     symbol,
+                })
+            }
+            Kind::Near => {
+                let view = |method: &str, args: Value| -> Result<Value> {
+                    let args = data_encoding::BASE64.encode(args.to_string().as_bytes());
+                    let mut v = rpc(
+                        "query",
+                        json!({"request_type":"call_function","finality":"final","account_id":id,"method_name":method,"args_base64":args}),
+                    )?;
+                    let bytes: Vec<u8> =
+                        serde_json::from_value(v["result"].take()).map_err(|_| INVALID)?;
+                    serde_json::from_slice(&bytes).map_err(|_| INVALID)
+                };
+                let info = view("ft_metadata", json!({}))?;
+                let decimals = u8::try_from(info["decimals"].as_u64().ok_or(UNSUPPORTED)?)
+                    .map_err(|_| UNSUPPORTED)?;
+                let amount = view("ft_balance_of", json!({"account_id":owner}))?;
+                let raw = amount.as_str().ok_or(INVALID)?;
+                if !raw.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err(INVALID);
+                }
+                let units = raw.parse::<u128>().map_err(|_| "Balance out of range")?;
+                Ok(TokenBalance {
+                    units: units.into(),
+                    decimals,
+                    symbol: symbol(&info["symbol"]),
                 })
             }
             Kind::Solana => {
@@ -233,8 +272,9 @@ impl Network {
                 e,
                 "Wrong network" | "Balance out of range" | "Unsupported token balance extension"
             )
-            && let Some(backup) = self.backup()
+            && let Some(host) = self.token_providers().1
         {
+            let backup = Self { host, ..*self };
             result = backup.token_balance(owner, &id, preview, &request);
             used_backup = true;
         }
@@ -305,6 +345,91 @@ mod tests {
     }
     fn rpc(result: Value) -> Value {
         json!({"jsonrpc":"2.0","id":1,"result":result})
+    }
+
+    #[test]
+    fn token_near_uses_final_views_and_exact_contract_quotes() {
+        let near = network("near");
+        let owner = "owner.near";
+        let contract = "sample.ft.near";
+        for bad in [
+            "bad/name.near",
+            "bad..near",
+            "Mixed.near",
+            "https://example.org",
+        ] {
+            assert!(
+                near.token_with(owner, bad, true, |_, _| panic!(
+                    "invalid ID reached provider"
+                ))
+                .is_err()
+            );
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let lookup = |amount: Value, decimals: Value, preview: bool| {
+            near.token_with(owner, contract, preview, |url, body| {
+                if let Some(req) = body {
+                    assert_eq!(url, "https://free.rpc.fastnear.com");
+                    assert_eq!(req["method"], "query");
+                    let p = &req["params"];
+                    assert_eq!(p["request_type"], "call_function");
+                    assert_eq!(p["finality"], "final");
+                    assert_eq!(p["account_id"], contract);
+                    let bytes = data_encoding::BASE64
+                        .decode(p["args_base64"].as_str().unwrap().as_bytes())
+                        .unwrap();
+                    let args: Value = serde_json::from_slice(&bytes).unwrap();
+                    let result = match p["method_name"].as_str().unwrap() {
+                        "ft_metadata" => {
+                            assert_eq!(args, json!({}));
+                            json!({"symbol":"TEST","decimals":decimals})
+                        }
+                        "ft_balance_of" => {
+                            assert_eq!(args, json!({"account_id":owner}));
+                            amount.clone()
+                        }
+                        _ => panic!("unexpected view method"),
+                    };
+                    return Ok(rpc(json!({"result":serde_json::to_vec(&result).unwrap()})));
+                }
+                assert!(!url.contains(owner));
+                let key = format!("near:{contract}");
+                let time = if url == format!("https://coins.llama.fi/prices/current/{key}") {
+                    now
+                } else {
+                    assert_eq!(
+                        url,
+                        format!(
+                            "https://coins.llama.fi/prices/historical/{}/{key}",
+                            now - 86400
+                        )
+                    );
+                    now - 86400
+                };
+                Ok(json!({"coins":{(key):{"price":2,"timestamp":time,"decimals":24}}}))
+            })
+        };
+        let reading = lookup(json!(u128::MAX.to_string()), json!(24), true).unwrap();
+        let b = reading.balance.result.unwrap();
+        assert_eq!(b.units, BigUint::from(u128::MAX));
+        assert_eq!(b.decimals, 24);
+        assert_eq!(b.symbol.as_deref(), Some("TEST"));
+        assert!(reading.price.is_ok() && reading.previous.is_some());
+        for bad in [
+            json!("-1"),
+            json!(1),
+            json!("1.2"),
+            json!("340282366920938463463374607431768211456"),
+        ] {
+            assert!(lookup(bad, json!(24), true).is_err());
+        }
+        assert!(lookup(json!("0"), json!(256), true).is_err());
+        let zero = lookup(json!("0"), json!(6), false).unwrap();
+        assert_eq!(zero.balance.result.unwrap().units, BigUint::default());
+        assert!(zero.price.is_err());
     }
 
     #[test]

@@ -211,6 +211,7 @@ impl Job {
             wallet: self.seed.wallet.clone(),
             network: "xmr".into(),
             address: self.address.clone(),
+            stake: Default::default(),
             tokens: vec![],
             selected_network: false,
             origin: Some(Origin {

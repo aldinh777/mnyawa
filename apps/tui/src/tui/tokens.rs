@@ -2,6 +2,14 @@ use super::{App, Key, Profile, Result};
 use mnyawa_wallet::watch::tokens::Preview;
 use std::thread::{self, JoinHandle};
 
+pub(super) fn kind(slug: &str) -> &'static str {
+    match slug {
+        "sol" => "Solana mint",
+        "near" => "NEP-141 contract",
+        _ => "ERC-20 contract",
+    }
+}
+
 #[derive(Default)]
 pub(super) struct TokenForm {
     pub input: String,
@@ -120,6 +128,45 @@ impl App {
 mod tests {
     use super::*;
     use crate::tui::{Screen, tests::render};
+
+    #[test]
+    fn token_near_group_selects_tokens_independently_of_stake_and_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = "ab".repeat(32);
+        let data = format!(
+            r#"{{"version":15,"accounts":[
+        {{"group":"Main","wallet":"Test","network":"near","address":"{owner}",
+          "stake":{{"balance":{{"value":"10250000000000000000000000","time":1}}}},
+          "tokens":[{{"id":"sample.ft.near","symbol":"DEMO","decimals":6,"balance":{{"value":"2000000","time":1}}}}]}},
+        {{"group":"Main","wallet":"Test","network":"near","address":"fixture.near"}}
+        ]}}"#
+        );
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        let screen = render(&app, &p, 50, 21);
+        assert!(screen.contains("[a] Add Token") && screen.contains("[n] Names"));
+        let screen = render(&app, &p, 90, 32);
+        let cells = screen.chars().collect::<Vec<_>>();
+        let stake = cells.iter().position(|&c| c == '├').unwrap();
+        let token = cells.iter().position(|&c| c == '└').unwrap();
+        assert_eq!(stake % 90, token % 90);
+        assert!(screen.find("Staked").unwrap() < screen.find("DEMO").unwrap());
+        app.key(Key::Char('a'), &mut p);
+        let form = render(&app, &p, 50, 21);
+        assert!(form.contains("NEP-141 contract ID") && form.contains("free.rpc.fastnear.com"));
+        app.input("sample.ft.near");
+        app.key(Key::Enter, &mut p);
+        assert!(app.message.contains("already saved"));
+        app.key(Key::Esc, &mut p);
+        app.key(Key::Down, &mut p);
+        assert_eq!((app.account, app.token), (0, Some(0)));
+        let token = render(&app, &p, 90, 32);
+        assert!(token.contains("sample.ft.near") && token.contains("free.rpc.fastnear.com"));
+        app.key(Key::Right, &mut p);
+        assert_eq!((app.account, app.token), (1, None));
+        assert!(p.accounts()[1].preview_token("sample.ft.near").is_ok());
+    }
 
     #[test]
     fn token_solana_mint_and_zero_fit_at_minimum_width() {

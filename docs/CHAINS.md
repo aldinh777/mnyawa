@@ -12,14 +12,47 @@ The [network registry](../crates/chains/src/lib.rs) records the provider, asset,
 
 - [Monero](https://www.getmonero.org/resources/user-guides/view_only.html) requires additional private information for a view-only wallet. Never enter it here. [Zcash](https://zecblock.com/docs) supports transparent t-addresses only.
 - Bitcoin and [Bitcoin Blake2b](https://bitcoin-blake.github.io/awesome-bitcoin-blake/) share address formats. Choose the correct network. XBT uses [Kilombino](https://mempool.kilombino.com/docs/api/rest) then [mempool.guide](https://mempool.guide/docs/api/rest) for balances. USD quotes use [xbt.live](https://xbt.live/developers/) then Kilombino. The terminal compares the current quote with the closest USD point from the same provider 24 hours earlier, within 30 minutes. For xbt.live it uses the wallet feed and the price series in milliseconds. Offline fixtures check the series identity, currency, time window and fallback. BTC uses [Cake Wallet](https://mempool.cakewallet.com/docs/api/rest) then [Emzy](https://mempool.emzy.de/docs/api/rest) for balances. BTC and Bitcoin Blake2b never share price or balance providers.
-- NEAR uses [FastNEAR](https://github.com/fastnear/fastnear-api-server-rs) at `api.fastnear.com/v1/account/{account_id}/full`. Both clients check the returned account ID and use only `state.balance` in yoctoNEAR. Locked amounts, tokens and staking data are ignored. A failed lookup falls back to the finalized `view_account` query on `free.rpc.fastnear.com`. Offline tests cover confirmed zero, large amounts, missing state, account mismatch and fallback.
-- Hyperliquid covers spot HYPE. HyperEVM covers native HYPE. DOT uses Asset Hub free balance, TAO uses free balance and NEAR uses the liquid account amount. Staking positions are outside this view.
+- NEAR uses [FastNEAR](https://github.com/fastnear/fastnear-api-server-rs) at `api.fastnear.com/v1/account/{account_id}/full`. Both clients check the returned account ID and use only `state.balance` in yoctoNEAR. This liquid balance excludes locked amounts, tokens and staking positions. A failed lookup falls back to the finalized `view_account` query on `free.rpc.fastnear.com`. Offline tests cover confirmed zero, large amounts, missing state, account mismatch and fallback.
+- Hyperliquid covers spot HYPE. HyperEVM covers native HYPE. DOT uses Asset Hub free balance, TAO uses free balance and NEAR uses the liquid account amount. The interactive terminal shows staking separately.
 - Cardano accepts one mainnet base or enterprise payment address. ICP accepts a ledger account ID, XRP a classic address and TON a friendly mainnet address. Stellar accepts G accounts. Sui and Starknet accept full-length hexadecimal addresses.
 - The original list below preserves the requested labels. The terminal uses OKB for [X Layer](https://www.okx.com/web3/explorer/xlayer), BNB Smart Chain for BNB, Avalanche C-Chain for AVAX, Arbitrum One for Arbitrum and Polygon PoS for POL.
 
+## Terminal native staking
+
+The [read-only adapters](../crates/chains/src/provider/staking.rs) have [synthetic response tests](../crates/chains/src/provider/staking/tests.rs). Live staking compatibility remains unverified. No browser, unattended discovery, history or signing support is implied.
+
+| Automatic during interactive wallet refresh | Amount shown |
+| --- | --- |
+| Near Protocol | Sum of `get_account_staked_balance` across [FastNEAR pools](https://docs.fastnear.com/api/v1/account-full). The existing FastNEAR RPC receives the public account and pool IDs even when the liquid balance succeeds. |
+| Solana | Delegations with the saved withdraw authority and no deactivation epoch. Includes activating stake. Excludes rent. Public RPCs may restrict filtered program queries. |
+| Sui | Principal of owned [StakedSui objects](https://docs.sui.io/operators/exchange-integration), including pending deposits. Excludes rewards. |
+| Hyperliquid | HyperCore delegated HYPE, separate from spot and HyperEVM. |
+| TRON | Own frozen TRX including resources delegated to others. |
+| Injective | Bonded INJ delegation balances. |
+| Cardano | Current ADA at the saved payment address when its stake credential is delegated. Already included in native balance. |
+| Polkadot | Active self-controlled direct ledger on Asset Hub. Already included in free balance. Excludes nomination pools. |
+| Bittensor | Root TAO plus subnet alpha at current on-chain spot prices. This estimate excludes trade impact. |
+| BNB Smart Chain | [StakeHub validator credits](https://docs.bnbchain.org/bnb-smart-chain/staking/developer-guide/) valued with getPooledBNB via Multicall3. |
+| Monad | Active stake from the [staking precompile](https://monad.docsbot.app/reference/staking/api). |
+
+Incomplete responses fail the staking refresh. Limits include 16 NEAR pools, 16 Monad delegations, 16 Bittensor networks, 50 Sui objects, 100 Injective delegations and 512 BNB validators. A failed staking query leaves any saved reading marked as cached.
+
+| One confirmed link per account | Scope |
+| --- | --- |
+| Ethereum | Validator index at ethereum-beacon-api.publicnode.com. Active validator balance only when execution withdrawal credentials match the saved address. |
+| Avalanche | P-Chain address at api.avax.network using [platform.getStake](https://build.avax.network/docs/rpcs/p-chain/staking/platform_getStake). |
+| Polygon | Ethereum ValidatorShare contract at ethereum-rpc.publicnode.com. |
+| Starknet | STRK pool contract with v1 member and parameter views. |
+| TON | Standard [nominator pool](https://github.com/ton-blockchain/nominator-pool) active amount for a basechain account. |
+| Internet Computer | Ledger balance of a manually identified neuron staking account. No neuron status or ownership verification. |
+
+Verify each link independently. A linked contract can report misleading amounts. Avoid tracking the same stake as another account or token.
+
 ## Terminal token balances
 
-The [token adapter](../crates/chains/src/provider/token.rs) supports manually entered [ERC-20](https://eips.ethereum.org/EIPS/eip-20) contracts on registered EVM networks and [Solana mints](https://solana.com/docs/tokens). Hyperliquid spot is separate from HyperEVM. The EVM adapter verifies the chain ID and reads decimals, balance and optional symbol with `eth_call`. The Solana adapter checks the initialized mint and program, then sums raw amounts from [getTokenAccountsByOwner](https://solana.com/docs/rpc/http/gettokenaccountsbyowner) filtered by mint at finalized commitment. Both the original Token Program and Token-2022 support ordinary balances. Scaled, interest-bearing and confidential balance extensions are unsupported.
+The [token adapter](../crates/chains/src/provider/token.rs) supports manually entered [ERC-20](https://eips.ethereum.org/EIPS/eip-20) contracts on registered EVM networks, [NEP-141 contracts](https://docs.near.org/primitives/ft/ft) on Near Protocol and [Solana mints](https://solana.com/docs/tokens). Hyperliquid spot is separate from HyperEVM. The EVM adapter verifies the chain ID and reads decimals, balance and optional symbol with `eth_call`. The Solana adapter checks the initialized mint and program, then sums raw amounts from [getTokenAccountsByOwner](https://solana.com/docs/rpc/http/gettokenaccountsbyowner) filtered by mint at finalized commitment. Both the original Token Program and Token-2022 support ordinary balances. Scaled, interest-bearing and confidential balance extensions are unsupported.
+
+NEAR uses finalized `ft_metadata` and `ft_balance_of` calls at `free.rpc.fastnear.com`. This provider receives the selected contract ID and public owner ID. The wallet reads the raw unsigned 128-bit amount and contract decimals on every refresh. No token discovery runs. Offline fixtures cover malformed IDs, maximum balances, decimal mismatches and owner privacy in price requests.
 
 Token quotes use only DefiLlama by chain and contract or mint, never by ticker. A missing market leaves the balance visible. Symbols come from the contract, Token-2022 metadata, the matching price entry or a local label. No external metadata URLs are opened. Offline fixtures exercise chain mismatch, full-width amounts, symbol parsing, quote identity, both Solana programs, duplicate accounts, zero balances and mint mismatch. Live coverage remains unverified.
 

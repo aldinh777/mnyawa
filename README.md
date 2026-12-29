@@ -90,7 +90,8 @@ The terminal saves the two menu orders independently and reopens the last active
 | --- | --- |
 | **↑ / ↓** | Select each network, address or token row in order |
 | **Enter** | Open account details and the address QR code. **w** toggles double-width QR, **b** changes the border, **c** copies the account address, **Tab** switches views and **Esc** returns |
-| **a** | Add a token on the selected EVM network or Solana account |
+| **s** | Link or remove a staking ID where supported. Opens the scan monitor during a Monero scan |
+| **a** | Add a token on the selected EVM, Solana or Near Protocol account |
 | **← / →** | Switch networks under **[EVM Accounts]** or addresses under **[Near Accounts]** |
 | **i** | Add an account to the current wallet |
 | **r / R** | Refresh balances and prices in the current wallet. XMR refreshes price only |
@@ -100,7 +101,9 @@ The terminal saves the two menu orders independently and reopens the last active
 
 The [account details](docs/FLOWS.md#terminal-account-details) QR code and clipboard contain the public address only. On a token row, both use the owner’s address. Verify the network and any required memo separately.
 
-To [track a token](docs/FLOWS.md#terminal-tokens), select its network, press **a**, paste the ERC-20 contract address or Solana mint and press **Enter**. Verify the address, balance and symbol before pressing **y**. The token appears beneath its network. Removing a token leaves the account intact.
+[Native staking](docs/FLOWS.md#native-staking-in-the-interactive-terminal) appears beneath its network. The interactive terminal checks existing balance providers automatically and asks before using a linked provider. **Included** means the parent already counts those funds.
+
+To [track a token](docs/FLOWS.md#terminal-tokens), select its network, press **a**, paste the ERC-20 address, Solana mint or NEAR contract ID (such as `wrap.near`) and press **Enter**. Verify the address, balance and symbol before pressing **y**. The token appears beneath its network. Removing a token leaves the account intact.
 
 A single network or NEAR address appears as a plain row. The terminal remembers the selected member of each group across restarts. Deleting a shared EVM address removes all its listed networks in that wallet. Deleting a NEAR address removes only that address.
 

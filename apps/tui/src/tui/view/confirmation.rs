@@ -24,13 +24,11 @@ pub(super) fn token(
     let width = usize::from((area.width - 4).min(64));
     let network = account.chain();
     let symbol = form.label.as_deref().unwrap_or(token.symbol());
-    let (kind, warning) = if network.is_evm() {
-        (
-            "ERC-20 contract",
-            "Verify the contract. Symbols can be copied.",
-        )
+    let kind = crate::tui::tokens::kind(network.slug);
+    let warning = if network.slug == "sol" {
+        "Verify the mint. Symbols can be copied."
     } else {
-        ("Solana mint", "Verify the mint. Symbols can be copied.")
+        "Verify the contract. Symbols can be copied."
     };
     let heading = heading("Review token", network.name, width, theme);
     let mut balance = vec![
@@ -78,18 +76,18 @@ pub(super) fn token(
             }
         }
     }
-    let contract = vec![
-        pair(
-            Line::from(kind.fg(theme.accent).bold()),
-            Line::from(format!("{} decimals", token.decimals()).fg(theme.muted)),
-            width,
-        ),
-        Line::from(token.id()).bold(),
-    ];
-    let owner = vec![
-        Line::from("Your account").fg(theme.muted),
-        Line::from(account.address()),
-    ];
+    let mut contract = vec![pair(
+        Line::from(kind.fg(theme.accent).bold()),
+        Line::from(format!("{} decimals", token.decimals()).fg(theme.muted)),
+        width,
+    )];
+    for part in token.id().as_bytes().chunks(width) {
+        contract.push(Line::from(String::from_utf8_lossy(part)).bold());
+    }
+    let mut owner = vec![Line::from("Your account").fg(theme.muted)];
+    for part in account.address().as_bytes().chunks(width) {
+        owner.push(Line::from(String::from_utf8_lossy(part)));
+    }
     let mut confirm = vec![Line::from(warning).fg(theme.highlight)];
     if symbol.is_empty() {
         let input = &form.input[form.input.len().saturating_sub(17)..];
@@ -257,13 +255,18 @@ mod tests {
         let id = format!("0x{}", "cd".repeat(20));
         let sol = "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx";
         let mint = "JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG";
+        let near_owner = "ab".repeat(32);
+        let near_token = format!("{}.near", "z".repeat(59));
         let data = format!(
-            r#"{{"version":13,"accounts":[
+            r#"{{"version":15,"accounts":[
             {{"group":"Main","wallet":"Test","network":"bsc","address":"{owner}","tokens":[
                 {{"id":"{id}","symbol":"PEPE","decimals":18,"balance":{{"value":"757445139670741054305175","time":1}},"price":{{"value":"3740000","time":1}}}}
             ]}},
             {{"group":"Main","wallet":"Test","network":"sol","address":"{sol}","tokens":[
                 {{"id":"{mint}","symbol":"TEST","decimals":9,"balance":{{"value":"0","time":1}}}}
+            ]}},
+            {{"group":"Main","wallet":"Test","network":"near","address":"{near_owner}","tokens":[
+                {{"id":"{near_token}","symbol":"DEMO","decimals":24,"balance":{{"value":"1","time":1}}}}
             ]}}
         ]}}"#
         );
@@ -304,6 +307,10 @@ mod tests {
             ] {
                 assert!(text.contains(label), "missing {label} at {w}");
             }
+            let near = render(2, &TokenForm::default());
+            assert!(near.contains("NEP-141 contract") && near.contains("[y] Save token"));
+            let compact = near.split_whitespace().collect::<String>();
+            assert!(compact.contains(&near_owner) && compact.contains(&near_token));
             let solana = render(1, &TokenForm::default());
             for label in [
                 "Solana mint",
