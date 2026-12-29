@@ -1,11 +1,22 @@
-export const themes = [
-  { id: 'ember', name: 'Mnyala', description: 'Orange, mango, banana' },
-  { id: 'lagoon', name: 'Lagoon', description: 'Deep teal & mint' },
-  { id: 'midnight', name: 'Midnight', description: 'Lilac & ice blue' },
-  { id: 'paper', name: 'Paper', description: 'Warm light' },
-];
+import themes from '../../../brand/themes.json' with { type: 'json' };
+
+export { themes };
+
+const previous = new Map([
+  ['dark', 'mnyala:dark'],
+  ['ember', 'mnyala:dark'],
+  ['light', 'mnyala:light'],
+  ['paper', 'mnyala:light'],
+  ['lagoon', 'hyperliquid:dark'],
+  ['midnight', 'phantom:dark'],
+]);
 
 export function savedTheme(value) {
-  if (value === 'dark') return 'ember';
-  return themes.some((theme) => theme.id === value) ? value : 'paper';
+  const key = previous.get(value) ?? value;
+  for (const { id } of themes) {
+    for (const mode of ['dark', 'light']) {
+      if (key === id + ':' + mode) return { id, mode };
+    }
+  }
+  return { id: 'mnyala', mode: 'dark' };
 }

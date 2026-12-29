@@ -51,6 +51,7 @@ browser: browser-build
 
 # Exercise both WASM modules and onboarding with offline fixtures
 browser-check: browser-build
+    node scripts/brand-themes.mjs --check
     node apps/browser/test.mjs
     node apps/browser/seed-test.mjs
     cd apps/browser && bun render-test.ts

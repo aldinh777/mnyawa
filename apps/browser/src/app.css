@@ -8,7 +8,7 @@ p {
   margin: 0;
 }
 body {
-  background: var(--mnyala-cream);
+  background: var(--mnyala-dark-chocolate);
   font: 16px/1.55 var(--mnyala-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -62,7 +62,7 @@ aside {
   overflow: hidden;
   background:
     radial-gradient(ellipse 70% 51% at 48% 45%, var(--glow), transparent 94%), var(--panel);
-  color: var(--mnyala-white);
+  color: var(--panel-text);
   display: grid;
   grid-template-rows: auto 1fr auto;
   padding: clamp(32px, 5vh, 60px) 12% clamp(56px, 10vh, 135px);
@@ -70,7 +70,7 @@ aside {
 .wordmark {
   width: 194px;
   height: 50px;
-  background: url('@full-name-dark@') left center/contain no-repeat;
+  background: var(--full-name) left center/contain no-repeat;
 }
 .contours {
   position: absolute;
@@ -81,6 +81,12 @@ aside {
   z-index: -1;
 }
 .art {
+  --leather-shade: color-mix(in srgb, var(--flame-base) 66%, black);
+  --leather-edge: color-mix(in srgb, var(--flame-base) 44%, black);
+  --glint: color-mix(in srgb, var(--flame-tip) 62%, white);
+  --card-ink: light-dark(var(--ink), var(--bg));
+  --card-sheen: color-mix(in srgb, var(--card-ink) 68%, var(--glint));
+  --card-rim: color-mix(in srgb, var(--card-ink) 45%, var(--flame-tip));
   width: 124%;
   max-height: 52vh;
   align-self: center;
@@ -119,10 +125,6 @@ header {
 }
 header .wordmark {
   display: none;
-  background-image: url('@full-name-light@');
-}
-.dark header .wordmark {
-  background-image: url('@full-name-dark@');
 }
 .tools {
   gap: 6px;
@@ -677,7 +679,7 @@ dialog form .primary {
 }
 .selectors {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  border-top: 1px solid #fff3;
+  border-top: 1px solid var(--rule);
   align-items: end;
   margin-top: 22px;
   padding-top: 17px;
@@ -690,8 +692,8 @@ dialog form .primary {
 .selectors select {
   font: 600 16px var(--mnyala-sans);
   color: var(--panel-text);
-  background: #ffffff12;
-  border-color: #fff8;
+  background: var(--field);
+  border-color: var(--muted);
   cursor: pointer;
 }
 .selectors option {
@@ -786,6 +788,34 @@ button svg {
 .rename {
   gap: 6px;
 }
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-new(root) {
+    animation: theme-reveal 1.3s cubic-bezier(0.33, 0, 0.2, 1) both;
+  }
+}
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0 at var(--theme-origin));
+  }
+  to {
+    clip-path: circle(var(--theme-radius) at var(--theme-origin));
+  }
+}
+:root:active-view-transition button {
+  transition: none;
+}
+.theme-picker {
+  position: relative;
+}
 .theme-button {
   color: var(--accent);
   background: var(--soft);
@@ -795,25 +825,66 @@ button svg {
   font-size: 14px;
   min-height: 40px;
 }
-.theme-button:hover {
+.theme-button:hover,
+.theme-button[aria-expanded="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+.theme-button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.theme-options:not([hidden]) {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(308px, 88vw);
+  max-height: min(452px, 100dvh - 120px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: 0 12px 36px #0003;
+  overflow: hidden;
+}
+.theme-modes {
+  display: flex;
+  padding: 3px;
+  margin-inline: 4px;
+  font-size: 14px;
+  background: var(--soft);
+  border-radius: 14px;
+}
+.theme-modes button {
+  flex: 1;
+  min-height: 40px;
+  border-radius: 10px;
+}
+.theme-modes [aria-pressed="true"] {
+  background: var(--highlight);
+  color: var(--bg);
+}
 .themes {
-  margin-top: 18px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  overflow-y: auto;
+  padding: 5px;
+  gap: 5px;
+  scroll-padding-block: 5px;
 }
 .themes label {
   margin: 0;
   display: grid;
-  align-content: start;
-  gap: 3px;
-  padding: 15px;
+  grid-template-columns: auto 1fr 18px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  line-height: 1.4;
   background: var(--bg);
   color: var(--ink);
   border: 1px solid var(--rule);
-  border-radius: 15px;
+  border-radius: 12px;
   cursor: pointer;
   position: relative;
 }
@@ -824,37 +895,45 @@ button svg {
   border-color: var(--action);
 }
 .themes label:has(:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 .themes input {
   position: absolute;
+  inset: 0;
   opacity: 0;
-  width: 1px;
-  height: 1px;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
 }
 .themes svg {
   color: var(--accent);
 }
 .sample {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
 }
 .sample i {
   height: 18px;
   width: 18px;
+  border: 1px solid var(--bg);
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--accent);
 }
 .sample i:nth-child(2) {
-  background: var(--action);
-}
-.sample i:last-child {
+  margin-inline: -5px;
   background: var(--highlight);
 }
+.sample i:last-child {
+  background: var(--token);
+}
 @media (max-width: 700px) {
+  .tools {
+    position: relative;
+  }
+  .theme-picker {
+    position: static;
+  }
   .theme-button {
     width: 40px;
     padding: 0;
@@ -862,9 +941,6 @@ button svg {
   .theme-button span,
   .theme-button svg:last-child {
     display: none;
-  }
-  .themes label {
-    padding: 11px;
   }
   .themes small {
     font-size: 12px;

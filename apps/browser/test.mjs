@@ -256,15 +256,27 @@ test('full amounts contribute before rounding and exact zero differs from missin
   assert.equal(p.rows[3].value, null);
 });
 
-test('theme preferences preserve light and dark choices and reject unknown names', () => {
+test('all theme pairs are bundled and keep their mode', () => {
   for (const { id } of themes) {
-    assert.equal(savedTheme(id), id);
+    for (const mode of ['dark', 'light']) {
+      assert.deepEqual(savedTheme(id + ':' + mode), { id, mode });
+      const file = new URL(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, import.meta.url);
+      const selector = `[data-theme="${id}"][data-mode="${mode}"]`;
+      assert.ok(html.includes(`${selector}{--full-name:url("data:image/svg+xml;base64,${readFileSync(file, 'base64')}")`));
+    }
     assert.ok(html.includes('[data-theme="' + id + '"]'));
   }
-  assert.equal(savedTheme('light'), 'paper');
-  assert.equal(savedTheme('dark'), 'ember');
-  assert.equal(savedTheme(null), 'paper');
-  assert.equal(savedTheme('unknown'), 'paper');
+});
+
+test('legacy themes keep brightness and invalid preferences use Mnyala Dark', () => {
+  for (const key of ['light', 'paper']) {
+    assert.deepEqual(savedTheme(key), { id: 'mnyala', mode: 'light' });
+  }
+  assert.deepEqual(savedTheme('lagoon'), { id: 'hyperliquid', mode: 'dark' });
+  assert.deepEqual(savedTheme('midnight'), { id: 'phantom', mode: 'dark' });
+  for (const key of ['dark', 'ember', null, 'unknown', 'okx:invalid', 'unknown:light']) {
+    assert.deepEqual(savedTheme(key), { id: 'mnyala', mode: 'dark' });
+  }
 });
 
 test('all interface icons are bundled locally without the catalog artwork', () => {

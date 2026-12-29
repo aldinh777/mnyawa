@@ -1,0 +1,68 @@
+[
+  {
+    "id": "mnyala",
+    "name": "Mnyala",
+    "dark": "Orange, mango, banana",
+    "light": "Orange and banana gold"
+  },
+  {
+    "id": "monero",
+    "name": "Monero",
+    "dark": "Orange on graphite",
+    "light": "Rust on silver"
+  },
+  {
+    "id": "binance",
+    "name": "Binance",
+    "dark": "Gold on carbon",
+    "light": "Bronze on ivory"
+  },
+  {
+    "id": "jupiter",
+    "name": "Jupiter",
+    "dark": "Lime on slate",
+    "light": "Olive on pale lime"
+  },
+  {
+    "id": "near",
+    "name": "Near",
+    "dark": "Mint on ink",
+    "light": "Ink on mint"
+  },
+  {
+    "id": "hyperliquid",
+    "name": "Hyperliquid",
+    "dark": "Seafoam on deep teal",
+    "light": "Teal on sea glass"
+  },
+  {
+    "id": "gem-wallet",
+    "name": "Gem Wallet",
+    "dark": "Ice blue on midnight",
+    "light": "Sapphire on snow"
+  },
+  {
+    "id": "meteor-wallet",
+    "name": "Meteor Wallet",
+    "dark": "Periwinkle on indigo",
+    "light": "Indigo on mist"
+  },
+  {
+    "id": "phantom",
+    "name": "Phantom",
+    "dark": "Lavender on plum",
+    "light": "Violet on lilac"
+  },
+  {
+    "id": "uniswap",
+    "name": "Uniswap",
+    "dark": "Hot pink on graphite",
+    "light": "Raspberry on blush"
+  },
+  {
+    "id": "okx",
+    "name": "OKX",
+    "dark": "White on black",
+    "light": "Black on white"
+  }
+]

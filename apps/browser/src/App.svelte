@@ -50,8 +50,9 @@
     storageError = $state(''),
     notice = $state(''),
     quote = $state('');
-  let theme = $state('paper'),
-    themeDialog,
+  let theme = $state(savedTheme(null)),
+    themePicker = $state(),
+    themeOpen = $state(false),
     themeWarning = $state('');
   let online = $state(true),
     clock = $state(Date.now());
@@ -266,22 +267,77 @@
       busy = false;
     }
   }
-  function chooseTheme() {
-    themeDialog.showModal();
-    themeDialog.querySelector('input:checked')?.focus();
+  async function toggleThemePicker() {
+    themeTransition?.skipTransition();
+    themeOpen = !themeOpen;
+    if (themeOpen) {
+      await tick();
+      themePicker?.querySelector('input:checked')?.focus();
+    }
   }
-  function applyTheme(id) {
-    theme = id;
+  function closeThemePicker() {
+    themeTransition?.skipTransition();
+    themeOpen = false;
+    themePicker?.querySelector('button')?.focus();
+  }
+  function dismissThemePicker(event) {
+    if (!themePicker?.contains(event.target)) {
+      themeTransition?.skipTransition();
+      themeOpen = false;
+    }
+  }
+  let pendingTheme, themeTransition;
+  function applyTheme(change) {
+    const current = pendingTheme ?? theme;
+    const next = { ...current, ...change };
+    if (current.id === next.id && current.mode === next.mode) return;
     try {
-      localStorage.setItem('mnyawa-theme', theme);
+      localStorage.setItem('mnyawa-theme', next.id + ':' + next.mode);
       themeWarning = '';
     } catch {
       themeWarning = 'Theme applied for this tab only. Browser preferences could not be saved.';
     }
+
+    // A skipped transition still runs its update callback. Only paint the latest choice.
+    pendingTheme = next;
+    const update = () => {
+      if (pendingTheme !== next) return;
+      pendingTheme = undefined;
+      theme = next;
+      return tick();
+    };
+    const button = themePicker?.querySelector('.theme-button');
+    if (!button || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      update();
+      return;
+    }
+    const { left, top, width, height } = button.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const style = document.documentElement.style;
+    style.setProperty('--theme-origin', `${x}px ${y}px`);
+    style.setProperty('--theme-radius', `${Math.ceil(radius)}px`);
+    const transition = document.startViewTransition(update);
+    themeTransition = transition;
+    transition.ready.catch(() => {}); // Rapid selections can interrupt the capture.
+    transition.finished.then(() => {
+      if (themeTransition !== transition) return;
+      themeTransition = undefined;
+      style.removeProperty('--theme-origin');
+      style.removeProperty('--theme-radius');
+    });
   }
   let shortcuts = $state(true);
   function shortcut(event) {
     if (stage === 'seed') return;
+    if (themeOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeThemePicker();
+      }
+      return;
+    }
     if (
       busy ||
       event.defaultPrevented ||
@@ -310,7 +366,7 @@
     if (!shortcuts || event.target.closest('select')) return;
     if (event.key === 't') {
       event.preventDefault();
-      chooseTheme();
+      toggleThemePicker();
       return;
     }
     if (stage !== 'list') return;
@@ -584,7 +640,7 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcut} />
+<svelte:window onkeydown={shortcut} onpointerdown={dismissThemePicker} onfocusin={dismissThemePicker} />
 
 {#snippet coin(n)}
   <span class="coin" style:background={colors[n.slug] || '#363439'} aria-hidden="true">
@@ -602,8 +658,9 @@
 
 <div
   class="shell"
-  data-theme={theme}
-  class:dark={theme !== 'paper'}
+  data-theme={theme.id}
+  data-mode={theme.mode}
+  class:dark={theme.mode === 'dark'}
   class:overview={stage === 'list'}
   class:workspace={stage !== 'list' && stage !== 'welcome'}
 >
@@ -647,19 +704,61 @@
                 : 'Test build'
               : 'Watch only'}</span
           >
-          <button
-            class="theme-button"
-            aria-label="Choose theme"
-            aria-haspopup="dialog"
-            aria-keyshortcuts={shortcuts ? 't' : undefined}
-            title="Choose theme (T)"
-            onclick={chooseTheme}
-          >
-            <Icon name="palette" /><span>{themes.find((t) => t.id === theme).name}</span><Icon
-              name="down"
-              size={15}
-            />
-          </button>
+          <div class="theme-picker" bind:this={themePicker}>
+            <button
+              class="theme-button"
+              aria-label="Choose theme"
+              aria-expanded={themeOpen}
+              aria-controls="theme-options"
+              aria-keyshortcuts={shortcuts ? 't' : undefined}
+              title="Choose theme (T)"
+              onclick={toggleThemePicker}
+            >
+              <Icon name="palette" /><span>{themes.find((t) => t.id === theme.id).name}</span><Icon
+                name="down"
+                size={15}
+              />
+            </button>
+            <div id="theme-options" class="theme-options" hidden={!themeOpen}>
+              <div class="theme-modes" role="group" aria-label="Color mode">
+                {#each ['dark', 'light'] as mode}
+                  <button aria-pressed={theme.mode === mode} onclick={() => applyTheme({ mode })}>
+                    <Icon name={mode === 'dark' ? 'moon' : 'sun'} />
+                    {mode === 'dark' ? 'Dark' : 'Light'}
+                  </button>
+                {/each}
+              </div>
+              <div class="themes" role="radiogroup" aria-label="Theme">
+                {#each themes as option}
+                  <label data-theme={option.id} class:chosen={theme.id === option.id}>
+                    <input
+                      type="radio"
+                      name="appearance"
+                      value={option.id}
+                      checked={theme.id === option.id}
+                      onchange={() => applyTheme({ id: option.id })}
+                      onclick={(event) => {
+                        if (event.detail > 0) closeThemePicker();
+                      }}
+                      onkeydown={(event) => {
+                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                          event.preventDefault();
+                          applyTheme({ mode: event.key === 'ArrowLeft' ? 'dark' : 'light' });
+                        }
+                        if (event.key === 'Enter') closeThemePicker();
+                      }}
+                      aria-label={option.name}
+                    />
+                    <span class="sample" aria-hidden="true">
+                      <i></i><i></i><i></i>
+                    </span>
+                    <span>{option.name}<small>{option[theme.mode]}</small></span>
+                    {#if theme.id === option.id}<Icon name="check" size={17} />{/if}
+                  </label>
+                {/each}
+              </div>
+            </div>
+          </div>
           <button class="icon" disabled={busy} aria-label="Help" onclick={() => help.showModal()}>
             <Icon name="help" />
           </button>
@@ -1183,41 +1282,6 @@
       <Icon name="shield" size={16} /> Saved only in this browser. Clearing site data removes your portfolio.
     </footer>
   </main>
-  <dialog class="appearance" bind:this={themeDialog} aria-labelledby="theme-heading">
-    <div class="row heading">
-      <h2 id="theme-heading">Choose theme</h2>
-      <button class="icon" aria-label="Close theme picker" onclick={() => themeDialog.close()}
-        ><Icon name="close" /></button
-      >
-    </div>
-    <div class="themes">
-      {#each themes as option}
-        <label data-theme={option.id} class:chosen={theme === option.id}>
-          <input
-            type="radio"
-            name="appearance"
-            value={option.id}
-            checked={theme === option.id}
-            onchange={() => applyTheme(option.id)}
-            onclick={(event) => {
-              if (event.detail > 0) themeDialog.close();
-            }}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') themeDialog.close();
-            }}
-            aria-label={option.name}
-          />
-          <span class="sample" aria-hidden="true">
-            <i></i><i></i><i></i>
-          </span>
-          <span class="row heading"
-            >{option.name}{#if theme === option.id}<Icon name="check" size={17} />{/if}</span
-          >
-          <small>{option.description}</small>
-        </label>
-      {/each}
-    </div>
-  </dialog>
   <dialog
     bind:this={renameDialog}
     aria-labelledby="manage-heading"

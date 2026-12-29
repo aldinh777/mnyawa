@@ -37,7 +37,7 @@ Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a
 
 **Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. See **Refresh providers** for destinations. Press **r** to refresh the wallet or refresh one row. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
-Use the palette button or press **t** outside a form field to choose **Mnyala**, **Lagoon**, **Midnight** or **Paper**. Clicking a theme or using the arrow keys applies and saves it immediately.
+Click the palette button or press **t** outside a form field to open the [theme dropdown](brand/Themes.svg). Choose **Dark** or **Light**, then click a theme. With the list focused, **↑/↓** changes themes and **←/→** selects dark or light mode. Changes save immediately and spread outward from the palette button. With reduced motion enabled, the colors switch instantly. Press **Esc** or click outside to close the dropdown.
 
 Public portfolio data is unencrypted. Seed vaults are encrypted. Browser and terminal profiles are separate. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
 

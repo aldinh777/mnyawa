@@ -40,7 +40,19 @@ Use Adwaita Sans or the system sans-serif for interface text, bold for headlines
 
 ## Interface themes and icons
 
-[Browser theme colors](themes.css) define the surfaces, text, controls and highlights for Mnyala, Lagoon, Midnight and Paper. Keep the flame in its original colors. Choose the wordmark for the surface behind it, including dark panels in light themes.
+Mnyala Dark is the default. The browser and terminal share the same theme order, names and paired modes. Switching modes keeps the selected palette. Use the original Orange, Mango and Banana flame for the primary identity. In themed layouts, match the full-name logo to the active palette and background.
+
+![Dark and light versions of each Mnyala Wallet theme](Themes.svg)
+
+Each row shows the app icon, name and description on the theme canvas. The five swatches show accent, selection, token, gain and loss colors in that order. Use the selected variants for amounts on a selection background. Keep the sign on gains and losses so color is never the only cue.
+
+The [original app icon](svg/app-icon.svg) remains the default. Each theme also has a rounded SVG and a 1024 × 1024 PNG in `brand/icons/`, named by theme ID and mode. For example, use [Meteor Wallet Dark](icons/meteor-wallet-dark.svg) or [Meteor Wallet Light](icons/meteor-wallet-light.png). These are optional exports. Changing the browser theme recolors the [wallet illustration](../apps/browser/src/Artwork.svelte) while the installed icon stays the same.
+
+The [full-name preview](Wordmarks.svg) shows both modes of every theme. The transparent SVG and 1800 × 460 PNG files in `brand/wordmarks/` use the same flame gradient as the matching icon and the theme’s primary text color for the lettering. For example, use [Uniswap Dark](wordmarks/full-name-uniswap-dark.svg) on a dark surface and [Uniswap Light](wordmarks/full-name-uniswap-light.png) on a light one. The browser switches full-name logos automatically. Compact layouts retain the standard signature.
+
+The [terminal palettes](../apps/tui/src/tui/theme.rs) define the [catalog](themes.json), [CSS colors](themes.css), [swatch sheet](Themes.svg) and icon and full-name variants. Set `data-theme` to a catalog ID and `data-mode` to `dark` or `light` on the same element. The illustration shares the icon's three gradient colors through `--flame-base`, `--flame-mid` and `--flame-tip`.
+
+After changing the palettes or logo templates, run `node scripts/brand-themes.mjs` from the project root with `rsvg-convert` installed. Run `node scripts/brand-themes.mjs --check` to verify the generated sources and PNG dimensions without rebuilding.
 
 The [interface icon sheet](svg/ui-icons.svg) doubles as an SVG sprite. Open it to browse all 24 names. The browser build embeds its symbols so icons work offline. Use the same symbol for the same action across screens.
 

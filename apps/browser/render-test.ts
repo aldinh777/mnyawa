@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { compile } from 'svelte/compiler';
 import { render } from 'svelte/server';
 import { bridge } from './src/bridge.js';
+import { themes } from './src/themes.js';
 
 // Render the same component without a browser, network calls or a wallet profile.
 Bun.plugin({
@@ -21,10 +22,10 @@ const { body } = render(App, { props: { core } });
 for (const text of [
   'Mnyala Wallet',
   'Choose theme',
-  'Orange, mango, banana',
-  'Lagoon',
-  'Midnight',
-  'Paper',
+  'Color mode',
+  'Dark',
+  'Light',
+  ...themes.flatMap((theme) => [theme.name, theme.dark]),
   'Watch a public address',
   'Group name',
   'Wallet name',
@@ -38,12 +39,17 @@ for (const text of [
   assert.ok(body.includes(text), 'missing ' + text);
 }
 assert.ok(!body.includes('Apply theme'));
-assert.ok(body.includes('Close theme picker'));
+assert.ok(body.includes('aria-controls="theme-options"'));
+assert.ok(body.includes('role="radiogroup"'));
+assert.ok(!body.includes('<dialog class="appearance"'));
 const picker = body.split('aria-label="Choose a network"')[1].split('</dialog>')[0];
 assert.ok(!picker.includes('Monero') && !picker.includes('XMR'));
 assert.ok(!body.includes('https://'));
 console.log('Svelte onboarding markup and network picker passed');
 const { body: welcome } = render(App, { props: { core, workerSource: 'offline-test' } });
+for (const stop of ['base', 'mid', 'tip']) {
+  assert.ok(welcome.includes('stop-color="var(--flame-' + stop + ')"'), 'missing themed ' + stop);
+}
 for (const action of ['Create a new wallet', 'Import recovery phrase', 'Watch a public address']) {
   assert.ok(welcome.includes(action));
 }

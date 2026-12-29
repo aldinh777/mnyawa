@@ -2,6 +2,7 @@ import { compile } from 'svelte/compiler';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { bridge } from './src/bridge.js';
+import { themes } from './src/themes.js';
 
 const output = 'dist';
 const vault = await readFile('../../target/wasm32-unknown-unknown/release/mnyawa_browser_vault.wasm');
@@ -55,14 +56,13 @@ let css =
   (await readFile('../../brand/colors.css', 'utf8')) +
   (await readFile('../../brand/themes.css', 'utf8')) +
   (await readFile('./src/app.css', 'utf8'));
-for (const name of [
-  'full-name-dark',
-  'full-name-light',
-  'signature-light',
-  'signature-dark',
-  'mark-cream',
-  'mark',
-])
+for (const { id } of themes) {
+  for (const mode of ['dark', 'light']) {
+    const logo = await readFile(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, 'base64');
+    css += `[data-theme="${id}"][data-mode="${mode}"]{--full-name:url("data:image/svg+xml;base64,${logo}")}\n`;
+  }
+}
+for (const name of ['signature-light', 'signature-dark', 'mark-cream', 'mark'])
   css = css.replaceAll('@' + name + '@', await svg(name));
 const notices = await Promise.all(
   ['svelte/LICENSE.md', 'clsx/license', 'esm-env/LICENSE', 'devalue/LICENSE'].map(async (file) => {
