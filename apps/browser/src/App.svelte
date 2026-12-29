@@ -666,24 +666,8 @@
 >
   <a class="skip" href="#content">Skip to content</a>
   {#if stage === 'welcome'}
-    <aside aria-hidden="true">
+    <aside>
       <div class="wordmark" role="img" aria-label="Mnyala Wallet"></div>
-      <svg class="contours" preserveAspectRatio="none" viewBox="0 0 650 840" aria-hidden="true">
-        {#each Array(32) as _, i}
-          <path
-            d={'M-40 ' +
-              (205 + i * 9) +
-              ' C180 ' +
-              (110 + i * 10) +
-              ' 230 ' +
-              (780 - i * 3) +
-              ' 700 ' +
-              (190 + i * 10)}
-            fill="none"
-            stroke="var(--highlight)"
-          />
-        {/each}
-      </svg>
       <Artwork />
       <div class="motto">Your keys.<br /><span>Your devices.</span></div>
     </aside>

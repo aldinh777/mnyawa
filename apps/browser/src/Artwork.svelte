@@ -1,6 +1,22 @@
+<script>
+  let paused = $state(false);
+</script>
+
+<svg class="contours" class:paused preserveAspectRatio="none" viewBox="0 0 650 840" aria-hidden="true">
+  <g fill="none" stroke="var(--highlight)">
+    {#each Array(32) as _, i}
+      {@const rise = 260 - i * 6.5}
+      <!-- Two identical 1000-unit waves meet with horizontal tangents. -->
+      {@const wave = `c240 0 275 ${rise} 515 ${rise} s245 ${-rise} 485 ${-rise}`}
+      <path d={`M${-8 * i} ${185 + i * 9} ${wave} ${wave}`} />
+    {/each}
+  </g>
+</svg>
+
 <svg
   viewBox="0 0 520 385"
   class="art"
+  class:paused
   role="img"
   aria-label="A wallet with a metal clasp and the Mnyala flame"
 >
@@ -31,12 +47,13 @@
       <feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="3" stitchTiles="stitch" />
     </filter>
     <clipPath id="front"><rect x="102" y="132" width="301" height="186" rx="31" /></clipPath>
+    <clipPath id="clasp"><circle cx="345" cy="220" r="17" /></clipPath>
   </defs>
-  <ellipse cx="263" cy="352" rx="184" ry="23" fill="url(#shadow)" />
-  <g transform="rotate(-11 258 190)">
+  <ellipse class="wallet-shadow" cx="263" cy="352" rx="184" ry="23" fill="url(#shadow)" />
+  <g class="wallet-body" transform="rotate(-11 258 190)">
     <rect x="101" y="99" width="307" height="222" rx="34" fill="url(#edge)" />
     <rect x="106" y="104" width="295" height="186" rx="29" fill="var(--leather-edge)" />
-    <g transform="rotate(-10 255 155)">
+    <g class="back-card" transform="rotate(-10 255 155)">
       <rect x="139" y="64" width="229" height="144" rx="17" fill="var(--leather-edge)" />
       <rect
         x="139"
@@ -50,7 +67,7 @@
       />
       <path d="M160 82h36m-36 8h19" stroke="var(--leather-shade)" stroke-width="4" stroke-linecap="round" />
     </g>
-    <g transform="rotate(6 255 155)">
+    <g class="front-card" transform="rotate(6 255 155)">
       <rect x="148" y="88" width="234" height="140" rx="15" fill="var(--card-ink)" />
       <rect
         x="148"
@@ -134,12 +151,27 @@
       stroke-width="2"
     />
     <circle cx="345" cy="220" r="9" fill="none" stroke="var(--leather-shade)" stroke-width="2" />
+    <g clip-path="url(#clasp)" fill="white">
+      <path class="clasp-glint" d="M316 239l20-38h9l-20 38zm13 0 20-38h3l-20 38z" opacity="0" />
+    </g>
   </g>
-  {#each [[63, 126, 13], [410, 54, 20], [464, 243, 10], [84, 304, 6]] as [x, y, s]}
-    <path
-      transform={'translate(' + x + ' ' + y + ') scale(' + s + ')'}
-      d="M0 -1.2Q0 0 1 0Q0 0 0 1.2Q0 0 -1 0Q0 0 0 -1.2"
-      fill="var(--accent)"
-    />
+  {#each [[63, 126, 13], [410, 54, 20], [464, 243, 10], [84, 304, 6]] as [x, y, s], i}
+    <g transform={'translate(' + x + ' ' + y + ') scale(' + s + ')'}>
+      <path
+        class="sparkle"
+        style:animation-delay={i * -1.3 + 's'}
+        d="M0 -1.2Q0 0 1 0Q0 0 0 1.2Q0 0 -1 0Q0 0 0 -1.2"
+        fill="var(--accent)"
+      />
+    </g>
   {/each}
 </svg>
+<button
+  class="art-motion"
+  aria-label={paused ? 'Resume wallet animation' : 'Pause wallet animation'}
+  onclick={() => (paused = !paused)}
+>
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d={paused ? 'M6 4L20 12 6 20Z' : 'M6 5h4v14H6zM14 5h4v14h-4z'} />
+  </svg>
+</button>

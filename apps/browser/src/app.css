@@ -93,6 +93,84 @@ aside {
   justify-self: center;
   overflow: visible;
 }
+.art-motion {
+  display: none;
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.art-motion:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .art-motion {
+    display: inline-flex;
+  }
+  .contours g {
+    animation: thread-flow 24s linear infinite;
+  }
+  .art .wallet-body {
+    transform-origin: 258px 190px;
+    animation: wallet-float 5.2s ease-in-out infinite;
+  }
+  .art .wallet-shadow {
+    transform-origin: 263px 352px;
+    animation: wallet-shadow 5.2s ease-in-out infinite;
+  }
+  .art .back-card,
+  .art .front-card {
+    transform-origin: 255px 155px;
+    animation: card-lift 5.2s ease-in-out infinite;
+  }
+  .art .back-card {
+    --rest: -10deg;
+    --lift: translate(-4px, -14px) rotate(-15deg);
+  }
+  .art .front-card {
+    --rest: 6deg;
+    --lift: translate(4px, -7px) rotate(9deg);
+    animation-delay: -5.02s;
+  }
+  .art .clasp-glint {
+    animation: clasp-glint 5.2s ease-in-out infinite;
+  }
+  .art .sparkle {
+    animation: twinkle 5.2s ease-in-out infinite;
+  }
+  .contours.paused g,
+  .art.paused * {
+    animation-play-state: paused;
+  }
+}
+@keyframes thread-flow {
+  from { transform: translateX(-1000px); }
+  to { transform: translateX(0); }
+}
+@keyframes wallet-float {
+  0%, 100% { transform: rotate(-11deg); }
+  50% { transform: translate(3px, -17px) rotate(-8deg); }
+}
+@keyframes wallet-shadow {
+  50% { transform: scale(.82, .72); opacity: .55; }
+}
+@keyframes card-lift {
+  0%, 100% { transform: translate(0, 0) rotate(var(--rest)); }
+  55% { transform: var(--lift); }
+}
+@keyframes clasp-glint {
+  34% { transform: translateX(-25px); opacity: 0; }
+  45% { opacity: .7; }
+  56% { transform: translateX(45px); opacity: 0; }
+}
+@keyframes twinkle {
+  0%, 100% { transform: scale(.68) rotate(-12deg); opacity: .45; }
+  40% { transform: scale(1.1) rotate(8deg); opacity: 1; }
+}
 .motto {
   font-size: clamp(44px, 5.3vw, 100px);
   font-weight: 750;
@@ -799,7 +877,7 @@ button svg {
 }
 @media (prefers-reduced-motion: no-preference) {
   ::view-transition-new(root) {
-    animation: theme-reveal 1.3s cubic-bezier(0.33, 0, 0.2, 1) both;
+    animation: theme-reveal 0.6s cubic-bezier(0.33, 0, 0.2, 1) both;
   }
 }
 @keyframes theme-reveal {
