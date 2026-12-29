@@ -1,5 +1,5 @@
 <script>
-  let paused = $state(false);
+  let { paused = $bindable(false) } = $props();
 </script>
 
 <svg class="contours" class:paused preserveAspectRatio="none" viewBox="0 0 650 840" aria-hidden="true">
@@ -50,6 +50,13 @@
     <clipPath id="clasp"><circle cx="345" cy="220" r="17" /></clipPath>
   </defs>
   <ellipse class="wallet-shadow" cx="263" cy="352" rx="184" ry="23" fill="url(#shadow)" />
+  <!-- Keep the resting footprint interactive as the wallet shifts under the pointer. -->
+  <path
+    class="wallet-hit"
+    transform="rotate(-11 258 190)"
+    fill="transparent"
+    d="M98 120Q98 84 134 84L346 28Q365 24 370 46L380 84Q408 87 408 120V293Q408 327 374 327H132Q98 327 98 293Z"
+  />
   <g class="wallet-body" transform="rotate(-11 258 190)">
     <rect x="101" y="99" width="307" height="222" rx="34" fill="url(#edge)" />
     <rect x="106" y="104" width="295" height="186" rx="29" fill="var(--leather-edge)" />
@@ -155,7 +162,7 @@
       <path class="clasp-glint" d="M316 239l20-38h9l-20 38zm13 0 20-38h3l-20 38z" opacity="0" />
     </g>
   </g>
-  {#each [[63, 126, 13], [410, 54, 20], [464, 243, 10], [84, 304, 6]] as [x, y, s], i}
+  {#each [[63, 126, 13], [452, 54, 20], [464, 243, 10], [84, 304, 6]] as [x, y, s], i}
     <g transform={'translate(' + x + ' ' + y + ') scale(' + s + ')'}>
       <path
         class="sparkle"

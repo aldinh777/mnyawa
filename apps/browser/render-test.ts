@@ -47,6 +47,7 @@ assert.ok(!picker.includes('Monero') && !picker.includes('XMR'));
 assert.ok(!body.includes('https://'));
 console.log('Svelte onboarding markup and network picker passed');
 const { body: welcome } = render(App, { props: { core, workerSource: 'offline-test' } });
+assert.ok(welcome.includes('class="cursor-trail" aria-hidden="true"'));
 assert.ok(welcome.includes('aria-label="Pause wallet animation"'));
 assert.ok(!body.includes('Pause wallet animation'));
 for (const stop of ['base', 'mid', 'tip']) {

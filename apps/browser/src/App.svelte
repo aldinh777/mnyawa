@@ -5,6 +5,7 @@
   import { themes, savedTheme } from './themes.js';
   import Icon from './Icon.svelte';
   import Artwork from './Artwork.svelte';
+  import CursorTrail from './CursorTrail.svelte';
 
   import Scan from './Scan.svelte';
   import Seed from './Seed.svelte';
@@ -35,6 +36,7 @@
   let seedAction = $state(''),
     path = $state('');
   const initial = untrack(() => (workerSource ? 'welcome' : 'add'));
+  let motionPaused = $state(false);
   const networks = untrack(() => core('networks'));
   const watchNetworks = networks.filter((n) => n.watch);
   const monero = networks.find((n) => n.slug === 'xmr');
@@ -665,10 +667,13 @@
   class:workspace={stage !== 'list' && stage !== 'welcome'}
 >
   <a class="skip" href="#content">Skip to content</a>
+  {#if !motionPaused && stage !== 'seed'}
+    <CursorTrail />
+  {/if}
   {#if stage === 'welcome'}
     <aside>
       <div class="wordmark" role="img" aria-label="Mnyala Wallet"></div>
-      <Artwork />
+      <Artwork bind:paused={motionPaused} />
       <div class="motto">Your keys.<br /><span>Your devices.</span></div>
     </aside>
   {/if}

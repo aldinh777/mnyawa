@@ -27,6 +27,7 @@ input {
   color: inherit;
 }
 button {
+  position: relative;
   cursor: pointer;
   border: 0;
   background: none;
@@ -38,7 +39,15 @@ button {
   font-weight: 600;
   transition:
     background 0.16s,
+    box-shadow 0.18s,
     transform 0.16s;
+}
+@media (hover: hover) {
+  .shell button:enabled:hover {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--flame-mid) 75%, transparent),
+      0 0 16px color-mix(in srgb, var(--flame-base) 48%, transparent);
+  }
 }
 button:active:not(:disabled) {
   transform: translateY(1px);
@@ -93,6 +102,103 @@ aside {
   justify-self: center;
   overflow: visible;
 }
+.cursor-trail {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  overflow: hidden;
+}
+.trail-flame {
+  position: absolute;
+  left: -6px;
+  top: -3px;
+  width: 8px;
+  height: 6px;
+  transform-origin: 6px 3px;
+  opacity: 0;
+  border-radius: 100% 45% 45% 10%;
+  background: radial-gradient(ellipse at 70% 50%, var(--flame-tip) 8%, var(--flame-mid) 45%, var(--flame-base) 80%);
+  box-shadow: 0 0 4px var(--flame-base);
+}
+.trail-flame:nth-child(3n)::before {
+  content: '';
+  position: absolute;
+  right: 2px;
+  bottom: 3px;
+  width: 5px;
+  height: 9px;
+  border-radius: 0 100% 20% 90%;
+  transform-origin: bottom;
+  transform: rotate(-32deg);
+  background: linear-gradient(var(--flame-base), var(--flame-mid) 65%, var(--flame-tip));
+}
+.trail-flame:nth-child(6n)::before {
+  height: 7px;
+  transform: rotate(-57deg);
+}
+.click-sparks {
+  position: fixed;
+  pointer-events: none;
+}
+.click-sparks i {
+  position: absolute;
+  left: -2.5px;
+  top: -8px;
+  width: 5px;
+  height: 16px;
+  border-radius: 50%;
+  background: linear-gradient(var(--flame-tip), var(--flame-base));
+  box-shadow: 0 0 8px var(--flame-mid);
+  animation: spark-burst 480ms ease-out both;
+}
+@keyframes spark-burst {
+  from { transform: rotate(var(--angle)) translateY(-6px); }
+  to { transform: rotate(var(--angle)) translateY(calc(-1 * var(--reach))) scale(.4); }
+}
+.button-blaze {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  filter: blur(.7px) drop-shadow(0 -2px 4px color-mix(in srgb, var(--flame-base) 65%, transparent));
+  animation: ignite 160ms ease-out;
+}
+.button-blaze::before {
+  content: '';
+  position: absolute;
+  inset: -8px 3% auto;
+  height: 11px;
+  background: radial-gradient(ellipse at 50% 80%, var(--flame-tip), var(--flame-mid) 40%, transparent 72%);
+}
+button:disabled .button-blaze {
+  display: none;
+}
+@keyframes ignite {
+  from { opacity: 0; }
+}
+.button-blaze i {
+  position: absolute;
+  bottom: calc(100% - 2px);
+  width: 19px;
+  margin-left: -9.5px;
+  clip-path: polygon(0 100%, 10% 75%, 35% 48%, 45% 32%, 38% 12%, 32% 0,
+    62% 22%, 67% 42%, 63% 54%, 84% 71%, 100% 100%);
+  background: radial-gradient(ellipse 65% 95% at 50% 100%,
+    var(--flame-tip) 10%, var(--flame-mid) 45%, var(--flame-base) 82%, transparent);
+  transform-origin: bottom;
+  animation: button-fire 600ms ease-in-out infinite;
+}
+.button-blaze i:nth-child(even) {
+  scale: -1 1;
+}
+@keyframes button-fire {
+  0%, 100% { transform: scale(1, .32); opacity: .55; }
+  32% { transform: skewX(var(--lean)) scale(1.1, .76); opacity: 1; }
+  55% { transform: skewX(calc(-1 * var(--lean))) scale(.8, 1.12); opacity: .93; }
+  78% { transform: translateY(-4px) skewX(var(--lean)) scale(.46, .9); opacity: 0; }
+  82% { transform: scale(.8, .2); opacity: 0; }
+}
 .art-motion {
   display: none;
   position: absolute;
@@ -145,6 +251,30 @@ aside {
   .contours.paused g,
   .art.paused * {
     animation-play-state: paused;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  /* Individual transforms compose with the floating loop without restarting it. */
+  .art :is(.wallet-body, .wallet-shadow, .back-card, .front-card) {
+    transition: translate 480ms cubic-bezier(.22, 1, .36, 1), rotate 480ms cubic-bezier(.22, 1, .36, 1);
+  }
+  .art:not(.paused):has(.wallet-hit:hover, .wallet-body:hover) {
+    .wallet-body {
+      translate: 7px 12px;
+      rotate: 4deg;
+    }
+    .wallet-shadow {
+      translate: 7px 4px;
+    }
+    .back-card {
+      translate: -22px -60px;
+      rotate: -9deg;
+    }
+    .front-card {
+      translate: 28px -44px;
+      rotate: 8deg;
+      transition-delay: 55ms;
+    }
   }
 }
 @keyframes thread-flow {
@@ -907,7 +1037,7 @@ button svg {
 .theme-button[aria-expanded="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-.theme-button[aria-expanded="true"] svg:last-child {
+.theme-button[aria-expanded="true"] svg:last-of-type {
   transform: rotate(180deg);
 }
 .theme-options:not([hidden]) {
@@ -1017,7 +1147,7 @@ button svg {
     padding: 0;
   }
   .theme-button span,
-  .theme-button svg:last-child {
+  .theme-button svg:last-of-type {
     display: none;
   }
   .themes small {
