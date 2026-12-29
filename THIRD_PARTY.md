@@ -6,13 +6,15 @@ The Rust workspace resolves dependencies through [Cargo.lock](Cargo.lock). The i
 | --- | --- |
 | bitcoin, bip39 | CC0-1.0 |
 | argon2, chacha20poly1305, ed25519-bip32, getrandom, hmac, pbkdf2, sha2, zeroize | MIT or Apache-2.0 |
-| ed25519-dalek, schnorrkel | BSD-3-Clause |
+| curve25519-dalek, ed25519-dalek, schnorrkel | BSD-3-Clause |
 | substrate-bip39 | Apache-2.0 |
 | blake2, bs58, crc32fast, dirs, hex, num-bigint, reqwest, serde, serde_json, sha3 | MIT or Apache-2.0 |
-| bech32, crossterm, data-encoding, ratatui | MIT |
+| bech32, crossterm, data-encoding, monero-epee, monero-wallet, ratatui | MIT |
 | tempfile | MIT or Apache-2.0 |
 
 Before distributing binaries, bundle applicable copyright notices and license texts for the complete target-specific dependency graph. Include ring’s bundled ISC and Apache notices, Unicode data notices, the BSD notice for subtle and the MITNFA notice for hex_lit. Keep the MPL-2.0 source for option-ext available to recipients. Check platform-specific dependencies separately. This inventory describes the source workspace and is not a binary distribution notice bundle.
+
+The native Monero dependencies use the MIT license. Copyright (c) 2022–2025 Luke Parker and (c) 2025–2026 monero-oxide Developers. Include the [Monero Oxide license](https://github.com/monero-oxide/monero-oxide/blob/main/LICENSE) and the [curve25519-dalek BSD terms](https://github.com/dalek-cryptography/curve25519-dalek/blob/main/curve25519-dalek/LICENSE) in distributions.
 
 ## Browser
 

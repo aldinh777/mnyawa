@@ -371,6 +371,8 @@ thread_local! {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub mod monero;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod recovery;
 
 #[cfg(not(target_arch = "wasm32"))]

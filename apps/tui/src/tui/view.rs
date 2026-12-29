@@ -1,6 +1,8 @@
+mod monitor;
 use super::recovery::{Recovery, WORD_SLOTS, WordGrid};
 use super::theme::{THEMES, Theme};
 use super::{App, NAME_LIMIT, Profile, Screen, Step};
+use mnyawa_wallet::watch::vault::monero::ScanStatus;
 use mnyawa_wallet::watch::{
     LookupStatus,
     vault::{NetworkProgress, ScanState},
@@ -194,6 +196,7 @@ fn provider_lines(
     label: &str,
     hosts: (&str, Option<&str>),
     status: LookupStatus,
+    active: bool,
     width: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
@@ -221,7 +224,11 @@ fn provider_lines(
                 std::str::from_utf8(part)
                     .expect("ASCII provider")
                     .to_owned()
-                    .fg(status_color(state, theme)),
+                    .fg(if active {
+                        theme.pending
+                    } else {
+                        status_color(state, theme)
+                    }),
             );
         }
     }
@@ -251,12 +258,20 @@ fn near_label(address: &str, width: usize) -> String {
     )
 }
 
+fn monero_status(blocks: Option<(u64, u64)>) -> String {
+    match blocks {
+        None => "[#…/#…]".into(),
+        Some((current, latest)) => format!("[#{current}/#{latest}]"),
+    }
+}
+
 fn portfolio(
     f: &mut Frame,
     area: Rect,
     p: &Profile,
     groups: &[Vec<usize>],
     selected: usize,
+    scanning: Option<(usize, String)>,
     theme: &Theme,
 ) {
     let available = area.width;
@@ -267,7 +282,15 @@ fn portfolio(
     };
     let network = available.saturating_sub(56).clamp(min_network, 20);
     let numeric = available - network - 9;
-    let balance = (numeric / 4).max(9);
+    let progress_width = scanning
+        .as_ref()
+        .filter(|(i, _)| groups.iter().any(|g| g.contains(i)))
+        .map_or(0, |(_, text)| text.len() as u16);
+    let balance = (numeric / 4)
+        .max(9)
+        .max(progress_width.min(numeric.saturating_sub(18)));
+    let wide_progress = progress_width > balance;
+    let scan_index = scanning.as_ref().map(|(i, _)| *i);
     let price = (numeric - balance) / 2;
     let usd = numeric - balance - price;
     let widths = vec![
@@ -295,18 +318,26 @@ fn portfolio(
             let active = i == selected;
             let change = a.change();
             let label = |v: String, cached| if cached { format!("~{v}") } else { v };
-            let amount = reading(
-                label(
-                    a.balance()
-                        .map_or_else(|| "-".into(), |(v, _)| crate::compact_balance(&v)),
-                    a.cached_balance(),
-                ),
-                balance,
-                a.balance_status,
-                None,
-                active,
-                theme,
-            );
+            let amount = if let Some((_, text)) = scanning.as_ref().filter(|(idx, _)| *idx == i) {
+                if wide_progress {
+                    Text::default()
+                } else {
+                    Text::from(Line::from(text.clone()).right_aligned())
+                }
+            } else {
+                reading(
+                    label(
+                        a.balance()
+                            .map_or_else(|| "-".into(), |(v, _)| crate::compact_balance(&v)),
+                        a.cached_balance(),
+                    ),
+                    balance,
+                    a.balance_status,
+                    None,
+                    active,
+                    theme,
+                )
+            };
             let quote = reading(
                 label(
                     a.unit_price().unwrap_or_else(|| "-".into()),
@@ -337,7 +368,16 @@ fn portfolio(
                 active,
                 theme,
             );
-            let height = amount.height().max(quote.height()).max(value.height());
+            let (quote, value) = if wide_progress && scan_index == Some(i) {
+                (Text::default(), Text::default())
+            } else {
+                (quote, value)
+            };
+            let height = amount
+                .height()
+                .max(quote.height())
+                .max(value.height())
+                .max(1);
             let indent = if groups[group].len() > 1 { "• " } else { "" };
             let name = if groups[group].len() > 1 && n.slug == "near" {
                 near_label(a.address(), usize::from(network) - 2)
@@ -383,6 +423,7 @@ fn portfolio(
     }
 
     let mut visible = Vec::new();
+    let mut progress_y = None;
     let mut headings = Vec::new();
     let mut y = area.y + 1;
     let mut previous = None;
@@ -401,6 +442,9 @@ fn portfolio(
         if y >= area.bottom() {
             break;
         }
+        if wide_progress && scan_index == Some(i) {
+            progress_y = Some(y);
+        }
         visible.push(row.height(height.min(area.bottom() - y)));
         y += height;
         previous = Some(group);
@@ -409,6 +453,16 @@ fn portfolio(
         Table::new(visible, widths).header(Row::new(header).fg(theme.muted).bold()),
         area,
     );
+    // On narrow terminals the block numbers span the numeric cells of just this row.
+    if let (Some(y), Some((index, text))) = (progress_y, scanning) {
+        let line = Line::from(text);
+        let line = if index == selected {
+            line.fg(theme.background).bg(theme.highlight).bold()
+        } else {
+            line
+        };
+        f.render_widget(line, Rect::new(area.x + network + 7, y, numeric + 2, 1));
+    }
     for (y, group) in headings {
         let count = groups[group].len();
         let color = if groups[group].contains(&selected) {
@@ -417,9 +471,9 @@ fn portfolio(
             theme.text
         };
         let (title, unit) = if p.accounts()[groups[group][0]].chain().slug == "near" {
-            ("[Near Account]", "addresses")
+            ("[Near Accounts]", "addresses")
         } else {
-            ("[EVM Account]", "networks")
+            ("[EVM Accounts]", "networks")
         };
         let line = Line::from(vec![
             title.fg(color).bold(),
@@ -732,11 +786,17 @@ impl App {
                 Paragraph::new(Line::from(vec![
                     "Resize to 50 × 21 or larger · ".into(),
                     "[Esc]".fg(theme.highlight).bold(),
-                    " Quit".into(),
+                    (if self.monitor_open { " Back" } else { " Quit" }).into(),
                 ]))
                 .wrap(Wrap { trim: true }),
                 area,
             );
+            return;
+        }
+        if self.monitor_open
+            && let Some(job) = &self.monero
+        {
+            monitor::draw(f, &job.details(), theme);
             return;
         }
         let width = area.width.min(92);
@@ -773,6 +833,7 @@ impl App {
             let hint = match self.recovery.step {
                 Step::Preview => "[Tab] All checks & providers",
                 Step::Details => "[↑↓] Check   [PgUp/PgDn] Jump   [Tab] Back",
+                Step::MoneroConfirm => "[y] Confirm   [Esc] Cancel",
                 Step::Scanning => "[Esc] Cancel · active requests may finish",
                 Step::Overview => "[Enter] Details   [s] Save funded   [Esc] Exit",
                 Step::Results => "[↑↓] Review  [Tab] Grid  [s] Save  [Esc] Exit",
@@ -815,7 +876,7 @@ impl App {
                         && p.is_seed_wallet((&self.group, &self.wallet)))
                     || p.accounts()
                         .get(self.account)
-                        .is_some_and(|a| a.candidate().is_some())
+                        .is_some_and(|a| a.chain().slug == "xmr" || a.candidate().is_some())
                 {
                     "   BIP39 · EXPERIMENTAL"
                 } else {
@@ -950,7 +1011,34 @@ impl App {
                     )
                     .padding(Padding::horizontal(1));
                 let width = usize::from(block.inner(body).width);
-                let mut scope = Line::from(n.scope()).fg(theme.muted);
+                let scanning = self
+                    .monero
+                    .as_ref()
+                    .and_then(|job| Some((job.index(p)?, monero_status(job.blocks()))));
+                let mut scope = if n.slug == "xmr" {
+                    match a.monero_status() {
+                        ScanStatus::Idle => {
+                            Line::from("Idle · [m] Scan · [r] Price").fg(theme.muted)
+                        }
+                        ScanStatus::Active => {
+                            let details = self
+                                .monero
+                                .as_ref()
+                                .map(|job| job.details())
+                                .unwrap_or_default();
+                            Line::from(monitor::summary(&details, width)).fg(theme.pending)
+                        }
+                        ScanStatus::Paused => Line::from("Paused · [m] Resume").fg(theme.highlight),
+                        ScanStatus::Failed(_) => {
+                            Line::from("Scan failed · [m] Retry").fg(theme.failure)
+                        }
+                        ScanStatus::Complete => {
+                            Line::from("Complete · Primary only · [m] Scan").fg(theme.success)
+                        }
+                    }
+                } else {
+                    Line::from(n.scope()).fg(theme.muted)
+                };
                 if a.can_find_names() {
                     scope.push_span("   [n] Names".fg(theme.highlight).bold());
                 }
@@ -966,8 +1054,13 @@ impl App {
                 }
                 details.extend(provider_lines(
                     "Balance",
-                    n.balance_providers(),
+                    if n.slug == "xmr" {
+                        ("xmr-node.cakewallet.com:18081", None)
+                    } else {
+                        n.balance_providers()
+                    },
                     a.balance_status,
+                    a.monero_status() == ScanStatus::Active,
                     width,
                     theme,
                 ));
@@ -976,6 +1069,7 @@ impl App {
                     "Price",
                     (primary, Some(backup)),
                     a.price_status,
+                    false,
                     width,
                     theme,
                 ));
@@ -1003,7 +1097,7 @@ impl App {
                         .wrap(Wrap { trim: false }),
                     title,
                 );
-                portfolio(f, rows, p, &members, self.account, theme);
+                portfolio(f, rows, p, &members, self.account, scanning, theme);
                 f.render_widget(Paragraph::new(details).block(block), info);
             }
             Screen::Themes => {
@@ -1247,7 +1341,7 @@ impl App {
                         "{}  /  {}\nAdd {} account\n\n{text}",
                         self.group,
                         self.wallet,
-                        self.selected().name
+                        self.selected(p).name
                     );
                 }
                 f.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), body);
@@ -1284,7 +1378,7 @@ impl App {
                 );
             }
             Screen::Networks => {
-                let results = self.results();
+                let results = self.results(p);
                 let [title, search, rows, scope] =
                     Layout::vertical([Length(2), Length(2), Min(1), Length(2)]).areas(body);
                 f.render_widget(
@@ -1309,7 +1403,9 @@ impl App {
                     .get(self.network)
                     .map_or("No match. Backspace to edit.", |n| {
                         if p.is_seed_wallet((&self.group, &self.wallet)) {
-                            if mnyawa_chains::recovery::supports_derivation(n) {
+                            if n.slug == "xmr" {
+                                "Manual scan · primary address only"
+                            } else if mnyawa_chains::recovery::supports_derivation(n) {
                                 "Unlock to derive a receiving address."
                             } else {
                                 "BIP39 unavailable. Use a watch wallet."
@@ -1326,7 +1422,7 @@ impl App {
                 );
             }
             Screen::Address => {
-                let n = self.selected();
+                let n = self.selected(p);
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(format!("{} · {}", n.name, n.symbol)).bold(),
@@ -1402,7 +1498,7 @@ impl App {
                 f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
             }
             Screen::Review => {
-                let n = self.selected();
+                let n = self.selected(p);
                 let (group, wallet) = (&self.group, &self.wallet);
                 if n.slug == "near"
                     && mnyawa_chains::near::implicit(&self.address)
@@ -1440,7 +1536,13 @@ impl App {
                 );
             }
         };
-        if !self.message.is_empty() {
+        if self.screen == Screen::Home
+            && let Some(account) = p.accounts().get(self.account)
+            && let ScanStatus::Failed(reason) = account.monero_status()
+            && (self.message.is_empty() || self.message == reason)
+        {
+            f.render_widget(Line::from(reason).fg(theme.failure), status);
+        } else if !self.message.is_empty() {
             f.render_widget(
                 Paragraph::new(self.message.as_str())
                     .fg(theme.highlight)
@@ -1455,6 +1557,99 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn monero_profile(dir: &std::path::Path) -> Profile {
+        let address = mnyawa_chains::monero::Keys::cake(&[0; 16])
+            .unwrap()
+            .address();
+        let profile = format!(
+            r#"{{"version":12,"seeds":[{{"group":"Main","wallet":"Seed","salt":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}}],"accounts":[{{"group":"Main","wallet":"Seed","network":"xmr","address":"{address}","balance":{{"value":"1230000000000","time":1}},"origin":{{"salt":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"path":"{}","monero":{{"index":{{"account":0,"subaddress":0}},"derivation":"CakeBip39","sealed":""}}}}}}]}}"#,
+            mnyawa_chains::monero::PATH
+        );
+        std::fs::write(dir.join("watch.json"), profile).unwrap();
+        Profile::open(dir).unwrap()
+    }
+
+    #[test]
+    fn saved_monero_resumes_unless_restart_is_explicit() {
+        use super::super::Key;
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = monero_profile(dir.path());
+        let mut app = App::default();
+        app.key(Key::Char('m'), &mut p);
+        assert!(app.recovery.step == Step::MoneroConfirm);
+        assert!(app.recovery.lines(&p, 0).contains("next unscanned block"));
+        app.key(Key::Char('y'), &mut p);
+        assert!(app.recovery.step == Step::MoneroUnlock);
+        app.key(Key::Esc, &mut p);
+        app.key(Key::Char('m'), &mut p);
+        app.key(Key::Char('r'), &mut p);
+        assert!(app.recovery.step == Step::MoneroHeight);
+        app.input("42");
+        app.key(Key::Enter, &mut p);
+        assert!(
+            app.recovery
+                .lines(&p, 0)
+                .contains("Replace progress from block 42")
+        );
+    }
+
+    #[test]
+    fn monero_monitor_escape_returns_to_portfolio() {
+        use super::super::{Action, Key};
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = monero_profile(dir.path());
+        let mut app = App {
+            monitor_open: true,
+            ..Default::default()
+        };
+        assert!(matches!(app.key(Key::Esc, &mut p), Action::Stay));
+        assert!(!app.monitor_open && app.screen == Screen::Home);
+        app.key(Key::Char('s'), &mut p);
+        assert!(!app.monitor_open);
+    }
+
+    #[test]
+    fn monero_speed_fits_narrow_and_wide_details() {
+        for width in [38, 76] {
+            let line = monitor::summary(
+                &mnyawa_wallet::watch::vault::monero::Details {
+                    speed: 1234.56,
+                    ..Default::default()
+                },
+                width,
+            );
+            assert!(line.chars().count() <= width);
+            assert!(
+                line.contains("1234.6 blocks/s")
+                    && line.contains("[s]")
+                    && line.contains("CPU 0/8")
+            );
+        }
+    }
+
+    #[test]
+    fn monero_balance_shows_scanning_only_while_active() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let dir = tempfile::tempdir().unwrap();
+        let p = monero_profile(dir.path());
+        for width in [42, 44, 80, 120] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 4)).unwrap();
+            for scanning in [Some((0, monero_status(Some((3123456, 3456789))))), None] {
+                terminal
+                    .draw(|f| {
+                        portfolio(f, f.area(), &p, &[vec![0]], 0, scanning.clone(), &THEMES[0])
+                    })
+                    .unwrap();
+                let row: String = (0..width)
+                    .map(|x| terminal.backend().buffer()[(x, 1)].symbol())
+                    .collect();
+                assert!(row.contains("Monero") && row.contains("XMR"));
+                assert_eq!(row.contains("[#3123456/#3456789]"), scanning.is_some());
+                assert_eq!(row.contains("1.23"), scanning.is_none());
+            }
+        }
+    }
 
     #[test]
     fn network_grid_shows_progress_and_all_states_at_minimum_size() {
@@ -1519,6 +1714,16 @@ mod tests {
     #[test]
     fn provider_colors_and_reading_marks_follow_the_latest_attempt() {
         for theme in THEMES {
+            let active = provider_lines(
+                "Balance",
+                ("xmr-node.cakewallet.com:18081", None),
+                LookupStatus::default(),
+                true,
+                42,
+                theme,
+            );
+            assert_eq!(active[0].spans[1].style.fg, Some(theme.pending));
+            assert_ne!(theme.pending, theme.muted);
             for (primary, backup, first, second, mark) in [
                 (None, None, theme.muted, theme.muted, ""),
                 (Some(true), None, theme.success, theme.muted, "✓"),
@@ -1531,6 +1736,7 @@ mod tests {
                     "Price",
                     ("coins.llama.fi", Some("api.kraken.com")),
                     status,
+                    false,
                     72,
                     theme,
                 );

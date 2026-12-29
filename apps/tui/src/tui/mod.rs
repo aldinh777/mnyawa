@@ -44,6 +44,8 @@ enum Screen {
 struct App {
     screen: Screen,
     recovery: Recovery,
+    monitor_open: bool,
+    monero: Option<mnyawa_wallet::watch::vault::monero::Job>,
     name_lookup: Option<NameLookup>,
     name_review: Option<NameReview>,
     derived: Option<mnyawa_wallet::watch::vault::Derived>,
@@ -156,9 +158,16 @@ impl App {
         (rows, row, network)
     }
 
-    fn results(&self) -> Vec<&'static Network> {
+    fn results(&self, p: &Profile) -> Vec<&'static Network> {
         let query = self.filter.to_ascii_lowercase();
+        let seed = p.is_seed_wallet((&self.group, &self.wallet));
         watch_networks()
+            .chain(
+                mnyawa_chains::NETWORKS
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| seed && n.slug == "xmr"),
+            )
             .filter(|(i, n)| {
                 (i + 1).to_string() == query
                     || [n.name, n.slug, n.symbol]
@@ -168,8 +177,8 @@ impl App {
             .map(|(_, n)| n)
             .collect()
     }
-    fn selected(&self) -> &'static Network {
-        self.results()[self.network]
+    fn selected(&self, p: &Profile) -> &'static Network {
+        self.results(p)[self.network]
     }
     fn opened(&mut self, p: &mut Profile, index: usize) {
         self.account = index;
@@ -195,6 +204,7 @@ impl App {
     }
     fn home(&mut self) {
         *self = Self {
+            monero: self.monero.take(),
             account: self.account,
             theme: self.theme,
             ..Self::default()
@@ -263,8 +273,21 @@ impl App {
     fn key(&mut self, k: Key, p: &mut Profile) -> Action {
         self.message.clear();
         let count = p.accounts().len();
+        if self.monitor_open {
+            match k {
+                Key::Esc | Key::Char('s') => self.monitor_open = false,
+                Key::Char('p') => {
+                    self.monitor_open = false;
+                    self.pause_monero(p);
+                }
+                Key::Char('q') => return Action::Exit,
+                _ => {}
+            }
+            return Action::Stay;
+        }
         if k == Key::Esc {
             match self.screen {
+                Screen::Home if self.monero.is_some() => self.pause_monero(p),
                 Screen::Home => return Action::Exit,
                 Screen::AddGroup | Screen::RenameGroup | Screen::DeleteGroup => {
                     self.group.clear();
@@ -350,6 +373,20 @@ impl App {
                 }
                 Key::Char('n') if count > 0 && p.accounts()[self.account].can_find_names() => {
                     self.screen = Screen::Names;
+                }
+                Key::Char('s')
+                    if self.monero.as_ref().and_then(|j| j.index(p)) == Some(self.account) =>
+                {
+                    self.monitor_open = true;
+                }
+                Key::Char('m') if count > 0 && p.accounts()[self.account].chain().slug == "xmr" => {
+                    let (group, wallet) = self.location(p);
+                    self.group = group.into();
+                    self.wallet = wallet.into();
+                    self.start_monero(p);
+                }
+                Key::Char('p') if count > 0 && p.accounts()[self.account].chain().slug == "xmr" => {
+                    self.message = "Monero proofs unavailable".into()
                 }
                 Key::Char('p') if count > 0 => {
                     if p.accounts()[self.account].candidate().is_some() {
@@ -554,10 +591,12 @@ impl App {
             },
             Screen::Networks => match k {
                 Key::Up => self.network = self.network.saturating_sub(1),
-                Key::Down if self.network + 1 < self.results().len() => self.network += 1,
-                Key::Enter if self.network < self.results().len() => {
+                Key::Down if self.network + 1 < self.results(p).len() => self.network += 1,
+                Key::Enter if self.network < self.results(p).len() => {
                     if p.is_seed_wallet((&self.group, &self.wallet)) {
-                        if mnyawa_chains::recovery::supports_derivation(self.selected()) {
+                        if self.selected(p).slug == "xmr" {
+                            self.start_monero(p);
+                        } else if mnyawa_chains::recovery::supports_derivation(self.selected(p)) {
                             self.recovery.step = Step::Derive;
                             self.screen = Screen::Recovery;
                         } else {
@@ -577,7 +616,7 @@ impl App {
             },
             Screen::Address => match k {
                 Key::Enter => {
-                    if self.selected().validate(&self.address) {
+                    if self.selected(p).validate(&self.address) {
                         self.screen = Screen::Review
                     } else {
                         self.message = "Invalid or unsupported address for this network".into()
@@ -595,7 +634,7 @@ impl App {
                         p.save_derived(derived)
                     } else {
                         p.import_into(
-                            self.selected(),
+                            self.selected(p),
                             self.address.clone(),
                             &self.group,
                             &self.wallet,
@@ -674,11 +713,7 @@ impl App {
 pub(super) fn run(mut p: Profile, dir: &Path) -> Result<()> {
     let mut terminal = ratatui::try_init().map_err(|_| "Could not open terminal")?;
     let result = interactive(&mut terminal, &mut p, dir);
-    let _ = execute!(
-        io::stdout(),
-        event::DisableFocusChange,
-        DisableBracketedPaste
-    );
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result.map_err(|_| "Terminal I/O failed")
 }
@@ -691,7 +726,7 @@ fn wallet_indices(app: &App, p: &Profile) -> Vec<usize> {
 }
 
 fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) -> io::Result<()> {
-    execute!(io::stdout(), EnableBracketedPaste, event::EnableFocusChange)?;
+    execute!(io::stdout(), EnableBracketedPaste)?;
     let mut app = App {
         account: p.startup_account(),
         theme: theme::load(dir),
@@ -704,11 +739,18 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             app.cancel_sensitive()
         }
         app.recovery.poll();
+        if let Some(i) = app.poll_monero(p) {
+            live.add(p, i);
+        }
         app.poll_names(p);
         live.poll(p, &mut app);
         t.draw(|f| app.draw(f, p))?;
         if !event::poll(Duration::from_millis(
-            if live.busy() || app.name_lookup.is_some() || app.recovery.step == Step::Scanning {
+            if live.busy()
+                || app.name_lookup.is_some()
+                || app.monero.is_some()
+                || app.recovery.step == Step::Scanning
+            {
                 100
             } else {
                 1000
@@ -725,10 +767,6 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
                 } else {
                     app.input(s.trim())
                 }
-                continue;
-            }
-            Event::FocusLost => {
-                app.cancel_sensitive();
                 continue;
             }
             Event::Key(k) if k.kind == KeyEventKind::Press => k,
@@ -759,17 +797,22 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
         }
         let size = t.size()?;
         if !view::fits(size.width, size.height) {
+            if app.monitor_open && key.code == Key::Esc {
+                app.monitor_open = false;
+                continue;
+            }
             if matches!(key.code, Key::Esc | Key::Char('q')) {
                 break;
             }
             continue;
         }
         if live.busy()
+            && !app.monitor_open
             && ((app.screen == Screen::Networks
                 && key.code == Key::Enter
                 && p.is_seed_wallet((&app.group, &app.wallet)))
                 || (app.screen == Screen::Source && app.cursor == 1 && key.code == Key::Enter)
-                || (app.screen == Screen::Home && key.code == Key::Char('p')))
+                || (app.screen == Screen::Home && matches!(key.code, Key::Char('p' | 'm'))))
         {
             app.message = "Wait for refresh to finish".into();
             continue;
@@ -798,6 +841,9 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             Action::SaveTheme => app.save_theme(dir),
             Action::FetchWallet(indices) => live.begin(p, indices),
         }
+    }
+    if let Some(job) = app.monero.take() {
+        job.pause(p).map_err(io::Error::other)?;
     }
     Ok(())
 }
@@ -907,6 +953,35 @@ mod tests {
             assert_eq!(buffer[(4, 3)].bg, panel);
             assert_eq!(buffer[(width - 3, 3)].bg, panel);
         }
+    }
+
+    #[test]
+    fn monero_requires_height_confirmation_and_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("watch.json"),br#"{"version":6,"seeds":[{"group":"Main","wallet":"Seed","salt":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],"accounts":[{"group":"Main","wallet":"Seed","network":"near","address":"fixture.near"}]}"#).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Char('i'), &mut p);
+        app.input("xmr");
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Step::MoneroHeight);
+        app.key(Key::Enter, &mut p);
+        assert!(!app.message.is_empty());
+        app.input("0");
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Step::MoneroConfirm);
+        let text = render(&app, &p, 50, 21);
+        assert!(text.contains("xmr-node.cakewallet.com") && text.contains("plaintext"));
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Step::MoneroConfirm);
+        app.key(Key::Char('y'), &mut p);
+        app.input("synthetic");
+        assert!(!render(&app, &p, 50, 21).contains("synthetic"));
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Step::MoneroUnlock && !app.message.is_empty());
+        app.cancel_sensitive();
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(p.accounts().len(), 1);
     }
 
     #[test]
@@ -1425,12 +1500,12 @@ mod tests {
         p.import(near, "07".repeat(32)).unwrap();
         p.import_into(near, "outside.near".into(), MAIN, "Other")
             .unwrap();
-        assert!(!render(&app, &p, 80, 24).contains("[Near Account]"));
+        assert!(!render(&app, &p, 80, 24).contains("[Near Accounts]"));
         p.import(near, "sample.near".into()).unwrap();
         for (width, height) in [(50, 21), (80, 24), (130, 40)] {
             let text = render(&app, &p, width, height);
-            assert!(text.contains("[Near Account]  2 addresses"));
-            assert!(!text.contains("[EVM Account]") && !text.contains("outside.near"));
+            assert!(text.contains("[Near Accounts]  2 addresses"));
+            assert!(!text.contains("[EVM Accounts]") && !text.contains("outside.near"));
         }
         assert_eq!(wallet_indices(&app, &p), [0, 2]);
         app.key(Key::Right, &mut p);
@@ -1445,7 +1520,7 @@ mod tests {
         app.key(Key::Char('y'), &mut p);
         assert_eq!(p.accounts().len(), 2);
         assert!(p.accounts()[0].can_find_names());
-        assert!(!render(&app, &p, 80, 24).contains("[Near Account]"));
+        assert!(!render(&app, &p, 80, 24).contains("[Near Accounts]"));
     }
 
     #[test]
@@ -1459,11 +1534,11 @@ mod tests {
         for (w, h) in [(50, 21), (80, 24)] {
             let screen = render(&app, &p, w, h);
             assert!(screen.contains("Ethereum"));
-            assert!(!screen.contains("[EVM Account]") && !screen.contains("• Ethereum"));
+            assert!(!screen.contains("[EVM Accounts]") && !screen.contains("• Ethereum"));
         }
         p.import(chain("base"), address).unwrap();
         let screen = render(&app, &p, 80, 24);
-        assert!(screen.contains("[EVM Account]  2 networks"));
+        assert!(screen.contains("[EVM Accounts]  2 networks"));
         assert!(screen.contains("• Ethereum") && screen.contains("• Base"));
     }
 
@@ -1479,8 +1554,8 @@ mod tests {
             }
         }
         let wide = render(&app, &p, 80, 40);
-        assert_eq!(wide.matches("[EVM Account]").count(), 2);
-        let mut lines = wide.split("[EVM Account]").skip(1);
+        assert_eq!(wide.matches("[EVM Accounts]").count(), 2);
+        let mut lines = wide.split("[EVM Accounts]").skip(1);
         for _ in 0..2 {
             let group = lines.next().unwrap();
             for label in [
@@ -1507,7 +1582,7 @@ mod tests {
         app.key(Key::Down, &mut p);
         assert_eq!(app.account, 7);
         let compact = render(&app, &p, 50, 21);
-        assert!(compact.contains("[EVM Account]") && compact.contains("• Monad"));
+        assert!(compact.contains("[EVM Accounts]") && compact.contains("• Monad"));
         drop(p);
         let p = Profile::open(dir.path()).unwrap();
         assert_eq!(p.preferred_network(0), 1);
@@ -1586,13 +1661,13 @@ mod tests {
         app.key(Key::Down, &mut p);
         app.key(Key::Enter, &mut p);
         assert_eq!(app.screen, Screen::Address);
-        assert_eq!(app.selected().slug, "eth");
+        assert_eq!(app.selected(&p).slug, "eth");
         assert!(p.accounts().is_empty());
         app.key(Key::Esc, &mut p);
         assert_eq!(app.screen, Screen::Networks);
         for query in ["monero", "xmr"] {
             app.input(query);
-            assert!(app.results().is_empty());
+            assert!(app.results(&p).is_empty());
             app.key(Key::Enter, &mut p);
             assert_eq!(app.screen, Screen::Networks);
             app.filter.clear();

@@ -19,7 +19,7 @@ pub struct Client(reqwest::blocking::Client);
 
 // Classify the cause without exposing the URL (which may contain an address).
 #[cfg(not(target_arch = "wasm32"))]
-fn transport_error(e: reqwest::Error) -> &'static str {
+pub(crate) fn transport_error(e: reqwest::Error) -> &'static str {
     use std::error::Error;
     if e.is_timeout() {
         return "Request timed out";

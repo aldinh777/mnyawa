@@ -19,6 +19,9 @@ pub(super) enum Step {
     Results,
     Challenge,
     Derive,
+    MoneroHeight,
+    MoneroConfirm,
+    MoneroUnlock,
     Authorize,
     Proof,
 }
@@ -42,6 +45,8 @@ pub(super) struct Recovery {
     entropy: Zeroizing<Vec<u8>>,
     import: Option<Import>,
     scan: Option<Scan>,
+    resume: bool,
+    restore: Option<u64>,
     pub tick: usize,
     pub cursor: usize,
     challenge: String,
@@ -53,7 +58,7 @@ impl Recovery {
     pub fn sensitive(&self) -> bool {
         matches!(
             self.step,
-            Words | Password | Repeat | Authorize | Derive | UnlockImport
+            Words | Password | Repeat | Authorize | Derive | UnlockImport | MoneroUnlock
         )
     }
     pub fn expired(&self) -> bool {
@@ -95,6 +100,13 @@ impl Recovery {
     }
 
     pub fn input(&mut self, value: &str) -> Result<()> {
+        if self.step == MoneroHeight {
+            if self.input.len() + value.len() > 9 || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("Enter a numeric block height");
+            }
+            self.input.push_str(value);
+            return Ok(());
+        }
         if !self.sensitive() && self.step != Challenge {
             return Ok(());
         }
@@ -171,6 +183,31 @@ impl Recovery {
             "Hidden input ••••"
         };
         match self.step {
+            MoneroHeight => format!(
+                "Monero · Cake Wallet BIP39\nPrimary address only. No subaddresses.\n\nRestore height  {}▏\n{}\n0 scans all blocks. This can take days.\nA late start misses earlier payments.",
+                self.input.as_str(),
+                if self.resume {
+                    "Restart replaces your checkpoint.\nLeave blank to resume instead."
+                } else {
+                    "Start before your first payment."
+                }
+            ),
+            MoneroConfirm => format!(
+                "Scan Monero · primary address only?\n{}\n{}\nNode sees your IP and block range.\nKeys and address stay on this device.\n\nSave address and balance in plaintext.\nEncrypt scan progress. No auto-scan.\nIncludes locked funds. Excludes mempool.",
+                self.restore.map_or_else(
+                    || "Resume at the next unscanned block.\n[r] Restart from a different height"
+                        .into(),
+                    |h| if self.resume {
+                        format!("Replace progress from block {h}")
+                    } else {
+                        format!("Start at block {h}")
+                    }
+                ),
+                mnyawa_chains::monero::NODE
+            ),
+            MoneroUnlock => format!(
+                "Monero · Unlock for one scan\nVault password · {entered}\n\nEnter starts the scan."
+            ),
             Words => unreachable!("Word entry uses the masked grid"),
             UnlockImport => format!(
                 "Global vault password · {entered}\n\nUse the same password for every seed wallet.\nUnlock once to encrypt this import."
@@ -244,11 +281,57 @@ impl Recovery {
 }
 
 impl App {
+    pub(super) fn start_monero(&mut self, p: &Profile) {
+        if self.monero.is_some() {
+            self.message = "Monero scan already running".into();
+            return;
+        }
+        let resume = p.monero_index((&self.group, &self.wallet)).is_some();
+        self.recovery = Recovery {
+            step: if resume { MoneroConfirm } else { MoneroHeight },
+            resume,
+            ..Recovery::default()
+        };
+        self.screen = Screen::Recovery;
+    }
+    pub(super) fn pause_monero(&mut self, p: &mut Profile) {
+        if let Some(job) = self.monero.take() {
+            self.message = match job.pause(p) {
+                Ok(()) => "XMR paused. Press m on XMR to resume.",
+                Err(e) => e,
+            }
+            .into();
+        }
+    }
+    pub(super) fn poll_monero(&mut self, p: &mut Profile) -> Option<usize> {
+        let job = self.monero.as_ref()?;
+        if job.index(p).is_none() {
+            self.monitor_open = false;
+            self.monero = None;
+            return None;
+        }
+        match job.poll(p) {
+            Ok(Some(update)) if update.done => {
+                self.monitor_open = false;
+                self.monero = None;
+                if p.accounts()[update.index].location() == self.location(p) {
+                    return Some(update.index);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.monitor_open = false;
+                self.monero = None;
+                self.message = e.into();
+            }
+        }
+        None
+    }
     pub(super) fn recovery_key(&mut self, key: Key, p: &mut Profile) -> Result<Action> {
         if self.recovery.step == Derive && key == Key::Enter {
             let derived = p.derive_next(
                 (&self.group, &self.wallet),
-                self.selected(),
+                self.selected(p),
                 &self.recovery.input,
             );
             self.recovery.clear();
@@ -260,6 +343,14 @@ impl App {
             return Ok(Action::Stay);
         }
         let r = &mut self.recovery;
+        if r.step == MoneroConfirm {
+            if key == Key::Char('y') {
+                r.step = MoneroUnlock
+            } else if key == Key::Char('r') && r.resume {
+                r.step = MoneroHeight;
+            }
+            return Ok(Action::Stay);
+        }
         if matches!(r.step, Preview | Details) {
             match key {
                 Key::Tab | Key::BackTab => {
@@ -325,6 +416,31 @@ impl App {
                 r.editing_word = r.step == Words;
             }
             Key::Enter => match r.step {
+                MoneroHeight => {
+                    r.restore = if r.resume && r.input.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            r.input
+                                .parse::<u64>()
+                                .ok()
+                                .filter(|v| *v < 500_000_000)
+                                .ok_or("Enter a restore height or 0 for all blocks.")?,
+                        )
+                    };
+                    r.clear();
+                    r.step = MoneroConfirm;
+                }
+                MoneroUnlock => {
+                    let job = p.start_monero(
+                        (&self.group, &self.wallet),
+                        std::mem::take(&mut r.input),
+                        r.restore,
+                    );
+                    let (index, job) = job?;
+                    self.opened(p, index);
+                    self.monero = Some(job);
+                }
                 Words => {
                     r.editing_word = false;
                     if r.word_grid().invalid.contains(&true) {

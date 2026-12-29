@@ -14,6 +14,8 @@ Run `just check` for formatting, lint, tests and local links. For documentation 
 | [Line prompts](../apps/tui/tests/watch.rs) | Onboarding, cancellation, invalid addresses, rejection of the old offline shortcut, duplicates and reopen |
 | [Wallet](../crates/wallet/src/watch.rs) | Profile migrations, locking, exact totals, USD ordering, cached readings, partial failures and rollback |
 | [NEAR names](../crates/wallet/src/watch/names.rs) | Funded names, duplicates, zero balances, incomplete results, cancellation, rollback and watch-only status after reopen |
+| [Monero](../crates/chains/src/monero/tests.rs) | Cake BIP39 vector, legacy and encrypted payments, spent outputs, duplicate keys, ordered parallel scanning, adaptive batch sizing, recovery and contiguous downloads to the tip, streamed download sizes with and without a known total, four-batch buffering, refill and rewind, live worker counts, [scan monitor layout](../apps/tui/src/tui/view/monitor.rs) at 50 × 21, short responses, provider failures, mid-batch cancellation, next-block resume, unchanged tip, malformed batches and reorganization |
+| [Monero cache](../crates/wallet/src/watch/vault/monero.rs) | Version 11 migration, wrong password, damaged checkpoint, 256-block save interval, pause and reopen, write rollback, price-only refresh targets and deletion |
 | [Network fixtures](../crates/chains/src/fixtures.rs) | Response validation, provider identity, BTC fallback, FastNEAR account matching and RPC fallback, USD quotes and comparison timestamps |
 
 ### Saved menus and selections
@@ -24,7 +26,7 @@ Use an isolated profile and synthetic entries with external traffic blocked.
 2. Open a wallet with **Enter**. Highlight another wallet and cancel. Reopen the terminal and verify that it restores the opened wallet and the saved order.
 3. Open **g** and move a group. Confirm that the Wallets order stays unchanged. Rename the moved group and verify its position after a restart. Check that only empty groups and wallets can be deleted.
 4. Check single and grouped EVM and NEAR rows. Switch members with **←/→**, then restart. Check that each selection survives USD reordering. Deleting one NEAR address must preserve the others.
-5. Check [profile migrations](STORAGE.md#current-terminal-profile) through version 11 and failed writes. Verify that failed menu changes leave the saved order and active wallet intact.
+5. Check [profile migrations](STORAGE.md#current-terminal-profile) through version 12 and failed writes. Verify that failed menu changes leave the saved order and active wallet intact.
 
 Passing offline fixtures does not establish endpoint availability or mainnet correctness.
 
@@ -35,6 +37,8 @@ Run `just browser-check` to test the bundled WebAssembly with synthetic response
 For interactive checks use `just browser` with a disposable browser profile and block external traffic. Check narrow and desktop layouts, all four themes and keyboard navigation. Press **t**, use arrow keys to preview, then cancel with **Esc**. Apply a theme and reload. Verify that blocked localStorage shows a warning without changing the wallet. The bundle tests check legacy preferences and local icon references. Review a synthetic address and confirm no requests before **Save and fetch**. Block the requests, verify the account remains saved and confirm reload sends no requests. Try duplicate entry, search, masking, clipboard denial, refresh with blocked traffic and removal cancellation. Switch groups and wallets. Rename a group, reload and confirm its wallets and cached readings survive. Check that deleting one shared EVM account leaves other wallets intact. Deny site storage in a fresh profile and confirm that editing the form cannot dismiss the warning or enable saving.
 
 ## Live provider checks
+
+For an explicitly requested Cake Wallet node check, run `cargo test --locked -p mnyawa-chains live_monero_node -- --ignored --nocapture`. This checks mainnet synchronization, the latest blocks, genesis and a historical RingCT batch. It uses public heights without opening a wallet.
 
 Use `just providers` only when you intend to contact public services. This separate test uses synthetic addresses, public protocol fixtures and asset IDs, never a saved watch profile. The terminal progress bar counts completed provider checks, including failures. Shared price checks count once per asset and skipped balances do not count. The results table groups primary and backup endpoints by network, and check (Balance or Price in USD). Terminals show providers in cyan, successes in green, failures in red and skipped checks in yellow. Redirect output or set `NO_COLOR=1` to omit color codes. The totals count networks with at least one successful route per check. It reports the same price results on networks sharing an asset and skips the Monero balance. It exits unsuccessfully when any target lacks a successful lookup for a required capability. An OK confirms a response the parser accepted for that fixture.
 

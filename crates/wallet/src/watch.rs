@@ -228,7 +228,15 @@ impl Account {
     pub fn target(&self) -> Target {
         Target {
             slug: self.chain().slug,
-            scope: Scope::Address(self.address.clone()),
+            scope: if self.network == "xmr" {
+                Scope::Prices {
+                    group: self.group.clone(),
+                    wallet: self.wallet.clone(),
+                    market: self.chain().market_id(),
+                }
+            } else {
+                Scope::Address(self.address.clone())
+            },
         }
     }
 }
@@ -318,7 +326,7 @@ impl Profile {
             }
             data.version = 2;
         }
-        if !matches!(data.version, 2..=11)
+        if !matches!(data.version, 2..=12)
             || (data.version < 11 && !data.menu.group_order.is_empty())
             || (data.version < 10 && !data.menu.empty())
             || (data.version < 6 && !data.seeds.is_empty())
@@ -338,12 +346,22 @@ impl Profile {
             .as_secs();
         let valid_time = |s: &Snapshot| s.time > 0 && s.time <= now.saturating_add(300);
         let mut selections = BTreeSet::new();
+        let mut xmr_addresses = BTreeSet::new();
+        let mut xmr_wallets = BTreeSet::new();
         for a in &mut data.accounts {
             if !valid_name(&a.group)
                 || !valid_name(&a.wallet)
-                || !NETWORKS
-                    .iter()
-                    .any(|n| n.slug == a.network && n.validate(&a.address))
+                || if a.network == "xmr" {
+                    data.version < 12
+                        || !vault::monero::valid(a)
+                        || !xmr_addresses.insert(a.address.clone())
+                        || !xmr_wallets.insert((a.group.clone(), a.wallet.clone()))
+                } else {
+                    a.origin.as_ref().is_some_and(|o| o.monero.is_some())
+                        || !NETWORKS
+                            .iter()
+                            .any(|n| n.slug == a.network && n.validate(&a.address))
+                }
             {
                 return Err(INVALID);
             }
@@ -358,7 +376,8 @@ impl Profile {
             }
             if let Some(origin) = &a.origin
                 && (data.version < 3
-                    || !mnyawa_chains::recovery::valid_path(a.chain(), &origin.path))
+                    || (a.network != "xmr"
+                        && !mnyawa_chains::recovery::valid_path(a.chain(), &origin.path)))
             {
                 return Err(INVALID);
             }

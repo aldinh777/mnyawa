@@ -1,4 +1,5 @@
 //! Versioned local vault. Only public derivation references enter watch.json.
+pub mod monero;
 use super::*;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -20,6 +21,8 @@ const SIZE: usize = 24 + 33 + 16;
 pub(super) struct Origin {
     salt: [u8; 16],
     pub(super) path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) monero: Option<monero::Cache>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -292,6 +295,9 @@ impl Import {
 
 impl Account {
     pub fn candidate(&self) -> Option<Candidate> {
+        if self.network == "xmr" {
+            return None;
+        }
         Some(Candidate {
             network: self.chain(),
             address: self.address.clone(),
@@ -335,6 +341,7 @@ impl Profile {
                 origin: (c.network.slug != "near" || near::implicit(&c.address)).then(|| Origin {
                     salt: import.sealed.salt,
                     path: c.path.clone(),
+                    monero: None,
                 }),
                 balance: Some(Snapshot {
                     time: snapshot.time,
@@ -418,6 +425,7 @@ impl Profile {
             Some(Origin {
                 salt: seed.salt,
                 path: c.path.clone(),
+                monero: None,
             }),
         )
     }

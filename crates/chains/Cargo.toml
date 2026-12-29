@@ -31,3 +31,7 @@ sha2 = "0.10"
 hmac = "0.12"
 schnorrkel = "0.11"
 substrate-bip39 = "0.6"
+monero-wallet = "0.2"
+monero-epee = "0.2"
+curve25519-dalek = "4"
+serde = { version = "1", features = ["derive"] }

@@ -47,6 +47,8 @@ Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive term
 
 For a test phrase, choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase · BIP39** with **↓** and **Enter**. Review the [scan scope](docs/CHAINS.md#terminal-bip39-paths) before pressing **y**. Press **s** to save funded entries and an encrypted vault. The terminal then fetches USD prices and 24-hour comparisons automatically. The first saved seed wallet sets one password for all seed wallets in this profile, across groups. Each import, derivation and proof requires local authorization. For another account, press **i**, select the network and unlock locally. Review the first unsaved receiving address and press **y** to save it even at zero balance. Press **p** on a derived entry for an offline ownership proof. There is no transaction signing or broadcast.
 
+For [Monero](docs/FLOWS.md#monero-balance), open a saved BIP39 wallet, press **i** and select **Monero**. Choose a restore height, confirm and unlock. Only the Cake Wallet BIP39 primary address is covered. Initial import skips XMR, so a phrase funded only on Monero cannot create a saved wallet yet.
+
 For a public address, follow these steps.
 
 1. Press **Enter** on **Create wallet**. Name the wallet or accept **Watch Only**. Saving uses the current group or creates **Main** if no groups exist. Confirm the **Watch Only** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
@@ -71,14 +73,15 @@ Press **g** for Groups or **w** for Wallets. Both menus use the same keys.
 
 The terminal saves the two menu orders independently and reopens the last active wallet on launch. Moving a wallet keeps it in its original group. See [wallet flows](docs/FLOWS.md#onboarding-and-portfolio) for how opening a group selects a wallet.
 
-**Opening or switching wallets requests fresh balances and prices for the current wallet.** Its public addresses go to the corresponding balance providers. There is no timed refresh.
+**Opening or switching wallets requests fresh balances and prices for the current wallet.** Monero refreshes the price only. Other networks send their public addresses to balance providers. There is no timed refresh.
 
 | Portfolio key | Action |
 | --- | --- |
 | **↑ / ↓** | Select an account |
-| **← / →** | Switch networks under **[EVM Account]** or addresses under **[Near Account]** |
+| **← / →** | Switch networks under **[EVM Accounts]** or addresses under **[Near Accounts]** |
 | **i** | Add an account to the current wallet |
-| **r / R** | Refresh all balances and prices in the current wallet |
+| **r / R** | Refresh balances and prices in the current wallet. XMR refreshes price only |
+| **m** | Resume the selected Monero account. Press **r** on the confirmation screen to restart from a new height |
 | **d / Delete** | Review removal of the selected account. Confirm with **y** |
 | **q** | Quit from the home screen |
 

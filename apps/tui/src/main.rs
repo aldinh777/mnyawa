@@ -55,6 +55,12 @@ fn deletion_summary(p: &Profile, index: usize) -> Result<String> {
     let entries = p.account_entries(index)?;
     let a = &p.accounts()[index];
     let (group, wallet) = a.location();
+    if a.chain().slug == "xmr" {
+        return Ok(format!(
+            "{group}  /  {wallet} · Monero\n{}\n\nRemove this address, balance and encrypted scan progress? Your vault stays on disk. Funds stay on-chain.",
+            masked_address(a.address())
+        ));
+    }
     if a.chain().slug == "near"
         && p.accounts().iter().any(|b| {
             b.location() == a.location() && b.chain().slug == "near" && b.address() != a.address()
@@ -113,7 +119,16 @@ fn show(i: usize, a: &Account) {
     let n = a.chain();
     let (group, wallet) = a.location();
     println!("\n{group} / {wallet} · {}", n.account_type());
-    println!("{}. {} · {}", i + 1, n.name, n.scope());
+    println!(
+        "{}. {} · {}",
+        i + 1,
+        n.name,
+        if n.slug == "xmr" {
+            "Primary only. Scan in the interactive terminal."
+        } else {
+            n.scope()
+        }
+    );
     let balance = a
         .balance()
         .map(|(v, t)| format!("{} {} ({})", compact_balance(&v), n.symbol, age(t)))
@@ -140,6 +155,10 @@ fn show(i: usize, a: &Account) {
     disclosure(n);
 }
 fn disclosure(n: &Network) {
+    if n.slug == "xmr" {
+        println!("Price via {} (XMR only). No balance scan.", n.price_host());
+        return;
+    }
     println!(
         "Address lookup via {}. Price via {} ({} only). No history scan.",
         n.balance_hosts(),
