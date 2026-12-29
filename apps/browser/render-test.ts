@@ -25,8 +25,7 @@ for (const text of [
   'Lagoon',
   'Midnight',
   'Paper',
-  'Apply theme',
-  'Create wallet',
+  'Watch a public address',
   'Group name',
   'Wallet name',
   'Review address',
@@ -38,7 +37,27 @@ for (const text of [
 ]) {
   assert.ok(body.includes(text), 'missing ' + text);
 }
+assert.ok(!body.includes('Apply theme'));
+assert.ok(body.includes('Close theme picker'));
 const picker = body.split('aria-label="Choose a network"')[1].split('</dialog>')[0];
 assert.ok(!picker.includes('Monero') && !picker.includes('XMR'));
 assert.ok(!body.includes('https://'));
 console.log('Svelte onboarding markup and network picker passed');
+const { body: welcome } = render(App, { props: { core, workerSource: 'offline-test' } });
+for (const action of ['Create a new wallet', 'Import recovery phrase', 'Watch a public address']) {
+  assert.ok(welcome.includes(action));
+}
+assert.ok(!welcome.includes('Group name'));
+assert.ok(!body.includes('Import recovery phrase'));
+
+const { default: SeedGrid } = await import('./src/SeedGrid.svelte');
+for (const mode of ['import', 'confirm', 'display']) {
+  const { body: grid } = render(SeedGrid, { props: { mode } });
+  assert.equal(grid.match(/class="word-cell"/g)?.length, 12);
+  assert.ok(grid.includes('Show words'));
+  if (mode === 'display') assert.equal(grid.match(/••••/g)?.length, 12);
+  else {
+    assert.equal(grid.match(/type="password"/g)?.length, 12);
+    assert.ok(grid.includes('aria-label="Word 12"') && grid.includes('pattern="[a-z]{1,8}"'));
+  }
+}

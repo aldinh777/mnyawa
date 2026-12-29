@@ -20,26 +20,34 @@ The project name and terminal command come from **Mnya**la **Wa**llet.
 
 The design covers five overlapping [account types](docs/CHAINS.md#account-types) for tracking holdings and recovering accounts.
 
-Both clients watch public addresses. The interactive terminal also supports experimental [BIP39 import](docs/FLOWS.md#terminal-bip39-import). Use disposable test phrases only. Never enter recovery words in the browser, line prompts or public address fields.
+Both clients watch public addresses. The interactive terminal also supports experimental [BIP39 import](docs/FLOWS.md#terminal-bip39-import). Use disposable test phrases only. Never enter real recovery words in either client. Keep all recovery words out of line prompts and public address fields.
 
-## Run the watch-only browser wallet
+## Run the browser wallet
 
-With Rust 1.100.0, Bun, npm, Python 3 and just installed, run these commands from the project root.
+With Rust 1.100.0, Clang with WebAssembly support, Bun, npm, Python 3 and just installed, run these commands from the project root.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 just browser
 ```
 
-Open [Mnyala on localhost](http://127.0.0.1:4173). Name the group and wallet or keep **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help**.
+Open [Mnyala on localhost](http://127.0.0.1:4173). For **Watch a public address**, open **Wallet settings** to change the default **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help**.
 
-Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a group, **New wallet** to create a wallet or **Add account** to watch another address or network. **Total Portfolio** covers all wallets. The holdings list shows the selected wallet. Open a holding to see its address and exact balance.
+Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a group, **New wallet** to create a wallet or **Add account** to watch another address or network. Under **Manage groups and wallets**, rename or reorder entries and delete empty ones. **Total Portfolio** and 24-hour change cover the selected wallet. Choose a network or address within grouped EVM and NEAR holdings. Open a holding to see its address and exact balance.
 
-The browser opens saved holdings without contacting providers. Check **Refresh providers** before using a row’s refresh button. It requests that network’s balance and price immediately. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
+**Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. See **Refresh providers** for destinations. Press **r** to refresh the wallet or refresh one row. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
-Use the palette button or press **t** outside a form field to preview **Ember**, **Lagoon**, **Midnight** or **Paper**. Choose **Apply theme** to save it in this browser. **Esc** cancels the preview.
+Use the palette button or press **t** outside a form field to choose **Ember**, **Lagoon**, **Midnight** or **Paper**. Clicking a theme or using the arrow keys applies and saves it immediately.
 
-The experimental browser profile is unencrypted and separate from the terminal wallet. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
+Public portfolio data is unencrypted. Seed vaults are encrypted. Browser and terminal profiles are separate. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
+
+## Test browser seed wallets
+
+Existing portfolios can access all three options through **New wallet**. Data previously saved on port 4174 stays separate.
+
+**Use disposable test phrases only. Never deposit funds.** Independent review is pending. Choose **Create a new wallet**, **Import recovery phrase** or **Watch a public address**. Seed setup requires persistent site storage. The local password protects every seed wallet in this profile. Keep a separate offline backup. Clearing site data deletes the vault.
+
+After import, review the optional index-0 balance scan. Choose **Add account** to preview a receiving address offline. See [browser seed flows](docs/FLOWS.md#experimental-browser-seed-wallets) and [security limits](docs/BROWSER-SECURITY.md).
 
 ## Run the terminal wallet
 
@@ -59,7 +67,7 @@ Press **t** on the welcome or portfolio screen to choose a theme. Preview the he
 
 ### Terminal shortcuts
 
-Press **g** for Groups or **w** for Wallets. Both menus use the same keys.
+Press **g** for Groups or **w** for Wallets. Seed wallets have an extra export shortcut.
 
 | Key | Action |
 | --- | --- |
@@ -68,8 +76,11 @@ Press **g** for Groups or **w** for Wallets. Both menus use the same keys.
 | **Enter** | Open the highlighted entry |
 | **a** | Add a group or create a wallet in the current group |
 | **e** | Rename the highlighted entry |
+| **x** | Export the highlighted seed wallet’s phrase after password verification |
 | **d / Delete** | Delete an empty group or wallet after confirmation |
 | **Esc** | Go back |
+
+For an offline backup, press **w**, highlight a seed wallet and press **x**. Enter its vault password. The numbered grid starts masked. Press **u** to show or hide the words, **c** then **y** to copy, or **Esc** to lock. Clipboard history and terminal recordings may retain the words. The grid locks after 120 seconds.
 
 The terminal saves the two menu orders independently and reopens the last active wallet on launch. Moving a wallet keeps it in its original group. See [wallet flows](docs/FLOWS.md#onboarding-and-portfolio) for how opening a group selects a wallet.
 

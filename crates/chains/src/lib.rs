@@ -372,8 +372,7 @@ thread_local! {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod monero;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "browser-derivation"))]
 pub mod recovery;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod near;

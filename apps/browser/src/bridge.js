@@ -21,13 +21,15 @@ export function bridge(bytes) {
   };
 }
 
-async function request({ url, body }) {
+async function request({ url, body }, signal) {
   const options = {
     credentials: 'omit',
     redirect: 'error',
     referrerPolicy: 'no-referrer',
     cache: 'no-store',
-    signal: AbortSignal.timeout(8000),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+      : AbortSignal.timeout(8000),
   };
   if (body !== null)
     Object.assign(options, {
@@ -53,16 +55,73 @@ async function request({ url, body }) {
   }
 }
 
-export async function lookup(core, op, { network, address }, send = request) {
+export async function lookup(core, op, { network, address, time, backup }, send = request, signal) {
   const replies = [];
   for (;;) {
-    const step = core(op, { network, address: op === 'balance' ? address : undefined, replies });
+    signal?.throwIfAborted();
+    const step = core(op, {
+      network,
+      time,
+      backup,
+      address: ['balance', 'names'].includes(op) ? address : undefined,
+      replies,
+    });
     if (!step.request) return step;
-    if (replies.length >= 4) throw new Error('Request limit reached');
+    if (replies.length >= (op === 'names' ? 25 : 4)) throw new Error('Request limit reached');
     try {
-      replies.push(await send(step.request));
+      replies.push(await send(step.request, signal));
     } catch {
       replies.push(0);
     }
   }
+}
+
+// Two workers can each run a balance and a price request concurrently.
+export async function refreshRows(core, accounts, indices, progress, send, priceMarket) {
+  const next = accounts.slice();
+  const pending = indices.values();
+  const quotes = new Map();
+  async function read(key, item) {
+    try {
+      const reading = await lookup(core, key, item, send);
+      let status = reading.backup ? 'Primary failed · Backup OK' : 'Primary OK';
+      if (key === 'price') {
+        try {
+          reading.previous = await lookup(
+            core,
+            'previous',
+            { network: item.network, ...reading },
+            send,
+          );
+        } catch {
+          status += ' · 24h unavailable';
+        }
+      }
+      return { reading, status };
+    } catch {
+      return { status: 'Failed' };
+    }
+  }
+  async function worker() {
+    for (const i of pending) {
+      const item = { ...accounts[i] };
+      const status = {};
+      // A scan already checked balances. Share one quote per market after saving.
+      if (priceMarket) status.balance = item.balance.backup ? 'Backup OK' : 'Primary OK';
+      const keys = priceMarket ? ['price'] : ['balance', 'price'];
+      await Promise.all(
+        keys.map(async (key) => {
+          const market = priceMarket?.(item.network);
+          if (market && !quotes.has(market)) quotes.set(market, read(key, item));
+          const result = await (market ? quotes.get(market) : read(key, item));
+          if (result.reading) item[key] = result.reading;
+          status[key] = result.status + (!result.reading && item[key] ? ' · Saved' : '');
+        }),
+      );
+      next[i] = item;
+      progress(i, status);
+    }
+  }
+  await Promise.all([worker(), worker()]);
+  return next;
 }

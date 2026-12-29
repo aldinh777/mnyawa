@@ -1,0 +1,238 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Serialize, Deserialize)]
+struct Group {
+    name: String,
+    wallets: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Seed {
+    group: String,
+    wallet: String,
+    id: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Menu {
+    #[serde(default)]
+    seeds: Vec<Seed>,
+    groups: Vec<Group>,
+    group: String,
+    wallet: String,
+}
+
+fn unique<'a>(names: impl Iterator<Item = &'a String>) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for s in names {
+        if !valid_name(s) || !seen.insert(s) {
+            return Err("Invalid or duplicate name.");
+        }
+    }
+    Ok(())
+}
+
+impl Menu {
+    fn add(&mut self, group: &str, wallet: &str) {
+        if !self.groups.iter().any(|g| g.name == group) {
+            self.groups.push(Group {
+                name: group.into(),
+                wallets: vec![],
+            });
+        }
+        let g = self.groups.iter_mut().find(|g| g.name == group).unwrap();
+        if !wallet.is_empty() && !g.wallets.iter().any(|w| w == wallet) {
+            g.wallets.push(wallet.into());
+        }
+    }
+    fn validate(&self) -> Result<()> {
+        unique(self.groups.iter().map(|g| &g.name))?;
+        for g in &self.groups {
+            unique(g.wallets.iter())?;
+        }
+        let mut ids = BTreeSet::new();
+        let mut locations = BTreeSet::new();
+        for seed in &self.seeds {
+            if seed.id.len() != 32
+                || !seed
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !ids.insert(&seed.id)
+                || !locations.insert((&seed.group, &seed.wallet))
+                || !self
+                    .groups
+                    .iter()
+                    .any(|g| g.name == seed.group && g.wallets.contains(&seed.wallet))
+            {
+                return Err("Invalid seed wallet reference.");
+            }
+        }
+        match self.groups.iter().find(|g| g.name == self.group) {
+            Some(g)
+                if g.wallets.contains(&self.wallet)
+                    || (g.wallets.is_empty() && self.wallet.is_empty()) =>
+            {
+                Ok(())
+            }
+            None if self.groups.is_empty() && self.group.is_empty() && self.wallet.is_empty() => {
+                Ok(())
+            }
+            _ => Err("Unknown group or wallet."),
+        }
+    }
+}
+
+pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
+    let mut m: Menu = if v["menu"].is_null() {
+        let mut m = Menu::default();
+        for a in &accounts {
+            let (g, w) = location(a)?;
+            m.add(g, w);
+            if m.group.is_empty() {
+                m.group = g.into();
+                m.wallet = w.into();
+            }
+        }
+        m
+    } else {
+        serde_json::from_value(v["menu"].clone()).map_err(|_| "Invalid saved menu.")?
+    };
+    m.validate()?;
+    for a in &accounts {
+        let (g, w) = location(a)?;
+        m.add(g, w);
+    }
+    let action = v["action"].as_str().unwrap_or("load");
+    match action {
+        "load" => {}
+        "select" | "create" | "group" => {
+            let g = name(&v["group"])?;
+            let w = if action == "group" || (action == "select" && v["wallet"] == "") {
+                ""
+            } else {
+                name(&v["wallet"])?
+            };
+            if action != "select" {
+                if m.groups
+                    .iter()
+                    .any(|x| x.name == g && (w.is_empty() || x.wallets.iter().any(|s| s == w)))
+                {
+                    return Err("Name already exists.");
+                }
+                m.add(g, w);
+                if action == "create"
+                    && let Some(id) = v["seedId"].as_str()
+                {
+                    m.seeds.push(Seed {
+                        group: g.into(),
+                        wallet: w.into(),
+                        id: id.into(),
+                    });
+                }
+            }
+            m.group = g.into();
+            m.wallet = w.into();
+        }
+        "rename" | "delete" | "up" | "down" => {
+            let i = m
+                .groups
+                .iter()
+                .position(|g| g.name == m.group)
+                .ok_or("Unknown group.")?;
+            let group = v["target"] == "group";
+            let wallets = &mut m.groups[i].wallets;
+            let j = if group {
+                i
+            } else {
+                wallets
+                    .iter()
+                    .position(|w| w == &m.wallet)
+                    .ok_or("Unknown wallet.")?
+            };
+            match action {
+                "rename" => {
+                    let new = name(&v["name"])?;
+                    for seed in &mut m.seeds {
+                        if seed.group == m.group {
+                            if group {
+                                seed.group = new.into();
+                            } else if seed.wallet == m.wallet {
+                                seed.wallet = new.into();
+                            }
+                        }
+                    }
+                    for a in &mut accounts {
+                        if a["group"] == m.group && (group || a["wallet"] == m.wallet) {
+                            a[if group { "group" } else { "wallet" }] = json!(new);
+                        }
+                    }
+                    if group {
+                        m.groups[i].name = new.into();
+                        m.group = new.into();
+                    } else {
+                        wallets[j] = new.into();
+                        m.wallet = new.into();
+                    }
+                }
+                "delete" if group => {
+                    if !wallets.is_empty() {
+                        return Err("Remove all wallets first.");
+                    }
+                    m.groups.remove(i);
+                    m.group = m.groups.first().map(|g| g.name.clone()).unwrap_or_default();
+                    m.wallet = m
+                        .groups
+                        .first()
+                        .and_then(|g| g.wallets.first())
+                        .cloned()
+                        .unwrap_or_default();
+                }
+                "delete" => {
+                    if accounts
+                        .iter()
+                        .any(|a| a["group"] == m.group && a["wallet"] == m.wallet)
+                    {
+                        return Err("Remove all accounts first.");
+                    }
+                    if let Some(k) = m
+                        .seeds
+                        .iter()
+                        .position(|s| s.group == m.group && s.wallet == m.wallet)
+                    {
+                        if v["removeSeed"] != m.seeds[k].id {
+                            return Err("Unlock this seed wallet before deleting it.");
+                        }
+                        m.seeds.remove(k);
+                    }
+                    wallets.remove(j);
+                    m.wallet = wallets.first().cloned().unwrap_or_default();
+                }
+                _ => {
+                    let k = if action == "up" {
+                        j.checked_sub(1)
+                    } else {
+                        Some(j + 1)
+                    }
+                    .ok_or("Already first.")?;
+                    if group {
+                        if k >= m.groups.len() {
+                            return Err("Already last.");
+                        }
+                        m.groups.swap(j, k);
+                    } else {
+                        if k >= wallets.len() {
+                            return Err("Already last.");
+                        }
+                        wallets.swap(j, k);
+                    }
+                }
+            }
+        }
+        _ => return Err("Unknown menu action."),
+    }
+    m.validate()?;
+    Ok(json!({"menu":m,"accounts":accounts}))
+}

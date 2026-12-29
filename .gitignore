@@ -12,3 +12,4 @@ __pycache__/
 
 /apps/browser/node_modules/
 /apps/browser/dist/
+/apps/browser/dist-seed-test/

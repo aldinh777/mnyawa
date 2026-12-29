@@ -21,7 +21,7 @@ num-bigint = "0.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking","rustls-tls-native-roots"] }
-bitcoin = { version="0.32", default-features = false, features=["std"] }
+bitcoin = { version = "0.32", default-features = false, features = ["std"] }
 bip39 = { version = "3", features = ["zeroize"] }
 zeroize = "1"
 ed25519-dalek = "2"
@@ -38,3 +38,21 @@ serde = { version = "1", features = ["derive"] }
 crypto-bigint = { version = "0.5", features = ["zeroize"] }
 starknet-crypto = { version = "0.8.1", default-features = false }
 starknet-types-core = { version = "0.2.4", default-features = false, features = ["secret-felt"] }
+
+[features]
+browser-derivation = ["dep:bitcoin", "dep:bip39", "dep:zeroize", "dep:ed25519-dalek", "dep:ed25519-bip32", "dep:pbkdf2", "dep:sha2", "dep:hmac", "dep:schnorrkel", "dep:substrate-bip39", "dep:crypto-bigint", "dep:starknet-crypto", "dep:starknet-types-core"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bitcoin = { version = "0.32", default-features = false, features = ["std"], optional = true }
+bip39 = { version = "3", features = ["zeroize"], optional = true }
+zeroize = { version = "1", optional = true }
+ed25519-dalek = { version = "2", optional = true }
+ed25519-bip32 = { version = "0.5", optional = true }
+pbkdf2 = { version = "0.12", optional = true }
+sha2 = { version = "0.10", optional = true }
+hmac = { version = "0.12", optional = true }
+schnorrkel = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
+substrate-bip39 = { version = "0.6", default-features = false, optional = true }
+crypto-bigint = { version = "0.5", features = ["zeroize"], optional = true }
+starknet-crypto = { version = "0.8.1", default-features = false, optional = true }
+starknet-types-core = { version = "0.2.4", default-features = false, features = ["secret-felt"], optional = true }

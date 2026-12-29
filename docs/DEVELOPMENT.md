@@ -16,11 +16,13 @@ Use the [product goals](PRODUCT.md) for future pricing preferences and cost acco
 
 ## Browser development
 
+Install Clang with a wasm32 backend for secp256k1. The build compiles the public bridge and vault separately into one page. Persistent site storage is required for seed setup. Use disposable test wallets only. Do not publish the build.
+
 Install the pinned Rust toolchain and run `rustup target add wasm32-unknown-unknown` at the repository root. The browser build uses npm with [one lockfile](../apps/browser/package-lock.json) for Svelte 5.60.2 and Bun for bundling. Tested locally with Bun 1.5.0, Node 26.15.1 and npm 12.2.3.
 
 - `just browser-build` builds Rust WASM, installs missing frontend dependencies and bundles the page in `apps/browser/dist/index.html`. Run it again after edits. After lockfile changes run `npm ci --ignore-scripts` in `apps/browser`.
-- `just browser` serves that directory on [127.0.0.1](http://127.0.0.1:4173) with Python 3. It builds only when the page is missing.
-- `just browser-check` rebuilds and runs offline fixtures and a Svelte render check. Run this separately from `just check`.
+- `just browser` serves that directory on [127.0.0.1](http://127.0.0.1:4173) with Python 3. It rebuilds before serving.
+- `just browser-check` rebuilds and runs offline portfolio and vault fixtures and a Svelte render check. Run this separately from `just check`.
 
 ## Proposed SQLite and transaction milestone
 

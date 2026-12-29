@@ -23,4 +23,4 @@ The native contract adapter uses [starknet-crypto](https://github.com/xJonathanL
 
 ## Browser
 
-The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The build embeds the MIT notices for Svelte, clsx, esm-env and devalue in the page. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation.
+The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The build embeds the MIT notices for Svelte, clsx, esm-env and devalue in the page. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The watch-only browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation. The separate test worker uses the existing Rust vault and derivation dependencies listed above, including bitcoin and bip39. It excludes reqwest and the Monero scanner.

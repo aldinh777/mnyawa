@@ -791,6 +791,15 @@ impl App {
             pane.width.into(),
             theme,
         );
+        if self.screen == Screen::Wallets
+            && self
+                .wallet_entries(p)
+                .get(self.cursor)
+                .is_some_and(|w| p.is_seed_wallet((w.group, w.name)))
+        {
+            hints
+                .push(Line::from("[x] Export seed phrase · Password required").fg(theme.highlight));
+        }
         if self.screen == Screen::Names {
             let hint = match (&self.name_lookup, &self.name_review) {
                 (Some(_), _) => "[Esc] Cancel lookup",
@@ -804,6 +813,10 @@ impl App {
         }
         if self.screen == Screen::Recovery {
             let hint = match self.recovery.step {
+                Step::Export => "[Enter] Unlock   [Ctrl+U] Clear   [Esc] Back",
+                Step::Backup => "[u] Unmask   [c] Copy   [Esc] Lock",
+                Step::Revealed => "[u] Mask   [c] Copy   [Esc] Lock",
+                Step::ConfirmCopy => "[y] Copy phrase   [n] Cancel   [Esc] Lock",
                 Step::Preview => "[Tab] All checks & providers",
                 Step::Details => "[↑↓] Check   [PgUp/PgDn] Jump   [Tab] Back",
                 Step::PickContract => "[↑↓] Contract   [Enter] Select   [Esc] Back",
@@ -1305,6 +1318,49 @@ impl App {
                     );
                 }
             }
+            Screen::Recovery if self.recovery.phrase.is_some() => {
+                let r = &self.recovery;
+                let phrase = r.phrase.as_ref().unwrap();
+                let warning = if r.step == Step::ConfirmCopy {
+                    "Copy all words to the system clipboard?\nApps and clipboard history may retain them."
+                } else {
+                    "Keep these words private. Write them down\nin order. Terminal recordings may retain them."
+                };
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from(format!("{} / {}", self.group, self.wallet)).bold(),
+                        Line::from(format!("Seed phrase · {} words", phrase.word_count()))
+                            .fg(theme.highlight),
+                    ]),
+                    body,
+                );
+                f.render_widget(
+                    Paragraph::new(warning).fg(theme.accent),
+                    Rect::new(body.x, body.y + 2, body.width, 2),
+                );
+                let columns = if body.width >= 64 { 4 } else { 3 };
+                let width = body.width / columns;
+                for (i, word) in phrase.words().enumerate() {
+                    let i = i as u16;
+                    let cell = Rect::new(
+                        body.x + i % columns * width,
+                        body.y + 4 + i / columns,
+                        width - 1,
+                        1,
+                    );
+                    let value = if r.step == Step::Revealed {
+                        word
+                    } else {
+                        "••••"
+                    };
+                    let line = Line::from(vec![
+                        format!(" {:>2} ", i + 1).fg(theme.muted),
+                        value.fg(theme.text),
+                    ])
+                    .bg(theme.panel);
+                    f.render_widget(line, cell);
+                }
+            }
             Screen::Recovery if self.recovery.step == Step::Words => {
                 word_grid(f, body, theme, self.recovery.word_grid());
             }
@@ -1331,7 +1387,32 @@ impl App {
                 f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
             }
             Screen::Recovery => {
+                let body = if let Some((label, empty)) = self.recovery.password_prompt() {
+                    let [field, _, details] =
+                        Layout::vertical([Length(3), Length(1), Min(0)]).areas(body);
+                    let input = if empty {
+                        " ▏ Type password here".fg(theme.text)
+                    } else {
+                        " •••• ▏".fg(theme.highlight).bold()
+                    };
+                    let border = Block::bordered()
+                        .title(
+                            format!(" {label} ")
+                                .bg(theme.highlight)
+                                .fg(theme.background)
+                                .bold(),
+                        )
+                        .border_style(theme.highlight)
+                        .bg(theme.panel);
+                    f.render_widget(Paragraph::new(input).block(border), field);
+                    details
+                } else {
+                    body
+                };
                 let mut text = self.recovery.lines(p, self.account);
+                if self.recovery.step == Step::Export {
+                    text = format!("{} / {}\n{text}", self.group, self.wallet);
+                }
                 if self.recovery.step == Step::Derive {
                     let n = self.selected(p);
                     let variant = mnyawa_chains::recovery::contracts(n)

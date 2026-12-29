@@ -3,6 +3,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { bridge } from './src/bridge.js';
 
+const output = 'dist';
+const vault = await readFile('../../target/wasm32-unknown-unknown/release/mnyawa_browser_vault.wasm');
+const worker = (await readFile('./src/seed-worker.js', 'utf8')).replace(
+  'VAULT_WASM',
+  vault.toString('base64'),
+);
 const bytes = await readFile('../../target/wasm32-unknown-unknown/release/mnyawa_browser.wasm');
 const networks = bridge(bytes)('networks');
 const hosts = new Set(
@@ -25,7 +31,7 @@ const build = await Bun.build({
   format: 'iife',
   minify: true,
   conditions: ['browser', 'production'],
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { SEED_WORKER: JSON.stringify(worker), 'process.env.NODE_ENV': '"production"' },
   plugins: [
     {
       name: 'svelte',
@@ -64,12 +70,12 @@ const notices = await Promise.all(
   }),
 );
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src ${[...hosts].join(' ')}; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src blob:; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src ${[...hosts].join(' ')}; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Mnyala Wallet</title>
 <link rel="icon" href="${await svg('mark')}"><style>${css}</style></head>
 <body><svg width="0" height="0" aria-hidden="true" style="position:absolute">${icons}</svg><div id="app"></div><noscript>Mnyala needs JavaScript and WebAssembly.</noscript>
 <script type="application/octet-stream" id="wasm">${bytes.toString('base64')}</script><script>${script}</script><template id="dependency-notices">${notices.join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</template></body></html>`;
-await mkdir('dist', { recursive: true });
-await writeFile('dist/index.html', html);
-console.log('Built apps/browser/dist/index.html · ' + networks.length + ' networks');
+await mkdir(output, { recursive: true });
+await writeFile(output + '/index.html', html);
+console.log('Built apps/browser/' + output + '/index.html · ' + networks.length + ' networks');

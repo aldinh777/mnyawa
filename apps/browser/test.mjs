@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { savedTheme, themes } from './src/themes.js';
-import { bridge, lookup } from './src/bridge.js';
+import { bridge, lookup, refreshRows } from './src/bridge.js';
+import { scanBalances, newAccounts } from './src/scan.js';
 
 const html = readFileSync(new URL('./dist/index.html', import.meta.url), 'utf8');
 const wasm = Buffer.from(html.match(/id="wasm">([^<]+)/)[1], 'base64');
@@ -138,6 +139,11 @@ test('storage refuses denied access and stale writes from another tab', async ()
           },
           objectStore() {
             return {
+              getAllKeys() {
+                const read = { result: [] };
+                queueMicrotask(() => read.onsuccess());
+                return read;
+              },
               get(key) {
                 const read = {};
                 queueMicrotask(() => {
@@ -174,6 +180,9 @@ test('storage refuses denied access and stale writes from another tab', async ()
     await assert.rejects(b([]), /changed/);
     const reopened = await storage();
     assert.deepEqual(await reopened(), [item]);
+    const migrated = core('profile', { accounts: [item] });
+    await reopened(migrated.accounts, migrated.menu);
+    assert.deepEqual(await a(), migrated);
     await reopened([]);
     assert.deepEqual(await a(), []);
     saved.set('watch', { accounts: null });
@@ -267,4 +276,290 @@ test('all interface icons are bundled locally without the catalog artwork', () =
   const app = readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8');
   for (const [, name] of app.matchAll(/<Icon\s+name="([^"]+)"/g)) assert.ok(names.has(name), name);
   for (const name of ['eye', 'hidden', 'check', 'palette']) assert.ok(names.has(name));
+});
+
+test('migrate, edit, reopen and delete only empty wallets and groups', () => {
+  let data = core('profile', { accounts: [item] });
+  const edit = (action, fields) => (data = core('profile', { ...data, action, ...fields }));
+  assert.equal(data.menu.wallet, 'Watch Only');
+  assert.throws(() => edit('delete', { target: 'wallet' }), /accounts/);
+  edit('rename', { target: 'wallet', name: 'Home' });
+  assert.equal(data.accounts[0].wallet, 'Home');
+  edit('create', { group: 'Main', wallet: 'Other' });
+  assert.throws(() => edit('rename', { target: 'wallet', name: 'Home' }), /duplicate/);
+  edit('up', { target: 'wallet' });
+  edit('group', { group: 'Empty' });
+  edit('up', { target: 'group' });
+  data = core('profile', JSON.parse(JSON.stringify(data)));
+  assert.equal(data.menu.group, 'Empty');
+  assert.deepEqual(data.menu.groups[1].wallets, ['Other', 'Home']);
+  edit('delete', { target: 'group' });
+  assert.equal(data.menu.wallet, 'Other');
+  edit('delete', { target: 'wallet' });
+  assert.equal(data.menu.wallet, 'Home');
+  assert.throws(() => edit('delete', { target: 'group' }), /wallets/);
+  assert.throws(() => edit('select', { group: 'Main', wallet: 'Missing' }));
+});
+
+test('wallet summary, grouped sorting, selection and separate NEAR removal', () => {
+  const entry = (network, address, n, decimals = 18) => ({
+    network,
+    address,
+    group: 'Main',
+    wallet: 'A',
+    balance: { units: n + '0'.repeat(decimals), time: now },
+    price: {
+      units: '2000000000000',
+      time: now,
+      previous: { units: '1000000000000', time: now - 86400 },
+    },
+  });
+  const accounts = [
+    { ...entry('base', address, 2), selected: true },
+    entry('near', 'one.near', 4, 24),
+    entry('eth', address, 3),
+    entry('near', 'two.near', 2, 24),
+    { ...entry('arb', address, 7), wallet: 'B' },
+  ];
+  const summary = () => core('portfolio', { accounts, group: 'Main', wallet: 'A' });
+  assert.deepEqual(summary().sections, [
+    [1, 3],
+    [2, 0],
+  ]);
+  assert.deepEqual(summary().subtotals, ['$12.00', '$10.00']);
+  assert.equal(summary().total, '$22.00');
+  assert.deepEqual(summary().change, { percent: '+100.00%', usd: '+$11.00' });
+  assert.equal(core('profile', { accounts }).accounts[0].selected, true);
+  assert.equal(core('remove', { accounts, index: 1 }).length, 4);
+  accounts[0].price.previous.time = now;
+  assert.equal(summary().change, null);
+});
+
+test('bounded refresh preserves cached balances and never reuses stale comparisons', async () => {
+  const saved = { units: '123', time: now };
+  let active = 0,
+    peak = 0;
+  const accounts = ['base', 'eth', 'arb'].map((network) => ({ ...item, network, balance: saved }));
+  const statuses = [];
+  const next = await refreshRows(
+    core,
+    accounts,
+    [0, 1, 2],
+    (i, s) => statuses.push(s),
+    async ({ url }) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active--;
+      if (!url.includes('coins.llama.fi')) return 0;
+      return JSON.stringify({
+        coins: {
+          'coingecko:ethereum': {
+            price: 2,
+            timestamp: url.includes('historical') ? now - 86400 : now,
+          },
+        },
+      });
+    },
+  );
+  assert.equal(peak, 4);
+  assert.equal(statuses.length, 3);
+  assert.equal(statuses[0].balance, 'Failed · Saved');
+  assert.deepEqual(next[0].balance, saved);
+  assert.equal(next[0].price.previous.time, now - 86400);
+  const failed = await refreshRows(
+    core,
+    next,
+    [0],
+    () => {},
+    async ({ url }) =>
+      url.includes('current')
+        ? JSON.stringify({ coins: { 'coingecko:ethereum': { price: 3, timestamp: now } } })
+        : 0,
+  );
+  assert.equal(failed[0].price.previous, undefined);
+  assert.equal(failed[0].price.units, '3000000000000');
+});
+
+test('explicit NEAR lookup returns only funded names with verified full access', async () => {
+  const near = { network: 'near', address: '07'.repeat(32) };
+  const result = await lookup(core, 'names', near, async ({ url, body }) => {
+    if (url.includes('/public_key/'))
+      return JSON.stringify({
+        public_key: url.split('/').at(-1),
+        account_ids: ['ok.near', 'limited.near', 'zero.near'],
+      });
+    if (body)
+      return rpc({
+        nonce: 1,
+        permission: body.params.account_id === 'limited.near' ? 'FunctionCall' : 'FullAccess',
+      });
+    const id = url.split('/').at(-2);
+    return JSON.stringify({ account_id: id, state: { balance: id === 'zero.near' ? '0' : '321' } });
+  });
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(
+    result.matches.map((m) => m.address),
+    ['ok.near'],
+  );
+  await assert.rejects(lookup(core, 'names', { ...near, address: 'ok.near' }, async () => 0));
+});
+
+test('browser build includes custody worker and preserves linked seed wallets', () => {
+  assert(html.includes('worker-src blob:'));
+  const seedId = 'ab'.repeat(16);
+  let state = core('profile', {
+    accounts: [],
+    action: 'create',
+    group: 'Main',
+    wallet: 'Test',
+    seedId,
+  });
+  state = core('profile', { ...state, action: 'rename', target: 'group', name: 'New' });
+  state = core('profile', { ...state, action: 'rename', target: 'wallet', name: 'Renamed' });
+  assert.deepEqual(state.menu.seeds, [{ group: 'New', wallet: 'Renamed', id: seedId }]);
+  assert.throws(() => core('profile', { ...state, action: 'delete', target: 'wallet' }), /Unlock/);
+  assert.throws(() =>
+    core('profile', { ...state, action: 'create', group: 'New', wallet: 'Other', seedId }),
+  );
+  state = core('profile', { ...state, action: 'delete', target: 'wallet', removeSeed: seedId });
+  assert.equal(state.menu.seeds.length, 0);
+});
+
+test('IndexedDB v1 upgrade adds only the vault store and keeps existing public data', async () => {
+  const { storage } = await import('./src/store.js');
+  const original = globalThis.indexedDB;
+  const created = [];
+  const legacy = { revision: 4, accounts: [item] };
+  const db = {
+    createObjectStore(name) {
+      created.push(name);
+    },
+    transaction() {
+      const tx = {
+        objectStore(name) {
+          if (name === 'vaults')
+            return {
+              getAllKeys() {
+                const request = { result: [] };
+                queueMicrotask(() => {
+                  request.onsuccess();
+                  tx.oncomplete();
+                });
+                return request;
+              },
+            };
+          return {
+            get(key) {
+              assert.equal(key, 'watch');
+              const request = { result: structuredClone(legacy) };
+              queueMicrotask(() => request.onsuccess());
+              return request;
+            },
+            put(_, key) {
+              assert.equal(key, 'write-test');
+            },
+            delete(key) {
+              assert.equal(key, 'write-test');
+            },
+          };
+        },
+      };
+      return tx;
+    },
+  };
+  globalThis.indexedDB = {
+    open(name, version) {
+      assert.equal(name, 'mnyawa-watch');
+      assert.equal(version, 2);
+      const request = { result: db };
+      queueMicrotask(() => {
+        request.onupgradeneeded({ oldVersion: 1 });
+        request.onsuccess();
+      });
+      return request;
+    },
+  };
+  try {
+    const read = await storage();
+    assert.deepEqual(created, ['vaults']);
+    const profile = core('profile', { accounts: await read() });
+    assert.equal(profile.accounts[0].address, item.address);
+    assert.deepEqual(profile.menu.seeds, []);
+  } finally {
+    if (original === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = original;
+  }
+});
+
+test('import scan keeps exact funded balances and distinguishes zero, partial and failed checks', async () => {
+  const targets = [
+    { ...item, path: 'first' },
+    { ...item, path: 'second', address: '0x' + 'cd'.repeat(20) },
+    { ...item, network: 'eth' },
+    { ...item, network: 'arb' },
+  ];
+  const results = {};
+  await scanBalances(
+    core,
+    targets,
+    new AbortController().signal,
+    (network, state) => (results[network] = state),
+    async ({ url, body }) => {
+      if (url.includes('base')) {
+        if (body.method === 'eth_chainId') return rpc('0x2105');
+        return body.params[0] === address ? rpc('0x14d1120d7b160001') : 0;
+      }
+      return rpc(body.method === 'eth_chainId' ? '0x1' : '0x0');
+    },
+  );
+  assert.equal(results.base.state, 'Funded, partial');
+  assert.equal(results.eth.state, 'Zero');
+  assert.equal(results.arb.state, 'Unknown');
+  const saved = newAccounts(core, results.base.funded, [], 'Main', 'Imported');
+  assert.equal(saved[0].balance.units, '1500000000000000001');
+  assert.equal(saved[0].path, 'first');
+  assert.equal(newAccounts(core, results.base.funded, saved, 'Main', 'Other').length, 0);
+  const requests = [];
+  const priced = await refreshRows(
+    core,
+    [saved[0], { ...saved[0], network: 'eth' }],
+    [0, 1],
+    () => {},
+    async ({ url }) => {
+      requests.push(url);
+      return JSON.stringify({
+        coins: {
+          'coingecko:ethereum': {
+            price: 12,
+            timestamp: now - (url.includes('historical') ? 86400 : 0),
+          },
+        },
+      });
+    },
+    (n) => networks.find((row) => row.slug === n).market,
+  );
+  assert.equal(requests.length, 2);
+  assert(requests.every((url) => url.includes('coins.llama.fi') && !url.includes(address)));
+  assert(priced[0].price && priced[0].price === priced[1].price);
+  assert.equal(priced[0].balance.units, saved[0].balance.units);
+});
+
+test('cancelling an import scan stops queued paths and backup requests', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  await assert.rejects(
+    scanBalances(
+      core,
+      [item, item],
+      controller.signal,
+      () => {},
+      async (_, signal) => {
+        calls++;
+        controller.abort();
+        signal.throwIfAborted();
+      },
+    ),
+    { name: 'AbortError' },
+  );
+  assert.equal(calls, 1);
 });

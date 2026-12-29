@@ -1,5 +1,5 @@
 //! Explicit lookup of named accounts controlled by a derived NEAR key.
-use super::{Client, FASTNEAR_API, FASTNEAR_RPC, Kind, Lookup, Network};
+use super::{FASTNEAR_API, FASTNEAR_RPC, Kind, Lookup, Network};
 use mnyawa_domain::AtomicAmount;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -28,13 +28,14 @@ fn named(n: &Network, id: &str) -> bool {
             || (id.len() == 54 && (id.starts_with("0s") || id.starts_with("0u"))))
 }
 
-impl Client {
+#[cfg(not(target_arch = "wasm32"))]
+impl super::Client {
     pub fn near_names(&self, n: &Network, id: &str, cancelled: impl Fn() -> bool) -> Result<Names> {
         lookup(n, id, |url, body| self.request(url, body), cancelled)
     }
 }
 
-fn lookup(
+pub fn lookup(
     n: &Network,
     id: &str,
     request: impl Fn(&str, Option<Value>) -> Result<Value>,

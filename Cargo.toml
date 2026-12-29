@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/chains", "crates/domain", "crates/wallet", "apps/tui", "apps/browser"]
+members = ["crates/chains", "crates/domain", "crates/wallet", "apps/tui", "apps/browser", "apps/browser/vault"]
 default-members = ["apps/tui"]
 resolver = "3"
 

@@ -173,7 +173,7 @@ fn kaspa_checksum(groups: Vec<u8>) -> u64 {
     sum ^ 1
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "browser-derivation"))]
 pub(super) fn kaspa_address(key: [u8; 32]) -> String {
     use bech32::ByteIterExt;
     let mut groups: Vec<_> = std::iter::once(0)

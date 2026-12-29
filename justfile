@@ -39,17 +39,18 @@ check: fmt-check lint test docs
 providers *networks:
     MNYAWA_PROBE_NETWORKS="$*" cargo test --locked -p mnyawa-chains live_providers -- --ignored --nocapture
 
-# Build the self-contained watch-only browser page
+# Build the portfolio and experimental seed vault for disposable test wallets
 browser-build:
     cargo build --locked -p mnyawa-browser --release --target wasm32-unknown-unknown
+    cargo build --locked -p mnyawa-browser-vault --release --target wasm32-unknown-unknown
     cd apps/browser && (test -d node_modules/svelte || npm ci --ignore-scripts --no-audit --no-fund) && bun build.ts
 
-# Serve the local build at http://127.0.0.1:4173 (build it first if missing)
-browser:
-    test -f apps/browser/dist/index.html || just browser-build
+# Serve the current local build at http://127.0.0.1:4173
+browser: browser-build
     python3 -m http.server 4173 --bind 127.0.0.1 --directory apps/browser/dist
 
-# Exercise the actual bundled WASM with synthetic responses
+# Exercise both WASM modules and onboarding with offline fixtures
 browser-check: browser-build
     node apps/browser/test.mjs
+    node apps/browser/seed-test.mjs
     cd apps/browser && bun render-test.ts

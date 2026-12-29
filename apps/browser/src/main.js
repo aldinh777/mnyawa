@@ -8,7 +8,7 @@ async function start() {
   );
   mount(App, {
     target: document.getElementById('app'),
-    props: { core: bridge(await WebAssembly.compile(bytes)) },
+    props: { workerSource: SEED_WORKER, core: bridge(await WebAssembly.compile(bytes)) },
   });
 }
 start().catch(() => {

@@ -121,7 +121,6 @@ impl Client {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn nearest_usd(points: &Value, target: u64) -> Result<(Quote, u64)> {
     let (time, point) = points
         .as_array()
@@ -133,9 +132,8 @@ fn nearest_usd(points: &Value, target: u64) -> Result<(Quote, u64)> {
     Ok((quote(&point[1])?, time))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Network {
-    fn previous_price(
+    pub fn previous_price(
         &self,
         timestamp: u64,
         backup: bool,
@@ -207,7 +205,7 @@ impl Network {
     ) -> Result<AtomicAmount> {
         self.balance_lookup(a, request).result
     }
-    pub(crate) fn balance_lookup(
+    pub fn balance_lookup(
         &self,
         a: &str,
         request: impl Fn(&str, Option<Value>) -> Result<Value>,
@@ -239,10 +237,7 @@ impl Network {
     ) -> Result<(Quote, u64)> {
         self.price_lookup(request).result
     }
-    pub(crate) fn price_lookup(
-        &self,
-        request: impl Fn(&str) -> Result<Value>,
-    ) -> Lookup<(Quote, u64)> {
+    pub fn price_lookup(&self, request: impl Fn(&str) -> Result<Value>) -> Lookup<(Quote, u64)> {
         match self.fetch_price(&request) {
             Err(_) => Lookup {
                 result: self.alternate_price(request),

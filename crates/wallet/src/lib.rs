@@ -57,4 +57,6 @@ mod tests {
         assert_eq!(portfolio.balance(&holding("b", "two")), None);
     }
 }
+pub mod seal;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod watch;

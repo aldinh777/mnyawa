@@ -1,3 +1,4 @@
+mod clipboard;
 mod live;
 mod recovery;
 use recovery::{Recovery, Step};
@@ -7,8 +8,8 @@ mod view;
 use crate::{Network, Profile, Result, watch_networks};
 use crossterm::{
     event::{
-        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode as Key, KeyEventKind,
-        KeyModifiers,
+        self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+        Event, KeyCode as Key, KeyEventKind, KeyModifiers,
     },
     execute,
 };
@@ -71,6 +72,7 @@ enum Action {
     FetchNamePrice,
     FindNames,
     SaveTheme,
+    CopySeed,
 }
 
 impl App {
@@ -311,6 +313,9 @@ impl App {
                     self.address.clear();
                     self.screen = Screen::Networks;
                 }
+                Screen::Recovery if self.recovery.exporting() => {
+                    self.show_wallets(p, self.cursor);
+                }
                 Screen::Recovery
                     if matches!(self.recovery.step, Step::PickContract | Step::Derive) =>
                 {
@@ -430,6 +435,17 @@ impl App {
                         self.group = w.group.into();
                         self.wallet = w.name.into();
                         self.screen = Screen::Networks;
+                    }
+                    (Key::Char('x'), Some(w)) => {
+                        if p.is_seed_wallet((w.group, w.name)) {
+                            self.group = w.group.into();
+                            self.wallet = w.name.into();
+                            self.recovery = Recovery::default();
+                            self.recovery.step = Step::Export;
+                            self.screen = Screen::Recovery;
+                        } else {
+                            self.message = "Watch-only wallets have no seed phrase.".into();
+                        }
                     }
                     (Key::Char('e'), Some(w)) => {
                         self.group = w.group.into();
@@ -729,7 +745,7 @@ impl App {
 pub(super) fn run(mut p: Profile, dir: &Path) -> Result<()> {
     let mut terminal = ratatui::try_init().map_err(|_| "Could not open terminal")?;
     let result = interactive(&mut terminal, &mut p, dir);
-    let _ = execute!(io::stdout(), DisableBracketedPaste);
+    let _ = execute!(io::stdout(), DisableFocusChange, DisableBracketedPaste);
     ratatui::restore();
     result.map_err(|_| "Terminal I/O failed")
 }
@@ -742,7 +758,7 @@ fn wallet_indices(app: &App, p: &Profile) -> Vec<usize> {
 }
 
 fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) -> io::Result<()> {
-    execute!(io::stdout(), EnableBracketedPaste)?;
+    execute!(io::stdout(), EnableBracketedPaste, EnableFocusChange)?;
     let mut app = App {
         account: p.startup_account(),
         theme: theme::load(dir),
@@ -775,6 +791,10 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             continue;
         }
         let event = event::read()?;
+        if app.recovery.lock_export(&event) {
+            app.show_wallets(p, app.cursor);
+            continue;
+        }
         let key = match event {
             Event::Paste(s) => {
                 let s = Zeroizing::new(s);
@@ -855,6 +875,15 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             }
             Action::Exit => break,
             Action::SaveTheme => app.save_theme(dir),
+            Action::CopySeed => {
+                if let Some(phrase) = &app.recovery.phrase {
+                    app.message = match clipboard::copy(phrase) {
+                        Ok(()) => "Copied. Clear your clipboard after use.",
+                        Err(e) => e,
+                    }
+                    .into();
+                }
+            }
             Action::FetchWallet(indices) => live.begin(p, indices),
         }
     }
@@ -1854,6 +1883,8 @@ mod recovery_tests {
         app.input(&password);
         assert!(!draw(&app, &p).contains(&*password));
         app.key(Key::Enter, &mut p);
+        assert!(draw(&app, &p).contains("Confirm your vault password"));
+        app.input("different");
         app.key(Key::Enter, &mut p);
         assert!(app.message.contains("differ"));
         for _ in 0..2 {

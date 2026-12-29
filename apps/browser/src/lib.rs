@@ -1,7 +1,10 @@
 #![cfg(any(target_arch = "wasm32", test))]
-//! Browser bridge. Only network slugs and untrusted response text cross the API.
+//! Watch-only browser bridge for profile edits and provider requests.
 //! Provider endpoints, exact values and validation stay in Rust.
-use mnyawa_chains::{NETWORKS, Network, Quote, total_usd, usd_balance};
+mod profile;
+use mnyawa_chains::{
+    MarketChange, NETWORKS, Network, Quote, near, total_usd, usd_balance, usd_order,
+};
 use mnyawa_domain::{AtomicAmount, MAIN, WATCH_ONLY, compact_balance, valid_name};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -24,9 +27,14 @@ fn address<'a>(n: &Network, v: &'a Value) -> Result<&'a str> {
 // The native adapters use synchronous callbacks. Replay completed responses in
 // order, returning just the first outstanding request for the browser to fetch.
 // This preserves the chain ID check before any address is sent.
-fn lookup(n: &Network, v: &Value, price: bool) -> Result<Value> {
+fn lookup(n: &Network, v: &Value, op: &str) -> Result<Value> {
     let replies = v["replies"].as_array().ok_or("Missing responses")?;
-    if replies.len() > 4 {
+    let limit = if op == "names" {
+        1 + 3 * near::NAME_LIMIT
+    } else {
+        4
+    };
+    if replies.len() > limit {
         return Err("Too many requests");
     }
     let next = RefCell::new(None);
@@ -47,12 +55,39 @@ fn lookup(n: &Network, v: &Value, price: bool) -> Result<Value> {
             _ => Err("Network or browser access failed"),
         }
     };
-    let result = if price {
-        n.price_with_backup(|url| send(url, None))
-            .map(|(q, time)| json!({"units":q.0.to_string(),"time":time,"display":q.display()}))
-    } else {
-        n.balance_with_backup(address(n, v)?, send)
-            .map(|amount| json!({"units":amount.0.to_string(),"time":v["now"]}))
+    let result = match op {
+        "names" => near::lookup(n, address(n, v)?, send, || next.borrow().is_some()).map(|names| {
+            let mut incomplete = names.incomplete;
+            let mut matches = vec![];
+            for (id, reading) in names.balances {
+                match reading.result {
+                    Ok(amount) if amount.0 > 0 => {
+                        let balance = json!({"units":amount.0.to_string(),"time":v["now"]});
+                        matches.push(json!({"address":id,"balance":balance}));
+                    }
+                    Err(_) => incomplete = true,
+                    _ => {}
+                }
+            }
+            json!({"matches": matches, "incomplete": incomplete})
+        }),
+        "previous" => {
+            let time = v["time"].as_u64().ok_or("Missing quote time")?;
+            n.previous_price(time, v["backup"] == true, |url| send(url, None))
+                .map(|(q, time)| json!({"units":q.0.to_string(),"time":time}))
+        }
+        "price" => {
+            let lookup = n.price_lookup(|url| send(url, None));
+            lookup.result.map(|(q, time)| {
+                json!({"units":q.0.to_string(),"time":time,"display":q.display(),"backup":lookup.used_backup})
+            })
+        }
+        _ => {
+            let lookup = n.balance_lookup(address(n, v)?, send);
+            lookup.result.map(|amount| {
+                json!({"units":amount.0.to_string(),"time":v["now"],"backup":lookup.used_backup})
+            })
+        }
     };
     if let Some(request) = next.into_inner() {
         return Ok(json!({"request":request}));
@@ -91,15 +126,20 @@ fn dispatch(v: &Value) -> Result<Value> {
     if op == "networks" {
         return Ok(Value::Array(NETWORKS.iter().map(|n|json!({
             "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":n.scope(),"watch":n.enabled(),"kind":n.account_type(),
-            "balanceHosts":n.balance_hosts(),"priceHosts":n.price_host()
+            "market":n.market_id(),"balanceHosts":n.balance_hosts(),"priceHosts":n.price_host()
         })).collect()));
     }
-    if op == "price" || op == "balance" {
-        return lookup(network(v)?, v, op == "price");
+    if matches!(op, "price" | "balance" | "previous" | "names") {
+        return lookup(network(v)?, v, op);
     }
     let accounts = v["accounts"].as_array().ok_or("Invalid portfolio")?;
     let mut rows = Vec::new();
     let mut holdings = Vec::new();
+    let mut changes = Vec::new();
+    let mut groups = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+    let mut near_groups = std::collections::BTreeMap::new();
+    let mut order = vec![];
+    let mut count = 0;
     let mut evm = std::collections::BTreeMap::new();
     let mut records = Vec::new();
     for (i, a) in accounts.iter().enumerate() {
@@ -114,22 +154,51 @@ fn dispatch(v: &Value) -> Result<Value> {
         };
         let units = snapshot(&a["balance"])?;
         let balance = units.map(|b| AtomicAmount(b).display_units(n.decimals));
-        let price = snapshot(&a["price"])?.map(Quote);
-        let display_price = price.as_ref().map(Quote::display);
-        let value = if let (Some(units), Some(q)) = (units, price) {
-            let amount = AtomicAmount(units);
-            let value = usd_balance(amount, n.decimals, &q);
-            holdings.push((amount, n.decimals, q));
-            Some(value)
-        } else {
-            None
-        };
+        let price = snapshot(&a["price"])?;
+        let previous = snapshot(&a["price"]["previous"])?.filter(|_| {
+            a["price"]["time"]
+                .as_u64()
+                .and_then(|t| t.checked_sub(86400))
+                .is_some_and(|target| {
+                    target.abs_diff(a["price"]["previous"]["time"].as_u64().unwrap_or_default())
+                        <= 1800
+                })
+        });
+        let change = price
+            .zip(previous)
+            .and_then(|(q, p)| MarketChange::price(Quote(q), Quote(p)))
+            .map(|c| c.percent);
+        let display_price = price.map(|q| Quote(q).unit_price());
+        let value = units
+            .zip(price)
+            .map(|(b, q)| usd_balance(AtomicAmount(b), n.decimals, &Quote(q)));
+        let holding = units
+            .zip(price)
+            .map(|(b, q)| (AtomicAmount(b), n.decimals, q));
+        order.push(holding);
+        if op == "portfolio"
+            && (v.get("group").is_none() || (v["group"] == group && v["wallet"] == wallet))
+        {
+            count += 1;
+            let key = if n.slug == "near" {
+                *near_groups.entry((group, wallet)).or_insert(i)
+            } else {
+                account
+            };
+            groups.entry(key).or_default().push(i);
+            if let Some((amount, d, q)) = holding {
+                holdings.push((amount, d, Quote(q)));
+                if let Some(p) = previous.or_else(|| (amount.0 == 0).then_some(q)) {
+                    changes.push((amount, d, Quote(q), Quote(p)));
+                }
+            }
+        }
         rows.push(
             json!({"network":n.slug,"group":group,"wallet":wallet,"account":account,
             "compact":balance.as_deref().map(compact_balance), "balance":balance,
-            "price":display_price,"value":value}),
+            "implicit":n.slug=="near" && near::implicit(addr),"change":change,"price":display_price,"value":value}),
         );
-        if matches!(op, "load" | "rename" | "remove") {
+        if matches!(op, "profile" | "load" | "rename" | "remove") {
             let mut record = a.clone();
             record["group"] = json!(group);
             record["wallet"] = json!(wallet);
@@ -137,10 +206,32 @@ fn dispatch(v: &Value) -> Result<Value> {
         }
     }
     match op {
+        "profile" => profile::update(v, records),
         "load" => Ok(Value::Array(records)),
         "portfolio" => {
             let priced = holdings.len();
-            Ok(json!({"rows":rows,"total":total_usd(holdings.into_iter()),"priced":priced}))
+            let change = if changes.len() == count {
+                MarketChange::holdings(changes.into_iter())
+                    .map(|c| json!({"usd":c.usd,"percent":c.percent}))
+            } else {
+                None
+            };
+            let entry = |&i: &usize| order[i].map(|(a, d, q)| (a, d, Quote(q)));
+            let mut sections: Vec<_> = groups.into_values().collect();
+            sections.sort_by_cached_key(|ids| {
+                std::cmp::Reverse(usd_order(ids.iter().filter_map(entry)))
+            });
+            for ids in &mut sections {
+                ids.sort_by_cached_key(|i| std::cmp::Reverse(usd_order(entry(i).into_iter())));
+            }
+            let subtotals: Vec<_> = sections
+                .iter()
+                .map(|ids| total_usd(ids.iter().filter_map(entry)))
+                .collect();
+            Ok(json!({
+                "rows":rows, "sections":sections, "subtotals":subtotals,
+                "change":change, "total":total_usd(holdings.into_iter()), "priced":priced
+            }))
         }
         "rename" => {
             let old = name(&v["group"])?;
@@ -172,7 +263,7 @@ fn dispatch(v: &Value) -> Result<Value> {
                     .collect(),
             ))
         }
-        "review" => {
+        "review" | "scanAccount" => {
             let n = network(v)?;
             let addr = address(n, v)?;
             let (group, wallet) = location(v)?;
@@ -187,6 +278,9 @@ fn dispatch(v: &Value) -> Result<Value> {
                 a["network"] == n.slug
                     && n.same_address(a["address"].as_str().unwrap_or_default(), addr)
             }) {
+                if op == "scanAccount" {
+                    return Ok(json!({"duplicate":true}));
+                }
                 return Err("Already watching this address on this network.");
             }
             Ok(json!({"network":n.slug,"address":addr,"group":group,"wallet":wallet}))
