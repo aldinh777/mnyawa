@@ -1,4 +1,5 @@
 //! Local derivation only. A candidate never contains a private key.
+mod contracts;
 use super::{Kind::*, NETWORKS, Network, address};
 use bip39::{Language, Mnemonic};
 use bitcoin::{
@@ -12,6 +13,7 @@ use blake2::{
     Blake2b, Blake2b512,
     digest::consts::{U28, U32},
 };
+pub use contracts::{Contract, contracts};
 use ed25519_bip32::{DerivationScheme::V2, XPrv};
 use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, Mac};
@@ -68,7 +70,8 @@ fn paths(n: &Network, i: u32) -> Vec<String> {
         } else {
             format!("//{}", i - 1)
         }],
-        Private | Stark | Ton => vec![],
+        Stark | Ton => contracts(n).iter().map(|c| c.path(i)).collect(),
+        Private => vec![],
     }
 }
 
@@ -99,6 +102,7 @@ struct Roots<'a> {
 }
 
 enum Key {
+    Contract,
     Secp(SecretKey),
     Ed(SigningKey),
     Sr(schnorrkel::Keypair),
@@ -149,7 +153,27 @@ impl<'a> Roots<'a> {
             bytes.extend(&checksum[..2]);
             return Ok((bs58::encode(bytes).into_string(), Key::Sr(pair)));
         }
-        let parsed = path.parse::<DerivationPath>().map_err(|_| INVALID)?;
+        let (base, contract) = match path.split_once(' ') {
+            Some((base, label)) => (
+                base,
+                Some(
+                    contracts(n)
+                        .iter()
+                        .copied()
+                        .find(|c| c.label() == label)
+                        .ok_or(INVALID)?,
+                ),
+            ),
+            None => (path, None),
+        };
+        let parsed = base.parse::<DerivationPath>().map_err(|_| INVALID)?;
+        if matches!(n.kind, Ton) {
+            let public = slip10(&self.seed, &parsed)?.verifying_key().to_bytes();
+            return Ok((
+                contracts::ton(contract.ok_or(INVALID)?, public)?,
+                Key::Contract,
+            ));
+        }
         if matches!(n.kind, Cardano) {
             let account = self
                 .cardano
@@ -194,7 +218,15 @@ impl<'a> Roots<'a> {
         let mut master = Xpriv::new_master(Mainnet, &*self.seed).map_err(|_| INVALID)?;
         let derived = master.derive_priv(&self.secp, &parsed);
         master.private_key.non_secure_erase();
-        let secret = derived.map_err(|_| INVALID)?.private_key;
+        let mut secret = derived.map_err(|_| INVALID)?.private_key;
+        if matches!(n.kind, Stark) {
+            let child = Zeroizing::new(secret.secret_bytes());
+            secret.non_secure_erase();
+            return Ok((
+                contracts::stark(contract.ok_or(INVALID)?, &child)?,
+                Key::Contract,
+            ));
+        }
         let pk = secret.public_key(&self.secp);
         let hash = hash160::Hash::hash(&pk.serialize()).to_byte_array();
         let eth = Keccak256::digest(&pk.serialize_uncompressed()[1..]);
@@ -279,10 +311,13 @@ pub fn valid_path(n: &Network, path: &str) -> bool {
             .and_then(|v| v.checked_add(1)),
         _ => {
             let position = match n.kind {
-                Xrp | Solana | Sui | Near | Stellar => 3,
+                Xrp | Solana | Sui | Near | Stellar | Ton => 3,
                 _ => 5,
             };
-            path.split('/')
+            path.split(' ')
+                .next()
+                .unwrap_or_default()
+                .split('/')
                 .nth(position)
                 .and_then(|s| s.trim_end_matches('\'').parse::<u32>().ok())
         }
@@ -294,11 +329,22 @@ pub fn supports_derivation(n: &Network) -> bool {
     !paths(n, 0).is_empty()
 }
 
-pub fn next_receiving(entropy: &[u8], n: &'static Network, saved: &[&str]) -> Result<Candidate> {
+pub fn next_receiving(
+    entropy: &[u8],
+    n: &'static Network,
+    saved: &[&str],
+    contract: Option<Contract>,
+) -> Result<Candidate> {
+    match contract {
+        Some(c) if !contracts(n).contains(&c) => return Err(INVALID),
+        None if !contracts(n).is_empty() => return Err("Select a wallet contract"),
+        _ => {}
+    }
     let roots = Roots::new(entropy)?;
     for i in 0..=saved.len() {
         let i = u32::try_from(i).ok().filter(|i| *i < HARD).ok_or(INVALID)?;
         let path = match n.kind {
+            Ton | Stark => contract.ok_or(INVALID)?.path(i),
             Bitcoin | Blake => format!("m/84'/0'/0'/0/{i}"),
             _ => paths(n, i).into_iter().next().ok_or(INVALID)?,
         };
@@ -324,6 +370,14 @@ pub struct Proof {
 }
 
 impl Candidate {
+    pub fn contract(&self) -> Option<Contract> {
+        let (_, label) = self.path.split_once(' ')?;
+        contracts(self.network)
+            .iter()
+            .copied()
+            .find(|c| c.label() == label)
+    }
+
     pub fn statement(&self, challenge: &str) -> Result<String> {
         if !(8..=32).contains(&challenge.len())
             || !challenge.bytes().all(|c| c.is_ascii_alphanumeric())
@@ -337,6 +391,9 @@ impl Candidate {
     }
 
     pub fn prove(&self, entropy: &[u8], challenge: &str) -> Result<Proof> {
+        if !contracts(self.network).is_empty() {
+            return Err("Contract proofs unavailable");
+        }
         let statement = self.statement(challenge)?;
         if !valid_path(self.network, &self.path) {
             return Err(INVALID);
@@ -348,6 +405,7 @@ impl Candidate {
         }
         let bytes = statement.as_bytes();
         let (algorithm, public_key, signature) = match &key {
+            Key::Contract => return Err(INVALID),
             Key::Secp(sk) => {
                 let msg = Message::from_digest(Sha256::digest(bytes).into());
                 let sig = roots.secp.sign_ecdsa(&msg, sk);
@@ -401,6 +459,60 @@ mod tests {
     }
 
     #[test]
+    fn contract_vectors_and_independent_receiving_indices() {
+        // Synthetic zero entropy. TON Core with TonWeb V4R1 and TON SDK W5,
+        // @scure/bip32 + @scure/starknet with Starknet.js address calculation.
+        let data = [0; 16];
+        let list = candidates(&data).unwrap();
+        for (slug, contract, first, second) in [
+            (
+                "ton",
+                Contract::V4R1,
+                "UQBv0OqRtJetBqB732sLfG92scgVZDOPk0C4OHVPTYcqUe1G",
+                "UQDgS9CKjnQbtEi8Xop7mGmUa4nuQN-amnAwWJzd62uAEmty",
+            ),
+            (
+                "ton",
+                Contract::W5,
+                "UQBHyu-oZVDHRYQ1-rKlGqpHy5yAqanPBirEQNMNOmfHLtaT",
+                "UQAockb65N9NqreZHrYfhipG94Q_gZYTBkV0mvaopLEEzOgi",
+            ),
+            (
+                "strk",
+                Contract::OpenZeppelin,
+                "0x0125ed61bca4741c31b567501fdf0527ffbfc7965b7271a8be78a9ad0042d6df",
+                "0x07655b0077fe0b3ade917d4f02d2f9081e823fb383b0da45f3aa3054e2fa5ab0",
+            ),
+            (
+                "strk",
+                Contract::Argent,
+                "0x013c12418f1c9f3a0ffe29c749636e589ed8019ceb2b2a6556f668bcf847e509",
+                "0x0788c0e048083e60bb39d9b2ca5f879cd76f1f4255bfe12e774d590b198c09cf",
+            ),
+            (
+                "strk",
+                Contract::Braavos,
+                "0x0040fa216b227ce6e2ad4b61dd519975b64e46fe6980d2b3270f60fa291c38c3",
+                "0x04bdbdf19c2c6a564b0e9eba3dbdca71e577a1c16e86ee5030ef1a9363a4d92f",
+            ),
+        ] {
+            let n = NETWORKS.iter().find(|n| n.slug == slug).unwrap();
+            let c = list
+                .iter()
+                .find(|c| c.network.slug == slug && c.contract() == Some(contract))
+                .unwrap();
+            assert_eq!(c.address, first);
+            assert!(c.prove(&data, "challenge").is_err());
+            let next = next_receiving(&data, n, &[first], Some(contract)).unwrap();
+            assert_eq!(next.address, second);
+            assert!(valid_path(n, &next.path));
+            assert!(!valid_path(n, &format!("{} extra", next.path)));
+            assert!(!valid_path(n, next.path.split_once(' ').unwrap().0));
+            assert!(next_receiving(&data, n, &[], None).is_err());
+        }
+    }
+
+    #[test]
     fn public_vectors_and_proof_binding() {
         let data = Zeroizing::new([0; 16]);
         let list = candidates(&*data).unwrap();
@@ -411,8 +523,8 @@ mod tests {
             networks.insert(c.network.slug);
             assert!(valid_path(c.network, &c.path));
         }
-        assert_eq!(networks.len(), 28);
-        assert_eq!(list.len(), 46);
+        assert_eq!(networks.len(), 30);
+        assert_eq!(list.len(), 51);
         assert!(list.iter().all(|c| paths(c.network, 0).contains(&c.path)));
         let fifth = "m/44'/60'/0'/0/4";
         assert!(!list.iter().any(|c| c.path == fifth));

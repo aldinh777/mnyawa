@@ -80,7 +80,7 @@ These five types describe the planned design across all 31 targets. They can ove
 | Shared EVM address | Ethereum, BNB Smart Chain, Avalanche C-Chain, Arbitrum, Optimism, Robinhood, Base, Polygon, Monad, HyperEVM, X Layer | A single externally owned address can span networks. Query each selected network separately. |
 | Persistent account | Solana, Sui, NEAR, TRON, XRP, Bittensor, Stellar, Polkadot, Internet Computer, Hyperliquid, Injective | Look up a known account. Check the scope of each result, such as liquid funds, token accounts or subaccounts. |
 | Privacy | Monero, shielded Zcash | Scan for payments using network-specific viewing information. A public address alone cannot reveal the balance. |
-| Smart contract | TON, Starknet | Watch a known contract address. Recovery may also require the wallet version or deployment parameters. |
+| Smart contract | TON, Starknet | Watch a known address or derive one of the supported terminal BIP39 contract templates. |
 
 Hyperliquid spot and Injective can share an identity with an EVM account. Keep their native lookups separate. For example, [Hyperliquid spot and HyperEVM](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/hypercore-less-than-greater-than-hyperevm-transfers) hold separate HYPE balances even when the address matches.
 
@@ -104,7 +104,7 @@ One downloader buffers up to four batches ahead of the CPU workers. Requests sta
 
 ### Terminal BIP39 paths
 
-The [native adapter](../crates/chains/src/recovery.rs) checks 46 network and address pairs on 28 networks. It uses English [BIP39](https://bips.dev/39/) with an empty passphrase. These are selected wallet conventions. Different paths, higher indices, token-only balances, staking, spent addresses, shielded funds and unsupported wallets can be missed. A zero result cannot establish that an address was never used.
+The [native adapter](../crates/chains/src/recovery.rs) checks 51 network and address pairs on 30 networks. It uses English [BIP39](https://bips.dev/39/) with an empty passphrase. These are selected wallet conventions. Different paths, higher indices, token-only balances, staking, spent addresses, shielded funds and unsupported wallets can be missed. A zero result cannot establish that an address was never used.
 
 New imports check only index 0 on each path. Previously saved addresses at higher indices remain available. Manual additions use the first unsaved receiving index on the selected network. BTC and XBT use native SegWit. Substrate uses the root followed by `//0`, `//1` and so on.
 
@@ -112,6 +112,7 @@ A confirmed seed import, adding an implicit NEAR address in the TUI or confirmin
 
 - Bitcoin and XBT each check four formats on two branches, giving 16 checks combined.
 - DOGE, ZEC, KAS and ADA each check receiving and change, giving 8 checks combined.
+- TON checks two contract templates and Starknet checks three, giving 5 checks combined.
 - The other 22 networks each check one address, giving 22 checks combined.
 
 In the table, `i` is 0 and `r` covers 0 for receiving and 1 for change. See [registered coin types](https://github.com/satoshilabs/slips/blob/master/slip-0044.md). Secp256k1 keys use BIP32.
@@ -128,9 +129,18 @@ In the table, `i` is 0 and `r` covers 0 for receiving and 1 for change. See [reg
 | Cardano | [Icarus](https://cips.cardano.org/cip/CIP-0003/annex/Icarus) root, [CIP-1852](https://cips.cardano.org/cips/cip1852) base addresses with `m/1852'/1815'/0'/r/i` and stake role 2, index 0 |
 | Polkadot and Bittensor | Substrate BIP39 entropy with sr25519. Root only, SS58 prefix 0 or 42 respectively. |
 
-Monero needs private viewing information. [TON](https://docs.ton.org/contracts/standard/wallets/mnemonics) and [Starknet](https://docs.starknet.io/learn/protocol/accounts) require wallet-specific contract parameters. The initial import skips all three. Saved wallets can scan Monero separately.
+The initial import skips Monero. Saved wallets can scan Monero separately.
 
-**Evidence, 2026-12-29.** An offline import fixture verifies that Ethereum and Base share a USD quote, a failed Solana quote preserves the scanned balance and other wallets stay unchanged. Offline tests check the 46 index-0 candidates and validate every generated address with its adapter, compare selected BTC and ETH vectors and verify signatures for each key family. Offline fixtures cover BTC fallback and NEAR key identity, permissions and positive name filtering. Independent wallet interoperability for other paths and live scan coverage remain unverified.
+### TON and Starknet contract addresses
+
+The terminal checks all five [contract templates](../crates/chains/src/recovery/contracts.rs) at index 0 after confirmation. For manual additions it finds the first unsaved address for the selected template. Verify each address against the source wallet. A different class, wallet ID, salt, guardian, derivation path or constructor can produce another address.
+
+- [TON BIP39](https://docs.ton.org/contracts/standard/wallets/mnemonics) uses Ed25519 SLIP-0010 at `m/44'/607'/i'`. The [V4R1](https://github.com/toncenter/tonweb/blob/master/src/contract/wallet/WalletContractV4.js) wallet ID is 698983191. [W5 (V5R1)](https://docs.ton.org/contracts/standard/wallets/v5) uses mainnet global ID −239 and subwallet 0. Both use workchain 0 and non-bounceable friendly addresses. Native TON mnemonic conversion is unsupported.
+- Starknet uses BIP32 at `m/44'/9004'/0'/0/i` and [Stark key grinding](https://github.com/paulmillr/scure-starknet). The owner public key doubles as the salt. The deployer is zero. The [Starkli templates](https://github.com/xJonathanLEI/starkli/blob/master/src/account.rs) pin OpenZeppelin 1.0.0 with `[owner]`, Argent X 5.16.3 with `[0, owner, 1]` (no guardian), and the [Braavos 3.37.4 base class](https://github.com/xJonathanLEI/starkli/blob/master/src/subcommands/account/braavos/init.rs) with `[owner]`. These identify individual deployment configurations. Other versions and multisig deployments can be missed.
+
+Offline vectors at indices 0 and 1 match TON Core, TonWeb V4R1 code, the TON SDK W5 implementation and Starknet.js with the same deployment parameters. No contract is deployed by the wallet.
+
+**Evidence, 2026-12-29.** An offline import fixture verifies that Ethereum and Base share a USD quote, a failed Solana quote preserves the scanned balance and other wallets stay unchanged. Offline tests check the 51 index-0 candidates and validate every generated address with its adapter, compare selected BTC and ETH vectors and verify signatures for each key family. Offline fixtures cover BTC fallback and NEAR key identity, permissions and positive name filtering. Independent wallet interoperability for other paths and live scan coverage remain unverified.
 
 ## Implementation notes
 

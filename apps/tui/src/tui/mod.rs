@@ -311,7 +311,9 @@ impl App {
                     self.address.clear();
                     self.screen = Screen::Networks;
                 }
-                Screen::Recovery if self.recovery.step == Step::Derive => {
+                Screen::Recovery
+                    if matches!(self.recovery.step, Step::PickContract | Step::Derive) =>
+                {
                     self.recovery = Recovery::default();
                     self.screen = Screen::Networks;
                 }
@@ -389,7 +391,12 @@ impl App {
                     self.message = "Monero proofs unavailable".into()
                 }
                 Key::Char('p') if count > 0 => {
-                    if p.accounts()[self.account].candidate().is_some() {
+                    if p.accounts()[self.account]
+                        .candidate()
+                        .is_some_and(|c| c.contract().is_some())
+                    {
+                        self.message = "Contract ownership proofs unavailable".into();
+                    } else if p.accounts()[self.account].candidate().is_some() {
                         self.screen = Screen::Recovery;
                         self.recovery.step = Step::Challenge;
                     } else {
@@ -597,7 +604,16 @@ impl App {
                         if self.selected(p).slug == "xmr" {
                             self.start_monero(p);
                         } else if mnyawa_chains::recovery::supports_derivation(self.selected(p)) {
-                            self.recovery.step = Step::Derive;
+                            self.recovery = Recovery::default();
+                            self.recovery.step = if mnyawa_chains::recovery::contracts(
+                                self.selected(p),
+                            )
+                            .is_empty()
+                            {
+                                Step::Derive
+                            } else {
+                                Step::PickContract
+                            };
                             self.screen = Screen::Recovery;
                         } else {
                             self.message =
@@ -952,6 +968,34 @@ mod tests {
             assert_eq!(buffer[(4, 3)].symbol(), "T");
             assert_eq!(buffer[(4, 3)].bg, panel);
             assert_eq!(buffer[(width - 3, 3)].bg, panel);
+        }
+    }
+
+    #[test]
+    fn seed_contract_picker_precedes_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("watch.json"),br#"{"version":6,"seeds":[{"group":"Main","wallet":"Seed","salt":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],"accounts":[{"group":"Main","wallet":"Seed","network":"near","address":"fixture.near"}]}"#).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        for (slug, names) in [
+            ("ton", &["V4R1", "W5"][..]),
+            ("strk", &["OpenZeppelin", "Argent", "Braavos"][..]),
+        ] {
+            let mut app = App::default();
+            app.key(Key::Char('i'), &mut p);
+            app.input(slug);
+            app.key(Key::Enter, &mut p);
+            assert!(app.recovery.step == Step::PickContract);
+            let view = render(&app, &p, 50, 21);
+            for name in names {
+                assert!(view.contains(name));
+                app.key(Key::Down, &mut p);
+            }
+            app.key(Key::Enter, &mut p);
+            assert!(app.recovery.step == Step::Derive);
+            assert!(render(&app, &p, 50, 21).contains(names.last().unwrap()));
+            app.key(Key::Esc, &mut p);
+            assert_eq!(app.screen, Screen::Networks);
+            assert_eq!(p.accounts().len(), 1);
         }
     }
 
@@ -1830,7 +1874,7 @@ mod recovery_tests {
                     "Bitcoin · SegWit",
                     "Ethereum",
                     "Solana",
-                    "46 checks · 28 networks",
+                    "51 checks · 30 networks",
                     "Index 0",
                     "[Tab]",
                     "Providers can link",
@@ -1846,11 +1890,11 @@ mod recovery_tests {
         }
         app.key(Key::Tab, &mut p);
         let details = draw(&app, &p);
-        assert!(details.contains("Check 1 / 46"));
+        assert!(details.contains("Check 1 / 51"));
         assert!(details.contains("On save  coins.llama.fi → api.kraken.com"));
         assert!(details.contains("mempool.cakewallet.com") && details.contains("mempool.emzy.de"));
         app.key(Key::End, &mut p);
-        assert!(draw(&app, &p).contains("Check 46 / 46"));
+        assert!(draw(&app, &p).contains("Check 51 / 51"));
         app.key(Key::Tab, &mut p);
         assert!(app.recovery.step == Step::Preview);
         assert!(!draw(&app, &p).contains("[←→]"));
@@ -1861,8 +1905,8 @@ mod recovery_tests {
         for (w, h) in [(50, 21), (80, 24), (130, 40)] {
             let screen = super::tests::render(&app, &p, w, h);
             for label in [
-                "0/28 networks",
-                "0/46 checks",
+                "0/30 networks",
+                "0/51 checks",
                 "Queued",
                 "Fetching",
                 "No balance",

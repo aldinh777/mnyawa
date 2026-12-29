@@ -8,7 +8,7 @@ The terminal stores `watch.json` in the OS local data directory under `mnyawa` (
 
 Opening version 1 assigns **Main / Watch Only** in memory. The next ordinary profile edit writes version 2. Older clients cannot open version 2. Names are case-sensitive and allow 1–18 ASCII letters, digits, spaces, dots, underscores or hyphens without leading or trailing spaces. These labels stay local.
 
-Version 3 introduced BIP39 account origins. Derived entries add an origin with a public derivation path and a random 16-byte salt that identifies a separate [encrypted vault](SECURITY.md#experimental-terminal-vault). Existing public entries retain their addresses and have no origin. Version 2 clients cannot open version 3. Keep both files together when backing up. Keep a separate phrase backup for key recovery.
+Version 3 introduced BIP39 account origins. Derived entries add an origin with a public derivation path and a random 16-byte salt that identifies a separate [encrypted vault](SECURITY.md#experimental-terminal-vault). For TON and Starknet the public origin path includes a space followed by a pinned contract label. Older clients that reject these paths cannot open profiles containing these derived accounts. Existing public entries retain their addresses and have no origin. Version 2 clients cannot open version 3. Keep both files together when backing up. Keep a separate phrase backup for key recovery.
 
 Group edits upgrade older terminal profiles to version 4. The optional `groups` list keeps group names independently of wallets. The menu combines these names with groups from account records, including those from earlier versions. Only empty groups can be removed. Version 4 keeps existing vault references. Older clients cannot read version 4.
 

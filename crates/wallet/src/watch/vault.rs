@@ -384,6 +384,7 @@ impl Profile {
         &self,
         location: (&str, &str),
         n: &'static Network,
+        contract: Option<recovery::Contract>,
         password: &str,
     ) -> Result<Derived> {
         let seed = self
@@ -399,7 +400,7 @@ impl Profile {
             .filter(|a| a.network == n.slug)
             .map(Account::address)
             .collect();
-        let candidate = recovery::next_receiving(&entropy, n, &saved)?;
+        let candidate = recovery::next_receiving(&entropy, n, &saved, contract)?;
         Ok(Derived {
             seed: seed.clone(),
             candidate,
@@ -643,6 +644,53 @@ impl Import {
 mod tests {
     use super::*;
     #[test]
+    fn funded_contracts_and_manual_selection_survive_reopen() {
+        use recovery::Contract::*;
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let password = Zeroizing::new("x".repeat(16));
+        let mut import = p.prepare_import(&[0; 16], &password).unwrap();
+        for i in 0..import.targets().len() {
+            let funded = matches!(
+                import.targets()[i].contract(),
+                Some(V4R1 | OpenZeppelin | Argent | Braavos)
+            );
+            import.record(
+                i,
+                Lookup {
+                    result: Ok(AtomicAmount(u128::from(funded))),
+                    used_backup: false,
+                },
+            );
+        }
+        assert_eq!(import.funded(), 4);
+        p.save_funded(&import, MAIN, "Contracts").unwrap();
+        let ton = import
+            .targets()
+            .iter()
+            .find(|c| c.contract() == Some(W5))
+            .unwrap();
+        let derived = p
+            .derive_next((MAIN, "Contracts"), ton.network, Some(W5), &password)
+            .unwrap();
+        assert_eq!(derived.candidate().address, ton.address);
+        p.save_derived(&derived).unwrap();
+        drop(p);
+        let p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.accounts().len(), 5);
+        for account in p.accounts() {
+            let c = account.candidate().unwrap();
+            assert!(c.contract().is_some());
+            assert!(
+                import
+                    .targets()
+                    .iter()
+                    .any(|x| x.address == c.address && x.path == c.path)
+            );
+        }
+    }
+
+    #[test]
     fn bounded_scan_advances_without_polling_and_stops_on_cancel() {
         use std::time::Duration;
         let timeout = Duration::from_secs(3);
@@ -681,7 +729,7 @@ mod tests {
         assert_eq!(active.len(), WORKERS);
         assert_eq!(scan.poll(&mut import), 0);
         let progress = import.progress();
-        assert_eq!(progress.len(), 28);
+        assert_eq!(progress.len(), 30);
         assert_eq!(
             progress
                 .iter()
@@ -738,7 +786,7 @@ mod tests {
             thread::yield_now();
         }
         let rows = import.progress();
-        assert_eq!(rows.len(), 28);
+        assert_eq!(rows.len(), 30);
         let near = rows.iter().find(|r| r.network.slug == "near").unwrap();
         assert_eq!(
             (near.done, near.total, near.state),
@@ -757,7 +805,7 @@ mod tests {
         assert!(!p.accounts()[0].can_find_names());
         let near = p.accounts()[0].chain();
         let derived = p
-            .derive_next((MAIN, "Names"), near, &"x".repeat(16))
+            .derive_next((MAIN, "Names"), near, None, &"x".repeat(16))
             .unwrap();
         let index = p.save_derived(&derived).unwrap();
         assert!(p.accounts()[index].can_find_names());
@@ -962,14 +1010,14 @@ mod tests {
                 .is_err()
         );
         let btc = NETWORKS.iter().find(|n| n.slug == "btc").unwrap();
-        let next = p.derive_next(location, btc, &password).unwrap();
+        let next = p.derive_next(location, btc, None, &password).unwrap();
         assert_eq!(next.candidate().path, "m/84'/0'/0'/0/0");
         assert_eq!(p.accounts().len(), 2);
         let added = p.save_derived(&next).unwrap();
         assert!(p.save_derived(&next).is_err());
         assert!(p.accounts()[added].balance.is_none());
         assert_eq!(
-            p.derive_next(location, btc, &password)
+            p.derive_next(location, btc, None, &password)
                 .unwrap()
                 .candidate()
                 .path,

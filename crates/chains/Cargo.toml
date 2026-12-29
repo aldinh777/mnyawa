@@ -35,3 +35,6 @@ monero-wallet = "0.2"
 monero-epee = "0.2"
 curve25519-dalek = "4"
 serde = { version = "1", features = ["derive"] }
+crypto-bigint = { version = "0.5", features = ["zeroize"] }
+starknet-crypto = { version = "0.8.1", default-features = false }
+starknet-types-core = { version = "0.2.4", default-features = false, features = ["secret-felt"] }

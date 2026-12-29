@@ -265,13 +265,17 @@ fn monero_status(blocks: Option<(u64, u64)>) -> String {
     }
 }
 
+fn monero_heading(blocks: Option<(u64, u64)>) -> String {
+    format!(" Monero · Privacy  {} ", monero_status(blocks))
+}
+
 fn portfolio(
     f: &mut Frame,
     area: Rect,
     p: &Profile,
     groups: &[Vec<usize>],
     selected: usize,
-    scanning: Option<(usize, String)>,
+    scanning: Option<usize>,
     theme: &Theme,
 ) {
     let available = area.width;
@@ -282,15 +286,7 @@ fn portfolio(
     };
     let network = available.saturating_sub(56).clamp(min_network, 20);
     let numeric = available - network - 9;
-    let progress_width = scanning
-        .as_ref()
-        .filter(|(i, _)| groups.iter().any(|g| g.contains(i)))
-        .map_or(0, |(_, text)| text.len() as u16);
-    let balance = (numeric / 4)
-        .max(9)
-        .max(progress_width.min(numeric.saturating_sub(18)));
-    let wide_progress = progress_width > balance;
-    let scan_index = scanning.as_ref().map(|(i, _)| *i);
+    let balance = (numeric / 4).max(9);
     let price = (numeric - balance) / 2;
     let usd = numeric - balance - price;
     let widths = vec![
@@ -318,12 +314,8 @@ fn portfolio(
             let active = i == selected;
             let change = a.change();
             let label = |v: String, cached| if cached { format!("~{v}") } else { v };
-            let amount = if let Some((_, text)) = scanning.as_ref().filter(|(idx, _)| *idx == i) {
-                if wide_progress {
-                    Text::default()
-                } else {
-                    Text::from(Line::from(text.clone()).right_aligned())
-                }
+            let amount = if scanning == Some(i) {
+                Text::from(Line::from("Scanning").right_aligned())
             } else {
                 reading(
                     label(
@@ -368,11 +360,6 @@ fn portfolio(
                 active,
                 theme,
             );
-            let (quote, value) = if wide_progress && scan_index == Some(i) {
-                (Text::default(), Text::default())
-            } else {
-                (quote, value)
-            };
             let height = amount
                 .height()
                 .max(quote.height())
@@ -423,7 +410,6 @@ fn portfolio(
     }
 
     let mut visible = Vec::new();
-    let mut progress_y = None;
     let mut headings = Vec::new();
     let mut y = area.y + 1;
     let mut previous = None;
@@ -442,9 +428,6 @@ fn portfolio(
         if y >= area.bottom() {
             break;
         }
-        if wide_progress && scan_index == Some(i) {
-            progress_y = Some(y);
-        }
         visible.push(row.height(height.min(area.bottom() - y)));
         y += height;
         previous = Some(group);
@@ -453,16 +436,6 @@ fn portfolio(
         Table::new(visible, widths).header(Row::new(header).fg(theme.muted).bold()),
         area,
     );
-    // On narrow terminals the block numbers span the numeric cells of just this row.
-    if let (Some(y), Some((index, text))) = (progress_y, scanning) {
-        let line = Line::from(text);
-        let line = if index == selected {
-            line.fg(theme.background).bg(theme.highlight).bold()
-        } else {
-            line
-        };
-        f.render_widget(line, Rect::new(area.x + network + 7, y, numeric + 2, 1));
-    }
     for (y, group) in headings {
         let count = groups[group].len();
         let color = if groups[group].contains(&selected) {
@@ -551,7 +524,7 @@ fn scan_grid(f: &mut Frame, area: Rect, theme: &Theme, rows: &[NetworkProgress],
         "Scanning"
     };
     let [heading, bar, counts, grid] =
-        Layout::vertical([Length(1), Length(1), Length(2), Min(7)]).areas(area);
+        Layout::vertical([Length(1), Length(1), Length(2), Min(8)]).areas(area);
     f.render_widget(
         Line::from(format!("{title} · {complete}/{} networks", rows.len())).bold(),
         heading,
@@ -592,7 +565,7 @@ fn scan_grid(f: &mut Frame, area: Rect, theme: &Theme, rows: &[NetworkProgress],
         counts,
     );
 
-    let stride = if grid.height >= 14 { 2 } else { 1 };
+    let stride = if grid.height >= 15 { 2 } else { 1 };
     let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     for (i, row) in rows.iter().enumerate() {
         let col = i as u16 % 4;
@@ -674,7 +647,7 @@ fn address_review(f: &mut Frame, area: Rect, theme: &Theme, r: &Recovery) {
     f.render_widget(indicator, right);
     f.render_widget(
         Line::from(format!(
-            "{} checks · {networks} networks · 1 per path",
+            "{} checks · {networks} networks · Index 0",
             targets.len()
         ))
         .fg(theme.muted),
@@ -833,6 +806,7 @@ impl App {
             let hint = match self.recovery.step {
                 Step::Preview => "[Tab] All checks & providers",
                 Step::Details => "[↑↓] Check   [PgUp/PgDn] Jump   [Tab] Back",
+                Step::PickContract => "[↑↓] Contract   [Enter] Select   [Esc] Back",
                 Step::MoneroConfirm => "[y] Confirm   [Esc] Cancel",
                 Step::Scanning => "[Esc] Cancel · active requests may finish",
                 Step::Overview => "[Enter] Details   [s] Save funded   [Esc] Exit",
@@ -990,7 +964,12 @@ impl App {
                     .balance()
                     .map_or_else(|| "—".into(), |(_, t)| crate::age(t));
                 let price_age = a.price().map_or_else(|| "—".into(), |(_, t)| crate::age(t));
-                let heading = if members[pos].len() > 1 {
+                let scanning = self.monero.as_ref().and_then(|job| job.index(p));
+                let heading = if scanning == Some(self.account) {
+                    monero_heading(self.monero.as_ref().and_then(|job| job.blocks()))
+                } else if let Some(contract) = a.candidate().and_then(|c| c.contract()) {
+                    format!(" {} · {} ", n.name, contract.label())
+                } else if members[pos].len() > 1 {
                     format!(
                         " [←→] {}/{}   {} · {} ",
                         network + 1,
@@ -1011,10 +990,6 @@ impl App {
                     )
                     .padding(Padding::horizontal(1));
                 let width = usize::from(block.inner(body).width);
-                let scanning = self
-                    .monero
-                    .as_ref()
-                    .and_then(|job| Some((job.index(p)?, monero_status(job.blocks()))));
                 let mut scope = if n.slug == "xmr" {
                     match a.monero_status() {
                         ScanStatus::Idle => {
@@ -1295,8 +1270,7 @@ impl App {
                                 let (primary, backup) = n.price_providers();
                                 Line::from(format!("On save  {primary} → {backup}")).fg(theme.muted)
                             } else {
-                                Line::from("BTC also on XBT · Skips XMR, TON, Starknet")
-                                    .fg(theme.muted)
+                                Line::from("TON ×2 · Starknet ×3 · XMR separate").fg(theme.muted)
                             },
                             Line::from("Providers can link public addresses.").fg(theme.accent),
                         ]),
@@ -1334,14 +1308,38 @@ impl App {
             Screen::Recovery if self.recovery.step == Step::Words => {
                 word_grid(f, body, theme, self.recovery.word_grid());
             }
+            Screen::Recovery if self.recovery.step == Step::PickContract => {
+                let n = self.selected(p);
+                let options = mnyawa_chains::recovery::contracts(n);
+                let mut lines = vec![
+                    Line::from(format!("{} · Choose contract", n.name)).bold(),
+                    Line::raw(""),
+                ];
+                for (i, c) in options.iter().enumerate() {
+                    lines.push(if self.recovery.cursor == i {
+                        Line::from(format!(" › {} ", c.label()))
+                            .bg(theme.highlight)
+                            .fg(theme.background)
+                            .bold()
+                    } else {
+                        Line::from(format!("   {}", c.label()))
+                    });
+                }
+                lines.push(Line::raw(""));
+                lines.push(Line::from("Each contract has its own address.").fg(theme.muted));
+                lines.push(Line::from("Verify it against your source wallet.").fg(theme.muted));
+                f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+            }
             Screen::Recovery => {
                 let mut text = self.recovery.lines(p, self.account);
                 if self.recovery.step == Step::Derive {
+                    let n = self.selected(p);
+                    let variant = mnyawa_chains::recovery::contracts(n)
+                        .get(self.recovery.cursor)
+                        .map_or_else(String::new, |c| format!(" · {}", c.label()));
                     text = format!(
-                        "{}  /  {}\nAdd {} account\n\n{text}",
-                        self.group,
-                        self.wallet,
-                        self.selected(p).name
+                        "{}  /  {}\nAdd {} account{variant}\n\n{text}",
+                        self.group, self.wallet, n.name
                     );
                 }
                 f.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), body);
@@ -1405,6 +1403,8 @@ impl App {
                         if p.is_seed_wallet((&self.group, &self.wallet)) {
                             if n.slug == "xmr" {
                                 "Manual scan · primary address only"
+                            } else if !mnyawa_chains::recovery::contracts(n).is_empty() {
+                                "Choose a contract before unlocking."
                             } else if mnyawa_chains::recovery::supports_derivation(n) {
                                 "Unlock to derive a receiving address."
                             } else {
@@ -1629,23 +1629,30 @@ mod tests {
     }
 
     #[test]
+    fn monero_progress_fits_the_details_header() {
+        assert!(monero_heading(None).contains("[#…/#…]"));
+        let heading = monero_heading(Some((3123456, 3456789)));
+        assert!(heading.contains("[#3123456/#3456789]"));
+        assert!(heading.chars().count() <= 44);
+    }
+
+    #[test]
     fn monero_balance_shows_scanning_only_while_active() {
         use ratatui::{Terminal, backend::TestBackend};
         let dir = tempfile::tempdir().unwrap();
         let p = monero_profile(dir.path());
         for width in [42, 44, 80, 120] {
             let mut terminal = Terminal::new(TestBackend::new(width, 4)).unwrap();
-            for scanning in [Some((0, monero_status(Some((3123456, 3456789))))), None] {
+            for scanning in [Some(0), None] {
                 terminal
-                    .draw(|f| {
-                        portfolio(f, f.area(), &p, &[vec![0]], 0, scanning.clone(), &THEMES[0])
-                    })
+                    .draw(|f| portfolio(f, f.area(), &p, &[vec![0]], 0, scanning, &THEMES[0]))
                     .unwrap();
                 let row: String = (0..width)
                     .map(|x| terminal.backend().buffer()[(x, 1)].symbol())
                     .collect();
                 assert!(row.contains("Monero") && row.contains("XMR"));
-                assert_eq!(row.contains("[#3123456/#3456789]"), scanning.is_some());
+                assert!(!row.contains("[#"));
+                assert_eq!(row.contains("Scanning"), scanning.is_some());
                 assert_eq!(row.contains("1.23"), scanning.is_none());
             }
         }
@@ -1685,9 +1692,9 @@ mod tests {
         };
         let active = render(&rows, 0);
         for label in [
-            "4/28 networks",
-            "14%",
-            "4/28 checks",
+            "4/30 networks",
+            "13%",
+            "4/30 checks",
             "2 funded",
             "2 with errors",
             "⠋ BTC",
@@ -1707,8 +1714,8 @@ mod tests {
             row.done = 1;
         }
         let complete = render(&rows, 2);
-        assert!(complete.contains("Scan complete · 28/28 networks") && complete.contains("100%"));
-        assert_eq!(complete.matches('○').count(), 28);
+        assert!(complete.contains("Scan complete · 30/30 networks") && complete.contains("100%"));
+        assert_eq!(complete.matches('○').count(), 30);
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub(super) enum Step {
     Overview,
     Results,
     Challenge,
+    PickContract,
     Derive,
     MoneroHeight,
     MoneroConfirm,
@@ -258,6 +259,7 @@ impl Recovery {
                 p.accounts()[index].address(),
                 *self.input
             ),
+            PickContract => unreachable!("Contract picker"),
             Derive => format!(
                 "Vault password · {entered}\n\nDerive the first unsaved receiving address.\nReview it before saving or fetching data."
             ),
@@ -328,10 +330,24 @@ impl App {
         None
     }
     pub(super) fn recovery_key(&mut self, key: Key, p: &mut Profile) -> Result<Action> {
+        if self.recovery.step == PickContract {
+            let options = mnyawa_chains::recovery::contracts(self.selected(p));
+            let r = &mut self.recovery;
+            match key {
+                Key::Up => r.cursor = r.cursor.saturating_sub(1),
+                Key::Down if r.cursor + 1 < options.len() => r.cursor += 1,
+                Key::Enter if r.cursor < options.len() => r.step = Derive,
+                _ => {}
+            }
+            return Ok(Action::Stay);
+        }
         if self.recovery.step == Derive && key == Key::Enter {
             let derived = p.derive_next(
                 (&self.group, &self.wallet),
                 self.selected(p),
+                mnyawa_chains::recovery::contracts(self.selected(p))
+                    .get(self.recovery.cursor)
+                    .copied(),
                 &self.recovery.input,
             );
             self.recovery.clear();
