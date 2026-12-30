@@ -4,9 +4,11 @@
   import { flare } from './flames.js';
   import Icon from './Icon.svelte';
 
-  let { mode, source, busy = false } = $props();
+  let { mode, source, positions = [], matchesWord, busy = false } = $props();
   const lengths = [12, 15, 18, 21, 24];
   let count = $state(12);
+  const confirming = $derived(mode === 'confirm');
+  const size = $derived(confirming ? positions.length : count);
   let visible = $state(false);
   let error = $state('');
   let container;
@@ -16,7 +18,7 @@
 
   let dictionary;
   onMount(() => {
-    if (reading) return;
+    if (reading || confirming) return;
     const controller = new AbortController();
     vaultOperation(source, 'dictionary', controller.signal)
       .then((list) => {
@@ -25,20 +27,22 @@
         for (const field of inputs()) checkWord(field);
       })
       .catch(() => {
-        if (!controller.signal.aborted) error = 'Word checks unavailable. The vault checks the full phrase on submit.';
+        if (!controller.signal.aborted) error = 'Word checks unavailable. The vault checks your words on submit.';
       });
     return () => controller.abort();
   });
 
-  function checkWord(field) {
-    if (!field.value || !dictionary) {
+  function checkWord(field, index) {
+    if (!field.value || (!confirming && !dictionary)) {
       field.removeAttribute('aria-invalid');
       field.setCustomValidity('');
       return;
     }
-    const valid = dictionary.has(field.value);
+    const valid = confirming ? matchesWord(index, field.value) : dictionary.has(field.value);
     field.setAttribute('aria-invalid', String(!valid));
-    field.setCustomValidity(valid ? '' : 'Use an English BIP39 word.');
+    field.setCustomValidity(
+      valid ? '' : confirming ? 'Check this word against your backup.' : 'Use an English BIP39 word.',
+    );
   }
 
   export function clear() {
@@ -59,6 +63,14 @@
     if (!lengths.includes(size)) throw new Error('Invalid recovery phrase length.');
     count = size;
     backup = bytes.slice();
+  }
+  export function selectWords(positions) {
+    // Copy only the requested byte ranges before clearing the displayed phrase.
+    const starts = [0];
+    backup.forEach((byte, i) => {
+      if (byte === 32) starts.push(i + 1);
+    });
+    return positions.map((n) => backup.slice(starts[n - 1], starts[n] ? starts[n] - 1 : backup.length));
   }
   function toggle() {
     visible = !visible;
@@ -93,7 +105,7 @@
     const full = index === 0 && mode === 'import' && lengths.includes(parts.length);
     if (
       parts.some((part) => part.length > 32) ||
-      (!full && index + parts.length > count)
+      (!full && index + parts.length > size)
     ) {
       error = 'Check the word count and length.';
       return;
@@ -106,7 +118,7 @@
     parts.forEach((word, i) => {
       const field = fields[index + i];
       field.value = word;
-      checkWord(field);
+      checkWord(field, index + i);
     });
     const next = fields[Math.min(index + parts.length, fields.length - 1)];
     next.focus();
@@ -114,8 +126,8 @@
   }
 </script>
 
-<fieldset class="seed-grid" class:importing={mode === 'import'} disabled={busy}>
-  <legend>{mode === 'confirm' ? 'Re-enter 12 words in order' : 'Recovery phrase'}</legend>
+<fieldset class="seed-grid" disabled={busy}>
+  <legend>{confirming ? 'Enter the numbered words' : 'Recovery phrase'}</legend>
   <div class="grid-tools">
     {#if mode === 'import'}
       <select
@@ -129,22 +141,23 @@
         {#each lengths as size}<option value={size}>{size} words</option>{/each}
       </select>
     {:else}
-      <small>{count} words · English</small>
+      <small>{size} words · English</small>
     {/if}
     <button type="button" class="link" aria-pressed={visible} onclick={toggle}>
       <Icon name={visible ? 'hidden' : 'eye'} size={17} />{visible ? 'Hide words' : 'Show words'}
     </button>
   </div>
   <div class="words" bind:this={container}>
-    {#each Array(count) as _, i}
+    {#each Array(size) as _, i}
+      {@const number = confirming ? positions[i] : i + 1}
       <div class="word-cell">
-        <span aria-hidden={!reading}>{i + 1}</span>
+        <span aria-hidden={!reading}>{number}</span>
         {#if reading}
           <strong>••••</strong>
         {:else}
           <input
             type={visible ? 'text' : 'password'}
-            aria-label={'Word ' + (i + 1)}
+            aria-label={'Word ' + number}
             required
             pattern={'[a-z]{1,8}'}
             autocomplete="off"
@@ -154,7 +167,7 @@
             enterkeyhint="next"
             oninput={(event) => {
               error = '';
-              checkWord(event.currentTarget);
+              checkWord(event.currentTarget, i);
             }}
             onkeydown={(event) => move(event, i)}
             onpaste={(event) => paste(event, i)}
@@ -164,5 +177,5 @@
     {/each}
   </div>
   {#if error}<small class="failure" role="alert">{error}</small>{/if}
-  {#if !reading}<small>Space advances. Paste a phrase in word 1.</small>{/if}
+  {#if mode === 'import'}<small>Space advances. Paste a phrase in word 1.</small>{/if}
 </fieldset>

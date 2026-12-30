@@ -9,6 +9,17 @@ const operations = {
   dictionary: 8,
 };
 
+export function backupPositions() {
+  const positions = new Set();
+  const byte = new Uint8Array(1);
+  while (positions.size < 3) {
+    crypto.getRandomValues(byte);
+    // 252 is the largest multiple of 12 below 256. Keep the draw order.
+    if (byte[0] < 252) positions.add(1 + (byte[0] % 12));
+  }
+  return [...positions];
+}
+
 export function vaultOperation(
   source,
   action,

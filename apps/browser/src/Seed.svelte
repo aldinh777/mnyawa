@@ -1,6 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { vaultOperation } from './seed.js';
+  import { backupPositions, vaultOperation } from './seed.js';
   import CloseButton from './CloseButton.svelte';
   import SeedGrid from './SeedGrid.svelte';
   import { recordId } from './store.js';
@@ -41,7 +41,19 @@
     repeat = $state(),
     phrase = $state(),
     title = $state();
+  let positions = $state.raw([]);
   let pending, timer;
+  // Only the three requested words survive the transition to verification.
+  let answers = [];
+  function matchesWord(index, value) {
+    const word = answers[index];
+    return word?.length === value.length && word.every((byte, i) => byte === value.charCodeAt(i));
+  }
+  function clearAnswers() {
+    for (const word of answers) word.fill(0);
+    answers = [];
+  }
+
   const newWallet = $derived(action === 'create' || action === 'import');
   const first = $derived(!menu?.seeds.length);
 
@@ -53,6 +65,7 @@
     clearTimeout(timer);
     controller.abort();
     wipe();
+    clearAnswers();
     pending = null;
     close();
   }
@@ -75,6 +88,7 @@
     return () => {
       clearTimeout(timer);
       controller.abort();
+      clearAnswers();
       wipe();
     };
   });
@@ -135,7 +149,7 @@
         password: password.value,
         words: phrase?.read(),
         record,
-        options,
+        options: pending ? positions : options,
       });
       wipe();
       const result = await request;
@@ -206,6 +220,8 @@
     <button
       class="primary"
       onclick={() => {
+        positions = backupPositions();
+        answers = phrase.selectWords(positions);
         wipe();
         step = 'confirm';
         tick().then(() => title?.focus());
@@ -256,7 +272,7 @@
       </p>
     {/if}
     {#if action === 'import' || step === 'confirm'}
-      <SeedGrid {source} mode={step === 'confirm' ? 'confirm' : 'import'} {busy} bind:this={phrase} />
+      <SeedGrid {source} {positions} {matchesWord} mode={step === 'confirm' ? 'confirm' : 'import'} {busy} bind:this={phrase} />
     {/if}
     <label class="password-field"
       >{first && step === 'entry' ? 'Set profile password' : 'Profile password'}

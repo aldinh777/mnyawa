@@ -37,11 +37,11 @@
       if (blaze && !blaze.parentElement?.contains(event.relatedTarget)) blaze.remove();
     }
 
+    // Native clicks cover taps and exclude scrolling gestures.
     function click(event) {
       if (
         !sparks ||
         reduced.matches ||
-        event.pointerType === 'touch' ||
         !event.detail ||
         event.target.closest?.('button, input, textarea, select, [contenteditable]')
       ) return;
@@ -66,17 +66,34 @@
       };
     }
 
+    function endTouch() {
+      last = undefined;
+    }
+
+    // Passive touch events continue after native scrolling cancels pointer events.
+    function touch(event) {
+      if (event.type === 'touchstart') endTouch();
+      if (event.touches.length !== 1) return endTouch();
+      follow(event.touches[0], event.timeStamp);
+    }
+
     function move(event) {
+      if (event.pointerType !== 'mouse') return;
+      if (event.buttons) {
+        last = undefined;
+        return;
+      }
+      follow(event, event.timeStamp);
+    }
+
+    function follow({ clientX: x, clientY: y, target }, time) {
       if (
         reduced.matches ||
-        event.pointerType !== 'mouse' ||
-        event.buttons ||
-        event.target.closest?.('dialog, input:not([type=radio]), textarea, [contenteditable]')
+        target.closest?.('dialog, input:not([type=radio]), textarea, [contenteditable]')
       ) {
         last = undefined;
         return;
       }
-      const { clientX: x, clientY: y, timeStamp: time } = event;
       if (!last || time - last.time > 90) {
         last = { x, y, time };
         return;
@@ -116,6 +133,10 @@
     }
 
     window.addEventListener('pointermove', move);
+    window.addEventListener('touchstart', touch, { passive: true });
+    window.addEventListener('touchmove', touch, { passive: true });
+    window.addEventListener('touchend', endTouch, { passive: true });
+    window.addEventListener('touchcancel', endTouch, { passive: true });
     window.addEventListener('pointerover', hover);
     window.addEventListener('pointerout', leave);
     window.addEventListener('click', click, true);
@@ -124,6 +145,10 @@
     return () => {
       reset();
       window.removeEventListener('pointermove', move);
+      window.removeEventListener('touchstart', touch);
+      window.removeEventListener('touchmove', touch);
+      window.removeEventListener('touchend', endTouch);
+      window.removeEventListener('touchcancel', endTouch);
       window.removeEventListener('pointerover', hover);
       window.removeEventListener('pointerout', leave);
       window.removeEventListener('click', click, true);

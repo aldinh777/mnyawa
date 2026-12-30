@@ -1332,9 +1332,6 @@ button svg {
 .word-cell input[aria-invalid] {
   padding-right: 17px;
 }
-.importing .word-cell input {
-  text-align: left;
-}
 .word-cell input,
 .word-cell strong {
   min-width: 0;
@@ -1342,11 +1339,10 @@ button svg {
   padding: 12px 3px 12px 23px;
   font: 600 14px/20px var(--mnyala-mono);
   letter-spacing: -0.03em;
-  text-align: center;
+  text-align: left;
   outline: none;
 }
 .word-cell strong {
-  text-align: left;
   overflow-wrap: anywhere;
   user-select: none;
 }

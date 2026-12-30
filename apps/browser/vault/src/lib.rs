@@ -57,9 +57,18 @@ fn run(op: u32, fields: &[Buffer; 5]) -> Result<Buffer> {
             Ok(output)
         }
         3 => {
+            let positions: [usize; 3] = serde_json::from_slice(public).map_err(|_| INVALID)?;
+            for (i, position) in positions.iter().enumerate() {
+                if !(1..=12).contains(position) || positions[..i].contains(position) {
+                    return Err(INVALID);
+                }
+            }
             let original = unlock(record, password)?;
-            if *parse()? != *original {
-                return Err("Backup does not match. Check the words and their order.");
+            let mnemonic = Mnemonic::from_entropy(&original).map_err(|_| INVALID)?;
+            let answers = std::str::from_utf8(phrase).map_err(|_| INVALID)?;
+            let expected = positions.map(|n| mnemonic.words().nth(n - 1));
+            if !answers.split_whitespace().map(Some).eq(expected) {
+                return Err("Backup does not match. Check the word numbers.");
             }
             Ok(Buffer::default())
         }
@@ -152,7 +161,12 @@ mod tests {
         fields[3] = Zeroizing::new(vec![42; 56]);
         let fresh = run(1, &fields).unwrap();
         fields[2].extend_from_slice(&fresh[..90]);
-        fields[1].extend_from_slice(&fresh[90..]);
+        fields[4].extend_from_slice(b"[12,1,7]");
+        for n in [12, 1, 7] {
+            let word = fresh[90..].split(|b| *b == b' ').nth(n - 1).unwrap();
+            fields[1].extend_from_slice(word);
+            fields[1].push(b' ');
+        }
         assert!(run(3, &fields).is_ok());
         let entropy = unlock(&fields[2], std::str::from_utf8(&fields[0]).unwrap()).unwrap();
         assert!(entropy.as_slice() == [42; 16]);

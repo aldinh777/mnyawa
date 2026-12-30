@@ -3,6 +3,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bridge } from './src/bridge.js';
+import { backupPositions } from './src/seed.js';
 import { recordId } from './src/store.js';
 
 const code = readFileSync(new URL('./src/seed-worker.js', import.meta.url), 'utf8');
@@ -53,7 +54,23 @@ test('experimental worker requires valid recovery words, password and authentica
   const record = out.slice(0, 90),
     phrase = out.slice(90);
   assert(phrase.filter((v) => v === 32).length === 11);
-  invoke(3, { record, phrase });
+  const options = backupPositions();
+  assert.equal(options.length, 3);
+  assert.equal(new Set(options).size, 3);
+  assert.ok(options.every((n) => Number.isInteger(n) && n >= 1 && n <= 12));
+  const words = new TextDecoder().decode(phrase).split(' ');
+  const answers = options.map((n) => words[n - 1]);
+  const encode = (values) => new TextEncoder().encode(values.join(' '));
+  const check = { record, options, phrase: encode(answers) };
+  invoke(3, check);
+  const different = words.find((word) => word !== answers[1]);
+  assert.throws(() => invoke(3, { ...check, phrase: encode([answers[0], different, answers[2]]) }));
+  assert.throws(() => invoke(3, { ...check, phrase }));
+  assert.throws(() => invoke(3, { ...check, phrase: encode(answers.slice(1)) }));
+  assert.throws(() => invoke(3, { ...check, pass: empty }));
+  for (const invalid of [[1, 1, 2], [0, 1, 2], [1, 2, 13], [1, 2]]) {
+    assert.throws(() => invoke(3, { ...check, options: invalid }));
+  }
   const reply = invoke(2, { phrase, record });
   const imported = reply.slice(0, 90);
   const targets = JSON.parse(new TextDecoder().decode(reply.subarray(90)));
@@ -66,7 +83,6 @@ test('experimental worker requires valid recovery words, password and authentica
   assert(recordId(record) !== recordId(imported));
   assert(invoke(4, { record: imported }).every((v, i) => v === phrase[i]));
   assert.throws(() => invoke(2, { phrase: password }));
-  assert.throws(() => invoke(3, { record, phrase: invoke(1).slice(90) }));
   const wrong = new Uint8Array(16).fill(121);
   for (const op of [1, 2, 4, 5, 6]) {
     assert.throws(() =>

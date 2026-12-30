@@ -74,12 +74,18 @@ for (const action of ['create', 'import', 'derive', 'reveal', 'delete']) {
 
 const { default: SeedGrid } = await import('./src/SeedGrid.svelte');
 for (const mode of ['import', 'confirm', 'display']) {
-  const { body: grid } = render(SeedGrid, { props: { mode } });
-  assert.equal(grid.match(/class="word-cell"/g)?.length, 12);
+  const positions = mode === 'confirm' ? [12, 1, 7] : [];
+  const size = mode === 'confirm' ? 3 : 12;
+  const { body: grid } = render(SeedGrid, { props: { mode, positions } });
+  if (mode === 'confirm') {
+    assert.deepEqual([...grid.matchAll(/aria-label="Word (\d+)"/g)].map((m) => +m[1]), positions);
+    assert.ok(!grid.includes('Paste a phrase'));
+  }
+  assert.equal(grid.match(/class="word-cell"/g)?.length, size);
   assert.ok(grid.includes('Show words'));
   if (mode === 'display') assert.equal(grid.match(/••••/g)?.length, 12);
   else {
-    assert.equal(grid.match(/type="password"/g)?.length, 12);
+    assert.equal(grid.match(/type="password"/g)?.length, size);
     assert.ok(grid.includes('aria-label="Word 12"') && grid.includes('pattern="[a-z]{1,8}"'));
   }
 }
