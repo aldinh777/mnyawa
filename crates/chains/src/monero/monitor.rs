@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 pub enum Transfer {
     Fetching(Instant),
     Ready(usize, Duration),
+    Processing(usize),
     Failed,
 }
 
@@ -27,11 +28,9 @@ pub struct Worker {
 #[derive(Default, Clone, Copy)]
 pub struct Activity {
     pub downloads: [Option<Download>; super::QUEUE_SIZE],
-    pub workers: [Worker; 8],
-    pub ready: usize,
+    pub workers: [Worker; super::MAX_WORKERS],
     pub merging: usize,
     pub batch_size: u64,
-    pub(super) scan_cost: f64,
     pub next: u64,
     pub height: u64,
 }
@@ -44,27 +43,25 @@ impl Activity {
             .filter(|d| matches!(d.status, Transfer::Fetching(_)))
             .count()
     }
-    pub fn buffered(&self) -> usize {
+    pub fn occupied(&self) -> usize {
         self.downloads
             .iter()
             .flatten()
-            .filter(|d| matches!(d.status, Transfer::Ready(..)))
+            .filter(|d| !matches!(d.status, Transfer::Failed))
             .count()
     }
     pub fn scanning(&self) -> usize {
         self.workers.iter().filter(|w| w.block.is_some()).count()
     }
     pub fn queued(&self) -> usize {
-        self.ready
-            + self
-                .downloads
-                .iter()
-                .flatten()
-                .map(|d| match d.status {
-                    Transfer::Ready(n, _) => n,
-                    _ => 0,
-                })
-                .sum::<usize>()
+        self.downloads
+            .iter()
+            .flatten()
+            .map(|d| match d.status {
+                Transfer::Ready(n, _) | Transfer::Processing(n) => n,
+                _ => 0,
+            })
+            .sum::<usize>()
     }
 }
 
@@ -76,9 +73,6 @@ impl Monitor {
     }
     pub(super) fn update(&self, change: impl FnOnce(&mut Activity)) {
         change(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-    pub(super) fn processed(&self, blocks: usize, duration: Duration) {
-        self.update(|a| a.scan_cost = super::block_cost(a.scan_cost, blocks, duration));
     }
     pub(super) fn progress(&self, first: u64, received: u64, total: Option<u64>) {
         self.update(|a| {
@@ -95,11 +89,15 @@ impl Monitor {
         count: u64,
         height: u64,
         fetch: impl FnOnce() -> super::Result<super::node::Batch>,
-    ) -> super::Result<super::node::Batch> {
+    ) -> super::Result<(super::node::Batch, usize)> {
         let started = Instant::now();
         self.update(|a| {
             a.batch_size = count;
-            if let Some(slot) = a.downloads.iter_mut().find(|d| d.is_none()) {
+            if let Some(slot) = a
+                .downloads
+                .iter_mut()
+                .find(|d| d.is_none_or(|slot| slot.first == first))
+            {
                 *slot = Some(Download {
                     first,
                     last: (first + count).min(height) - 1,
@@ -110,6 +108,7 @@ impl Monitor {
             }
         });
         let result = fetch();
+        let mut buffered = 0;
         self.update(|a| {
             if let Some(d) = a.downloads.iter_mut().flatten().find(|d| d.first == first) {
                 d.status = match &result {
@@ -120,9 +119,21 @@ impl Monitor {
                     _ => Transfer::Failed,
                 };
             }
+            buffered = a.occupied();
         });
-        result
+        result.map(|batch| (batch, buffered))
     }
+    pub(super) fn assigned(&self, worker: usize, first: u64, number: u64) {
+        self.update(|a| {
+            a.workers[worker].block = Some(number);
+            if let Some(d) = a.downloads.iter_mut().flatten().find(|d| d.first == first)
+                && let Transfer::Ready(n, _) | Transfer::Processing(n) = d.status
+            {
+                d.status = Transfer::Processing(n - 1);
+            }
+        });
+    }
+
     pub(super) fn take(&self, first: u64) {
         self.update(|a| {
             if a.downloads[0].is_some_and(|d| d.first == first) {

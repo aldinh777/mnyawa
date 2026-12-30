@@ -12,145 +12,103 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const NETWORK: &str = "Cake Wallet node unavailable. Retry to resume.";
 const GENESIS: &str = "418015bb9ae982a1975da7d79277c2705727a56894ba0fb246adaabb1f4632e3";
-const LIMIT: u64 = 32 * 1024 * 1024;
-const MAX_BATCH: u64 = 128;
-const MIN_BATCH: u64 = 16;
+const LIMIT: u64 = 128 * 1024 * 1024;
+pub(super) const TOO_LARGE: &str = "Monero response exceeds the size limit.";
+const INITIAL_BATCH: u64 = 120;
+const MAX_BATCH: u64 = 1_000;
+const MIN_BATCH: u64 = 20;
 
 struct BatchSize {
     blocks: u64,
-    download_cost: f64,
+    ceiling: u64,
 }
 
 impl BatchSize {
     fn new() -> Self {
         Self {
-            blocks: MAX_BATCH,
-            download_cost: 0.0,
+            blocks: INITIAL_BATCH,
+            ceiling: MAX_BATCH,
         }
     }
 
-    fn observe(&mut self, received: usize, elapsed: Duration, scan_cost: f64, waiting: usize) {
-        self.download_cost = super::block_cost(self.download_cost, received, elapsed);
-        let seconds = self.download_cost * self.blocks as f64;
-        // Aim for shorter waits when the CPU drains the queue. Keep a floor
-        // on request duration to avoid trading useful bandwidth for round trips.
-        let falling_behind =
-            scan_cost > 0.0 && self.download_cost > scan_cost * 1.1 && waiting == 0;
-        let catching_up = scan_cost > 0.0 && self.download_cost < scan_cost * 0.9;
-        if seconds > 12.0 || (falling_behind && (seconds > 3.0 || self.blocks == MAX_BATCH)) {
+    fn observe(&mut self, buffered: usize) {
+        if buffered == 1 {
             self.blocks = (self.blocks / 2).max(MIN_BATCH);
-        } else if seconds < 5.0 && (waiting >= 2 || catching_up) {
-            self.blocks = (self.blocks * 2).min(MAX_BATCH);
+        } else if buffered == super::QUEUE_SIZE {
+            self.blocks = (self.blocks * 2).min(self.ceiling);
         }
     }
 }
 pub(super) type Batch = (u64, Vec<ScannableBlock>);
-struct Stream {
-    batches: mpsc::Receiver<Result<Batch>>,
-    slots: mpsc::Receiver<()>,
-    worker: std::thread::JoinHandle<()>,
-}
 
-// A single producer reserves a slot before each request. The scanner releases
-// it as soon as it takes a batch, so downloading overlaps CPU work.
 pub(super) struct Downloads {
     monitor: super::Monitor,
     height: u64,
-    next: u64,
-    stream: Option<Stream>,
+    next: Option<u64>,
+    size: BatchSize,
     cancel: Arc<AtomicBool>,
 }
 impl Downloads {
     pub(super) fn new(height: u64, monitor: super::Monitor, cancel: Arc<AtomicBool>) -> Self {
         Self {
             height,
-            next: 0,
-            stream: None,
             monitor,
             cancel,
+            next: None,
+            size: BatchSize::new(),
         }
     }
 
     pub(super) fn next(
         &mut self,
         start: u64,
-        mut fetch: impl FnMut(u64, u64) -> Result<Batch> + Send + 'static,
+        mut fetch: impl FnMut(u64, u64) -> Result<Batch>,
     ) -> Result<Batch> {
         if start >= self.height {
             return Err("Scan height exceeds the node tip. Check height or retry.");
         }
-        if start != self.next
-            && let Some(old) = self.stream.take()
-        {
-            // Rewind. Discard stale batches and wait for the one outstanding request.
-            drop((old.batches, old.slots));
-            old.worker.join().map_err(|_| NETWORK)?;
-            self.monitor.update(|a| a.downloads.fill(None));
+        if self.next.is_some_and(|next| next != start) {
+            return Err(BAD);
         }
-        if self.stream.is_none() {
-            let monitor = self.monitor.clone();
-            let cancel = self.cancel.clone();
-            let mut height = self.height;
-            let mut first = start;
-            let (reserve, slots) = mpsc::sync_channel(super::QUEUE_SIZE);
-            let (send, batches) = mpsc::channel();
-            let worker = std::thread::Builder::new()
-                .spawn(move || {
-                    let mut size = BatchSize::new();
-                    while first < height
-                        && reserve.send(()).is_ok()
-                        && !cancel.load(Ordering::Acquire)
-                    {
-                        let count = size.blocks.min(height - first);
-                        let started = Instant::now();
-                        let result = monitor.download(first, count, height, || {
-                            let (tip, blocks) = fetch(first, count)?;
-                            let len = blocks.len() as u64;
-                            if tip < height || len == 0 || len > count || first + len > tip {
-                                return Err(BAD);
-                            }
-                            Ok((tip, blocks))
-                        });
-                        if let Ok((tip, blocks)) = &result {
-                            let activity = monitor.snapshot();
-                            // The newly finished batch is already marked ready.
-                            size.observe(
-                                blocks.len(),
-                                started.elapsed(),
-                                activity.scan_cost,
-                                activity.buffered().saturating_sub(1),
-                            );
-                            // Short responses advance only by the actual block count.
-                            first += blocks.len() as u64;
-                            height = *tip;
-                        }
-                        let failed = result.is_err();
-                        if send.send(result).is_err() || failed {
-                            break;
-                        }
-                    }
-                })
-                .map_err(|_| NETWORK)?;
-            self.stream = Some(Stream {
-                batches,
-                slots,
-                worker,
+        let (batch, buffered) = loop {
+            let count = self.size.blocks.min(self.height - start);
+            let result = self.monitor.download(start, count, self.height, || {
+                let (tip, blocks) = fetch(start, count)?;
+                let len = blocks.len() as u64;
+                if tip < self.height
+                    || len == 0
+                    || len > count
+                    || start + len > tip
+                    || blocks[0].block.number() as u64 != start
+                {
+                    return Err(BAD);
+                }
+                Ok((tip, blocks))
             });
+            if !matches!(result, Err(TOO_LARGE))
+                || count <= MIN_BATCH
+                || self.cancel.load(Ordering::Acquire)
+            {
+                break result?;
+            }
+            // Retry in the same queue slot. Avoid repeating oversized requests on this stream.
+            self.size.ceiling = (count / 2).max(MIN_BATCH);
+            self.size.blocks = self.size.ceiling;
+        };
+        // The first download always has three idle slots.
+        if self.next.is_some() {
+            self.size.observe(buffered);
         }
-        let stream = self.stream.as_ref().ok_or(NETWORK)?;
-        let (height, blocks) = stream.batches.recv().map_err(|_| NETWORK)??;
-        self.height = height;
-        self.next = start + blocks.len() as u64;
-        self.monitor.take(start);
-        stream.slots.recv().map_err(|_| NETWORK)?;
-        Ok((height, blocks))
+        // Short responses advance only by the actual block count.
+        self.next = Some(start + batch.1.len() as u64);
+        self.height = batch.0;
+        Ok(batch)
     }
 }
 
@@ -205,7 +163,7 @@ fn read_body(
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>> {
     if total.is_some_and(|n| n > limit) {
-        return Err(BAD);
+        return Err(TOO_LARGE);
     }
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
@@ -218,7 +176,10 @@ fn read_body(
             Err(_) => return Err(NETWORK),
         };
         let received = bytes.len() as u64 + n as u64;
-        if received > limit || total.is_some_and(|size| received > size) {
+        if received > limit {
+            return Err(TOO_LARGE);
+        }
+        if total.is_some_and(|size| received > size) {
             return Err(BAD);
         }
         bytes.extend_from_slice(&chunk[..n]);
@@ -333,7 +294,7 @@ pub(super) fn parse(bytes: &[u8], start: u64) -> Decode<(u64, Vec<ScannableBlock
                 let mut result = vec![];
                 let mut entries = value.iterate()?;
                 while let Some(entry) = entries.next() {
-                    if result.len() >= 1000 {
+                    if result.len() as u64 >= MAX_BATCH {
                         return Err(INVALID);
                     }
                     let block = decode_block(entry?)?;
@@ -459,36 +420,26 @@ fn live_monero_node() -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn adjusts_for_slow_downloads_and_recovers_without_oscillating() {
+    fn grows_to_node_limit_and_halves_to_minimum() {
         let mut size = BatchSize::new();
-        // Fast scans, 4 blocks/s from the node, no older batch waiting.
-        for expected in [64, 32, 16, 16] {
-            let n = size.blocks;
-            size.observe(n as usize, Duration::from_millis(n * 250), 0.025, 0);
+        assert_eq!(size.blocks, 120);
+        for expected in [240, 480, 960, 1000, 1000] {
+            size.observe(4);
             assert_eq!(size.blocks, expected);
         }
-        // The download rate recovers. Buffered work gives room to grow.
-        for _ in 0..16 {
-            let n = size.blocks;
-            size.observe(n as usize, Duration::from_millis(n * 10), 0.025, 2);
+        for expected in [500, 250, 125, 62, 31, 20, 20] {
+            size.observe(1);
+            assert_eq!(size.blocks, expected);
         }
-        assert_eq!(size.blocks, 128);
-        size.observe(128, Duration::from_millis(1280), 0.01, 0);
-        assert_eq!(size.blocks, 128);
     }
 
     #[test]
-    fn queued_work_and_small_speed_changes_avoid_unnecessary_shrinking() {
+    fn partial_queue_keeps_batch_size() {
         let mut size = BatchSize::new();
-        let elapsed = Duration::from_millis(6400);
-        size.observe(128, elapsed, 0.048, 0);
-        assert_eq!(size.blocks, 128);
-        size.observe(128, elapsed, 0.02, 1);
-        assert_eq!(size.blocks, 128);
-        size.observe(128, elapsed, 0.02, 0);
-        assert_eq!(size.blocks, 64);
-        size.observe(64, Duration::from_millis(3200), 0.1, 0);
-        assert_eq!(size.blocks, 128);
+        for buffered in [2, 3, 2] {
+            size.observe(buffered);
+            assert_eq!(size.blocks, 120);
+        }
     }
 
     #[test]
@@ -501,11 +452,32 @@ mod tests {
             assert_eq!(result.len(), 20000);
             assert_eq!(updates, [(0, total), (16384, total), (20000, total)]);
         }
-        assert_eq!(read_body(data.as_slice(), 19999, None, |_, _| {}), Err(BAD));
+        for total in [None, Some(20000)] {
+            assert_eq!(
+                read_body(data.as_slice(), 19999, total, |_, _| {}),
+                Err(TOO_LARGE)
+            );
+        }
         assert_eq!(
             read_body(data.as_slice(), 20001, Some(20001), |_, _| {}),
             Err(NETWORK)
         );
+    }
+
+    #[test]
+    fn oversized_batches_retry_in_place_and_stop_at_minimum() {
+        let monitor = super::super::Monitor::default();
+        let mut downloads = Downloads::new(1000, monitor.clone(), Arc::default());
+        let mut attempts = [120, 60, 30, 20].into_iter();
+        let result = downloads.next(0, move |start, count| {
+            assert_eq!(start, 0);
+            assert_eq!(Some(count), attempts.next());
+            Err(TOO_LARGE)
+        });
+        assert!(matches!(result, Err(TOO_LARGE)));
+        let activity = monitor.snapshot();
+        assert_eq!(activity.batch_size, 20);
+        assert_eq!(activity.downloads.iter().flatten().count(), 1);
     }
 
     #[test]

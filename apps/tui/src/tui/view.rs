@@ -2231,7 +2231,7 @@ mod tests {
             assert!(
                 line.contains("1234.6 blocks/s")
                     && line.contains("[s]")
-                    && line.contains("CPU 0/8")
+                    && line.contains("CPU 0/16")
             );
         }
     }

@@ -1,6 +1,7 @@
 //! Mainnet balance scanning. The node receives only public block requests.
 mod monitor;
 mod node;
+mod pipeline;
 use bitcoin::{
     bip32::{DerivationPath, Xpriv},
     secp256k1::Secp256k1,
@@ -16,27 +17,18 @@ use monero_wallet::{
     transaction::{Input, TransactionPrefix},
 };
 pub use monitor::{Activity, Download, Monitor, Transfer};
+use pipeline::{Flow, parallel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc,
 };
-use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
 const QUEUE_SIZE: usize = 4;
+const MAX_WORKERS: usize = 16;
 
-// Smooth seconds per block separately for each stage, excluding queue waits.
-fn block_cost(previous: f64, blocks: usize, elapsed: Duration) -> f64 {
-    let sample = elapsed.as_secs_f64() / blocks as f64;
-    if previous == 0.0 {
-        sample
-    } else {
-        previous * 0.6 + sample * 0.4
-    }
-}
 pub const PATH: &str = "m/44'/128'/0'/0/0";
 pub const NODE: &str = "https://xmr-node.cakewallet.com:18081";
 const BAD: &str = "Invalid Monero block data";
@@ -300,60 +292,6 @@ fn inspect(keys: &Keys, scanner: &mut Scanner, block: ScannableBlock) -> Result<
     Ok(changes)
 }
 
-// One result slot per block. Workers take the next available block, while
-// the coordinator consumes slots in chain order and alone mutates the wallet.
-fn parallel(
-    keys: &Keys,
-    blocks: Vec<ScannableBlock>,
-    monitor: &Monitor,
-    mut merge: impl FnMut(Changes) -> Result<bool>,
-) -> Result<()> {
-    monitor.update(|a| a.ready = blocks.len());
-    let workers = blocks.len().min(8);
-    let (tasks, results): (Vec<_>, Vec<_>) = blocks
-        .into_iter()
-        .map(|block| {
-            let (tx, rx) = mpsc::channel();
-            ((block, tx), rx)
-        })
-        .unzip();
-    let tasks = Mutex::new(tasks.into_iter());
-    std::thread::scope(|scope| {
-        for worker in 0..workers {
-            let tasks = &tasks;
-            scope.spawn(move || {
-                let mut scanner = Scanner::new(keys.pair.clone());
-                loop {
-                    let Some((block, tx)) = tasks.lock().unwrap().next() else {
-                        break;
-                    };
-                    monitor.update(|a| {
-                        a.ready -= 1;
-                        a.workers[worker].block = Some(block.block.number() as u64);
-                    });
-                    let result = inspect(keys, &mut scanner, block);
-                    monitor.update(|a| {
-                        a.workers[worker].block = None;
-                        if result.is_ok() {
-                            a.workers[worker].completed += 1;
-                            a.merging += 1;
-                        }
-                    });
-                    if tx.send(result).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        for rx in results {
-            if !merge(rx.recv().map_err(|_| BAD)??)? {
-                break;
-            }
-        }
-        Ok(())
-    })
-}
-
 pub struct Progress {
     pub next: u64,
     pub height: u64,
@@ -368,22 +306,15 @@ pub fn scan(
     report: impl Fn(u64, u64),
     save: impl FnMut(&State, Progress) -> Result<()>,
 ) -> Result<()> {
-    let node = node::Node::new()?;
-    let mut downloads = node::Downloads::new(node.height, monitor.clone(), cancel.clone());
+    let mut node = node::Node::new()?;
     run(
         keys,
         state,
         (node.height, node.initial_tip, monitor),
-        || cancel.load(Ordering::Acquire),
+        cancel,
         report,
         save,
-        |start| {
-            let mut source = node.clone();
-            let progress = monitor.clone();
-            downloads.next(start, move |first, count| {
-                source.fetch(first, count, &progress)
-            })
-        },
+        |first, count| node.fetch(first, count, monitor),
     )
 }
 
@@ -391,10 +322,10 @@ fn run(
     keys: Keys,
     shared: &Mutex<State>,
     (height, tip, monitor): (u64, Hash, &Monitor),
-    cancel: impl Fn() -> bool,
+    cancel: Arc<AtomicBool>,
     report: impl Fn(u64, u64),
     mut save: impl FnMut(&State, Progress) -> Result<()>,
-    mut fetch: impl FnMut(u64) -> Result<(u64, Vec<ScannableBlock>)>,
+    mut fetch: impl FnMut(u64, u64) -> Result<node::Batch> + Send,
 ) -> Result<()> {
     let lock = || shared.lock().map_err(|_| BAD);
     let mut state = lock()?;
@@ -424,69 +355,63 @@ fn run(
     let current = state.current();
     drop(state);
     report(current, height - 1);
-    while !cancel() {
+    let mut height = height;
+    while !cancel.load(Ordering::Acquire) {
         let start = lock()?.next;
-        let (height, blocks) = fetch(start)?;
-        if cancel() {
+        if start == height {
+            return Err("Scan height exceeds the node tip. Check height or retry.");
+        }
+        let outcome = parallel(
+            &keys,
+            (start, height),
+            monitor,
+            &cancel,
+            &mut fetch,
+            |changes, tip, first| {
+                let mut state = lock()?;
+                if cancel.load(Ordering::Acquire) {
+                    return Ok(Flow::Stop);
+                }
+                height = tip;
+                // The first new block authenticates the saved anchor without downloading it again.
+                if first
+                    && state
+                        .previous()
+                        .is_some_and(|hash| hash != changes.previous)
+                {
+                    state.rewind()?;
+                    monitor.update(|a| {
+                        a.next = state.next;
+                        a.height = height;
+                    });
+                    let current = state.current();
+                    drop(state);
+                    report(current, height - 1);
+                    return Ok(Flow::Rewind);
+                }
+                state.merge(changes)?;
+                monitor.update(|a| {
+                    a.merging -= 1;
+                    a.next = state.next;
+                    a.height = height;
+                });
+                let done = state.next == height;
+                save(
+                    &state,
+                    Progress {
+                        next: state.next,
+                        height,
+                        balance: done.then(|| state.balance()).transpose()?,
+                    },
+                )?;
+                let current = state.current();
+                drop(state);
+                report(current, height - 1);
+                Ok(Flow::Continue)
+            },
+        )?;
+        if !matches!(outcome, Flow::Rewind) {
             break;
-        }
-        if height <= start || blocks.is_empty() || blocks.len() as u64 > height - start {
-            return Err(BAD);
-        }
-        // The first new block authenticates the saved anchor without downloading it again.
-        if blocks[0].block.number() as u64 != start {
-            return Err(BAD);
-        }
-        let mut state = lock()?;
-        if state
-            .previous()
-            .is_some_and(|hash| hash != blocks[0].block.header.previous)
-        {
-            state.rewind()?;
-            monitor.update(|a| {
-                a.next = state.next;
-                a.height = height;
-                a.scan_cost = 0.0;
-            });
-            let current = state.current();
-            drop(state);
-            report(current, height - 1);
-            continue;
-        }
-        drop(state);
-        let count = blocks.len();
-        let started = Instant::now();
-        parallel(&keys, blocks, monitor, |changes| {
-            let mut state = lock()?;
-            if cancel() {
-                return Ok(false);
-            }
-            state.merge(changes)?;
-            monitor.update(|a| {
-                a.merging -= 1;
-                a.next = state.next;
-                a.height = height;
-            });
-            let done = state.next == height;
-            save(
-                &state,
-                Progress {
-                    next: state.next,
-                    height,
-                    balance: done.then(|| state.balance()).transpose()?,
-                },
-            )?;
-            let current = state.current();
-            drop(state);
-            report(current, height - 1);
-            Ok(!done)
-        })?;
-        if cancel() {
-            break;
-        }
-        monitor.processed(count, started.elapsed());
-        if lock()?.next == height {
-            return Ok(());
         }
     }
     Ok(())

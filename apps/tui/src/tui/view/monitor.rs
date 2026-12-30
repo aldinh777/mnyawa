@@ -4,16 +4,17 @@ use mnyawa_wallet::watch::vault::monero::Details;
 
 pub(super) fn summary(d: &Details, width: usize) -> String {
     let speed = d.speed;
-    let buffered = d.activity.buffered();
+    let occupied = d.activity.occupied();
     let slots = d.activity.downloads.len();
     let workers = d.activity.scanning();
-    let base = format!("{speed:.1} blocks/s · Queue {buffered}/{slots} · CPU {workers}/8");
+    let capacity = d.activity.workers.len();
+    let base = format!("{speed:.1} blocks/s · Queue {occupied}/{slots} · CPU {workers}/{capacity}");
     for suffix in [" · [s] Details · [Esc] Pause", " · [s] Details", " [s]"] {
         if base.chars().count() + suffix.chars().count() <= width {
             return base + suffix;
         }
     }
-    format!("{speed:.1} blocks/s Q {buffered}/{slots} CPU {workers}/8 [s]")
+    format!("{speed:.1} blocks/s Q {occupied}/{slots} CPU {workers}/{capacity} [s]")
 }
 
 fn eta(left: u64, speed: f64) -> String {
@@ -97,9 +98,9 @@ pub(super) fn draw(f: &mut Frame, d: &Details, t: &Theme) {
         format!(" · {} blk", a.batch_size)
     };
     lines.push(heading(&format!(
-        "Downloading {}  Ready {}/{}{size}",
+        "Downloading {}  Queue {}/{}{size}",
         a.downloading(),
-        a.buffered(),
+        a.occupied(),
         a.downloads.len()
     )));
     for (i, download) in a.downloads.iter().enumerate() {
@@ -116,6 +117,7 @@ pub(super) fn draw(f: &mut Frame, d: &Details, t: &Theme) {
                 Transfer::Ready(_, time) => {
                     (format!("Ready {:.1}s", time.as_secs_f64()), t.success)
                 }
+                Transfer::Processing(_) => ("Processing".into(), t.pending),
                 Transfer::Failed => ("Failed".into(), t.failure),
             };
             let kb = d.received / 1000;
@@ -146,15 +148,23 @@ pub(super) fn draw(f: &mut Frame, d: &Details, t: &Theme) {
     if height >= 24 {
         lines.push(Line::default())
     }
-    lines.push(heading(&format!("CPU workers  {}/8", a.scanning())));
-    for (i, w) in a.workers.iter().enumerate() {
-        let (status, color) = match w.block {
-            Some(n) => (format!("#{n} Scanning"), t.pending),
-            None => ("Idle".into(), t.muted),
-        };
-        let speed = w.completed as f64 / d.elapsed.max(0.001);
-        lines
-            .push(Line::from(format!(" W{}  {status:<21} {speed:>6.1} blocks/s", i + 1)).fg(color));
+    lines.push(heading(&format!(
+        "CPU workers  {}/{} · blocks/s",
+        a.scanning(),
+        a.workers.len()
+    )));
+    for (row, pair) in a.workers.chunks(2).enumerate() {
+        let mut line = Line::default();
+        for (column, worker) in pair.iter().enumerate() {
+            let id = row * 2 + column + 1;
+            let (status, color) = match worker.block {
+                Some(n) => (format!("#{n}"), t.pending),
+                None => ("Idle".into(), t.muted),
+            };
+            let speed = worker.completed as f64 / d.elapsed.max(0.001);
+            line.push_span(format!(" W{id:<2} {status:<9} {speed:>6.1}  ").fg(color));
+        }
+        lines.push(line);
     }
     if height >= 24 {
         lines.push(Line::default())
@@ -196,9 +206,15 @@ mod tests {
         a.next = 3123457;
         a.height = 3124057;
         a.merging = 42;
-        a.ready = 32;
-        a.workers[7].block = Some(3123457);
-        a.workers[7].completed = 50;
+        a.downloads[2] = Some(Download {
+            received: 560_000,
+            total: None,
+            first: 3123457,
+            last: 3123712,
+            status: Transfer::Processing(32),
+        });
+        a.workers[15].block = Some(3123457);
+        a.workers[15].completed = 50;
         a.downloads[0] = Some(Download {
             received: 4_321_000,
             total: Some(12_801_136),
@@ -227,7 +243,8 @@ mod tests {
                 "[#3123456/#3124056]",
                 "600 blocks left",
                 "ETA 1m 0s",
-                "Downloading 1  Ready 1/4 · 128 blk",
+                "Downloading 1  Queue 3/4 · 128 blk",
+                "Processing",
                 "D4  Idle",
                 "#3123713–#3123840",
                 "Slow",
@@ -235,9 +252,9 @@ mod tests {
                 "8765 KB",
                 "Ready 3.0s",
                 "D2  #3123841–#3123928",
-                "CPU workers  1/8",
-                "W8  #3123457 Scanning",
-                "2.5 blocks/s",
+                "CPU workers  1/16 · blocks/s",
+                "W1  Idle",
+                "W16 #3123457     2.5",
                 "Ready 120",
                 "Awaiting merge 42",
                 "Last saved #3123256",
