@@ -40,14 +40,19 @@ providers *networks:
     MNYAWA_PROBE_NETWORKS="$*" cargo test --locked -p mnyawa-chains live_providers -- --ignored --nocapture
 
 # Build the portfolio and experimental seed vault for disposable test wallets
-browser-build:
-    cargo build --locked -p mnyawa-browser --release --target wasm32-unknown-unknown
-    cargo build --locked -p mnyawa-browser-vault --release --target wasm32-unknown-unknown
-    cd apps/browser && (test -d node_modules/svelte && test -d node_modules/@fontsource-variable/dosis || npm ci --ignore-scripts --no-audit --no-fund) && bun build.ts
+browser-build: (_browser-build "")
+
+# Minify browser assets for production
+browser-build-prod: (_browser-build "--minify")
+
+_browser-build flag:
+    cargo build --locked -p mnyawa-browser --profile browser --target wasm32-unknown-unknown
+    cargo build --locked -p mnyawa-browser-vault --profile browser --target wasm32-unknown-unknown
+    cd apps/browser && (test -d node_modules/svelte && test -d node_modules/@fontsource-variable/dosis || npm ci --ignore-scripts --no-audit --no-fund) && bun build.ts {{quote(flag)}}
 
 # Serve the browser build on all IPv4 interfaces
 browser: browser-build
-    python3 -m http.server 4173 --bind 0.0.0.0 --directory apps/browser/dist
+    python3 scripts/browser_server.py
 
 # Exercise both WASM modules and onboarding with offline fixtures
 browser-check: browser-build

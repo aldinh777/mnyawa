@@ -21,7 +21,7 @@ export function backupPositions() {
 }
 
 export function vaultOperation(
-  source,
+  { script, module },
   action,
   signal,
   { password = '', words = '', record = new Uint8Array(), options = {} } = {},
@@ -29,7 +29,7 @@ export function vaultOperation(
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     if (!Object.hasOwn(operations, action)) throw new Error('Unsupported vault operation.');
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
     let worker;
     try {
       worker = new Worker(url);
@@ -118,9 +118,16 @@ export function vaultOperation(
     const encoder = new TextEncoder();
     const pass = encoder.encode(password),
       phrase = encoder.encode(words);
-    worker.postMessage({ op: operations[action], pass, phrase, record, options }, [
-      pass.buffer,
-      phrase.buffer,
-    ]);
+    try {
+      worker.postMessage({ module, op: operations[action], pass, phrase, record, options }, [
+        pass.buffer,
+        phrase.buffer,
+      ]);
+    } catch {
+      cancel();
+      pass.fill(0);
+      phrase.fill(0);
+      reject(new Error('Vault worker unavailable.'));
+    }
   });
 }

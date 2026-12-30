@@ -1,0 +1,348 @@
+* {
+  box-sizing: border-box;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+body {
+  font: 16px/1.55 var(--mnyala-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  position: relative;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0;
+  font-weight: 600;
+  transition:
+    background 0.16s,
+    box-shadow 0.18s,
+    transform 0.16s;
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+h1:focus {
+  outline: none;
+}
+aside {
+  --art-inset: 12%;
+  --art-top: clamp(32px, 5vh, 60px);
+  position: relative;
+  display: grid;
+}
+form label {
+  position: relative;
+}
+main {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: auto 1fr auto;
+  padding: clamp(26px, 4.6vh, 52px) 7% 30px;
+}
+header,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+header {
+  justify-content: flex-end;
+}
+footer {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sub);
+  gap: 7px;
+}
+section {
+  width: min(100%, 454px);
+  place-self: center;
+  min-width: 0;
+  padding: 44px 0 60px;
+}
+h1,
+h2 {
+  font-weight: 730;
+  line-height: 1.14;
+  letter-spacing: -0.045em;
+}
+h1 {
+  font-size: clamp(36px, 3.3vw, 56px);
+}
+h2 {
+  font-size: 25px;
+}
+p {
+  color: var(--sub);
+  margin-top: 14px;
+  max-width: 44ch;
+}
+form {
+  margin-top: 34px;
+}
+label,
+dt {
+  display: block;
+  font-size: 14px;
+  font-weight: 620;
+  margin-bottom: 9px;
+}
+label {
+  margin-top: 23px;
+}
+code {
+  width: 100%;
+  background: var(--field);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  box-shadow: 0 2px 3px #24170005;
+}
+textarea,
+input {
+  resize: none;
+  background: none;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  line-height: 1.5;
+  font-size: 16px;
+}
+textarea::placeholder,
+input::placeholder {
+  color: var(--muted);
+}
+textarea {
+  height: 68px;
+  font-family: var(--mnyala-mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+textarea::placeholder {
+  font-family: var(--mnyala-sans);
+  font-size: 15px;
+}
+footer svg {
+  flex: none;
+}
+footer {
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+footer button {
+  min-height: 44px;
+  padding: 0 16px;
+  color: var(--accent);
+  background: var(--field);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+dialog {
+  padding: 26px;
+  max-width: min(450px, 92vw);
+  width: 100%;
+  border-radius: 22px;
+  border: 1px solid var(--rule);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 30px 90px #07030540;
+  max-height: 90dvh;
+}
+dialog::backdrop {
+  background: #130e14a8;
+  backdrop-filter: blur(4px);
+}
+small {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 450;
+}
+code {
+  display: block;
+  overflow-wrap: anywhere;
+  font: 14px/1.5 var(--mnyala-mono);
+  padding: 15px;
+}
+dl {
+  margin: 24px 0;
+  font-size: 14px;
+}
+dt {
+  margin-bottom: 2px;
+}
+dd {
+  margin: 0 0 14px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+article {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 1fr auto;
+  align-items: center;
+  gap: 15px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+article b {
+  font-weight: 600;
+}
+article small {
+  margin-top: 3px;
+}
+@media (max-width: 860px) {
+  aside {
+    --art-inset: 10%;
+  }
+  main {
+    padding-inline: 7%;
+  }
+  article {
+    font-size: 14px;
+  }
+}
+@media (max-width: 700px) {
+  aside {
+    display: none;
+  }
+  main {
+    min-height: 100dvh;
+    padding: 22px 6% 20px;
+  }
+  header {
+    min-width: 0;
+    justify-content: space-between;
+  }
+  section {
+    padding: 36px 0;
+  }
+  h1 {
+    font-size: 35px;
+  }
+  article {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  dialog {
+    padding: 20px;
+  }
+  textarea,
+  textarea::placeholder {
+    font-size: 16px;
+  }
+}
+dialog code {
+  user-select: all;
+}
+article > div {
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  h1 {
+    font-size: clamp(28px, 8vw, 36px);
+  }
+}
+form label input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: var(--field);
+  color: var(--ink);
+  padding: 11px 12px;
+  font-weight: 500;
+}
+button svg {
+  flex: none;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-new(root) {
+    animation: theme-reveal 0.6s cubic-bezier(0.33, 0, 0.2, 1) both;
+  }
+}
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0 at var(--theme-origin));
+  }
+  to {
+    clip-path: circle(var(--theme-radius) at var(--theme-origin));
+  }
+}
+:root:active-view-transition button {
+  transition: none;
+}
+section:focus {
+  outline: none;
+}
+:is(button, select, summary, input, textarea, a):focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+form label > input:not([type="checkbox"], [type="radio"]):focus {
+  outline: 1px solid var(--action);
+  outline-offset: -1px;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--action) 25%, transparent);
+}
+footer {
+  font-size: 0.925rem;
+}
+summary {
+  cursor: pointer;
+}
+form label input {
+  border-color: color-mix(in srgb, var(--ink) 48%, var(--field));
+}
+progress {
+  width: 100%;
+  accent-color: var(--action);
+  margin: 12px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+  button:active:not(:disabled) {
+    transform: none;
+  }
+}

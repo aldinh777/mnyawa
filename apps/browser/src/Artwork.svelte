@@ -125,7 +125,7 @@
       stroke-linecap="round"
     />
     <mask id="wallet-flame">
-      <image href="MARK_URI" x="146" y="192" width="64" height="64" />
+      <use href="#wallet-mark" x="146" y="192" width="64" height="64" />
     </mask>
     <rect x="146" y="192" width="64" height="64" fill="var(--bg)" mask="url(#wallet-flame)" />
     <rect x="306" y="196" width="112" height="77" rx="24" fill="var(--leather-edge)" opacity=".5" />

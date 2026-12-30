@@ -27,7 +27,7 @@
     <symbol id="mnyala-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6"/></symbol>
   </defs>
   <rect width="800" height="492" fill="#160e0b"/>
-  <g font-family="system-ui, sans-serif" fill="#fafafa">
+  <g font-family="Dosis, system-ui, sans-serif" fill="#fafafa">
     <text x="32" y="45" font-size="24" font-weight="700">Mnyala Wallet</text>
     <text x="768" y="43" text-anchor="end" fill="#ffb529" font-size="14">Interface icons · 24 px</text>
     <path d="M32 68h736" stroke="#46332b"/>

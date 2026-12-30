@@ -7,12 +7,11 @@ import { backupPositions } from './src/seed.js';
 import { recordId } from './src/store.js';
 
 const code = readFileSync(new URL('./src/seed-worker.js', import.meta.url), 'utf8');
-const bytes = readFileSync(
-  new URL('../../target/wasm32-unknown-unknown/release/mnyawa_browser_vault.wasm', import.meta.url),
-);
+const bytes = readFileSync(new URL('./dist/vault.wasm', import.meta.url));
+const module = new WebAssembly.Module(bytes);
 const html = readFileSync(new URL('./dist/index.html', import.meta.url), 'utf8');
-const core = bridge(Buffer.from(html.match(/id="wasm">([^<]+)/)[1], 'base64'));
-const worker = new vm.Script(code.replace('VAULT_WASM', bytes.toString('base64')));
+const core = bridge(readFileSync(new URL('./dist/core.wasm', import.meta.url)));
+const worker = new vm.Script(code);
 const password = new Uint8Array(16).fill(120);
 const empty = new Uint8Array();
 function invoke(
@@ -33,9 +32,9 @@ function invoke(
         },
       }
     : crypto;
-  worker.runInNewContext({ self, crypto: rng, WebAssembly, TextEncoder, atob, Uint8Array });
+  worker.runInNewContext({ self, crypto: rng, WebAssembly, TextEncoder, Uint8Array });
   self.onmessage({
-    data: { op, record: record.slice(), phrase: phrase.slice(), pass: pass.slice(), options },
+    data: { module, op, record: record.slice(), phrase: phrase.slice(), pass: pass.slice(), options },
   });
   if (!reply?.ok) throw new Error('Vault operation rejected');
   return reply.bytes;
@@ -49,7 +48,6 @@ test('the vault provides its public English dictionary without credentials', () 
 
 test('experimental worker requires valid recovery words, password and authenticated envelope', () => {
   assert(html.includes('worker-src blob:'));
-  assert(html.includes(bytes.toString('base64')));
   const out = invoke(1);
   const record = out.slice(0, 90),
     phrase = out.slice(90);

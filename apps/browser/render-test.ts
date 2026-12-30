@@ -14,11 +14,25 @@ Bun.plugin({
     });
   },
 });
+const { default: Startup } = await import('./src/Startup.svelte');
+const { body: loading } = render(Startup, { props: { start: async () => {} } });
+assert.ok(!loading.includes('Loading wallet tools…'));
+assert.doesNotMatch(loading, /art-panel|Welcome to Mnyala|Total Portfolio|<button|<input/);
 const { default: App } = await import('./src/App.svelte');
+const { body: early } = render(App, { props: { loadVault: async () => {} } });
+assert.ok(early.includes('Welcome to Mnyala') && early.includes('art-panel'));
+assert.ok(!early.includes('Browser storage is unavailable'));
+assert.doesNotMatch(early, /core-loading|Loading wallet tools/);
+const { default: CoreLoading } = await import('./src/CoreLoading.svelte');
+const { body: loader } = render(CoreLoading, { props: {} });
+assert.ok(loader.includes('Loading wallet tools…'));
+assert.equal(loader.match(/class="gear-wheel"/g)?.length, 1);
+assert.equal(loader.match(/class="gear-flame"/g)?.length, 1);
 const core = bridge(
-  await Bun.file('../../target/wasm32-unknown-unknown/release/mnyawa_browser.wasm').arrayBuffer(),
+  await Bun.file('./dist/core.wasm').arrayBuffer(),
 );
-const { body } = render(App, { props: { core } });
+const empty = { core, profile: core('profile', { accounts: [] }), store: async () => {} };
+const { body } = render(App, { props: empty });
 for (const text of [
   'Mnyala Wallet',
   'Choose theme',
@@ -51,17 +65,36 @@ const picker = body.split('aria-label="Choose a network"')[1].split('</dialog>')
 assert.ok(!picker.includes('Monero') && !picker.includes('XMR'));
 assert.ok(!body.includes('https://'));
 console.log('Svelte onboarding markup and network picker passed');
-const { body: welcome } = render(App, { props: { core, workerSource: 'offline-test' } });
+const setup = { ...empty, loadVault: async () => {} };
+const { body: welcome } = render(App, { props: setup });
+assert.ok(welcome.includes('Welcome to Mnyala'));
+assert.ok(!welcome.includes('core-loading'));
+assert.ok(!welcome.includes('Browser storage is unavailable'));
+const profile = core('profile', { accounts: [], action: 'create', group: 'Main', wallet: 'Saved' });
+const { body: returning } = render(App, { props: { ...setup, profile } });
+assert.ok(returning.includes('Total Portfolio'));
+assert.ok(!returning.includes('Welcome to Mnyala') && !returning.includes('art-panel'));
+const { body: blocked } = render(App, { props: { core, loadVault: async () => {} } });
+assert.ok(blocked.includes('Browser storage is unavailable'));
+assert.match(blocked, /aria-label="Create a new wallet"[^>]*disabled/);
 assert.ok(welcome.includes('class="cursor-trail" aria-hidden="true"'));
 assert.ok(welcome.includes('aria-label="Pause wallet animation"'));
+assert.ok(welcome.includes('class="wallet-body"') && welcome.includes('href="#wallet-mark"'));
+assert.ok(!returning.includes('class="wallet-body"'));
 assert.ok(!body.includes('Pause wallet animation'));
 for (const stop of ['base', 'mid', 'tip']) {
   assert.ok(welcome.includes('stop-color="var(--flame-' + stop + ')"'), 'missing themed ' + stop);
 }
 for (const action of ['Create a new wallet', 'Import recovery phrase', 'Watch a public address']) {
-  assert.ok(welcome.includes(action));
+  const button = new RegExp(`<button[^>]*aria-label="${action}"[^>]*>`);
+  assert.match(early.match(button)?.[0] ?? '', /disabled/);
+  assert.match(welcome, button);
+  assert.doesNotMatch(welcome.match(button)[0], /disabled/);
 }
 assert.ok(!welcome.includes('Group name'));
+for (const screen of [early, welcome, returning]) {
+  assert.ok(!screen.includes('aria-label="Choose a network"'));
+}
 assert.ok(!body.includes('Import recovery phrase'));
 
 assert.ok(!body.includes('>Cancel<'));

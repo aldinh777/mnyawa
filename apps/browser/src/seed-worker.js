@@ -1,9 +1,7 @@
 // This module runs once in a dedicated worker. The caller terminates it on cancellation.
 self.onmessage = ({ data }) => {
-  const { op, pass, phrase, record, options } = data;
+  const { module, op, pass, phrase, record, options } = data;
   try {
-    const code = Uint8Array.from(atob('VAULT_WASM'), (c) => c.charCodeAt(0));
-    const module = new WebAssembly.Module(code);
     // Unused wasm-bindgen descriptors from the Starknet dependency must never run.
     const imports = {};
     for (const entry of WebAssembly.Module.imports(module)) {

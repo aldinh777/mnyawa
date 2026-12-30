@@ -28,7 +28,7 @@ const wordmarks = {
   Light: readFileSync('brand/svg/full-name-light.svg', 'utf8'),
 };
 if (!check) {
-  mkdirSync('brand/icons', { recursive: true });
+  mkdirSync('brand/png', { recursive: true });
   mkdirSync('brand/wordmarks', { recursive: true });
 }
 
@@ -41,14 +41,14 @@ function mix(a, b, weight) {
   return '#' + channels.join('');
 }
 
-function exportImage(path, svg, width, height, gradientId) {
-  publish(path + '.svg', svg);
+function exportImage(svgPath, pngPath, svg, width, height, gradientId) {
+  publish(svgPath, svg);
   if (!check) {
-    execFileSync('rsvg-convert', ['-w', String(width), '-o', path + '.png', path + '.svg'], { stdio: 'inherit' });
+    execFileSync('rsvg-convert', ['-w', String(width), '-o', pngPath, svgPath], { stdio: 'inherit' });
   } else {
-    const png = readFileSync(path + '.png');
-    assert.equal(png.readUInt32BE(16), width, path);
-    assert.equal(png.readUInt32BE(20), height, path);
+    const png = readFileSync(pngPath);
+    assert.equal(png.readUInt32BE(16), width, pngPath);
+    assert.equal(png.readUInt32BE(20), height, pngPath);
   }
   // Each inline preview needs a unique gradient ID.
   return svg.slice(svg.indexOf('<defs>'), svg.indexOf('</svg>')).replaceAll('fire', gradientId);
@@ -69,10 +69,13 @@ function artwork(id, variant, stops) {
   }
   const icon = themed(iconTemplate).replace(/(<rect [^>]*fill=")#[\da-f]+/i, '$1' + colors.bg);
   assert(icon.includes(`fill="${colors.bg}"`));
-  variant.icon = exportImage('brand/icons/' + key, icon, 1024, 1024, key);
+  variant.icon = exportImage(
+    `brand/svg/variant-${key}.svg`, `brand/png/variant-${key}.png`, icon, 1024, 1024, key,
+  );
   const name = themed(wordmarks[variant.mode]).replace(/<g fill="#[\da-f]+"/gi, `<g fill="${colors.ink}"`);
   assert.equal(name.split(`<g fill="${colors.ink}"`).length - 1, 2);
-  variant.wordmark = exportImage('brand/wordmarks/full-name-' + key, name, 1800, 460, key);
+  const path = 'brand/wordmarks/full-name-' + key;
+  variant.wordmark = exportImage(path + '.svg', path + '.png', name, 1800, 460, key);
 }
 
 const catalog = [];
@@ -132,7 +135,7 @@ publish('brand/themes.json', JSON.stringify(catalog, null, 2) + '\n');
 function preview(file, title, rowHeight, renderRow) {
   const height = 80 + catalog.length * rowHeight;
   const sheet = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 ${height}" font-family="Adwaita Sans, sans-serif">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 ${height}" font-family="Dosis, system-ui, sans-serif">`,
     `  <title>Mnyala Wallet ${title} in dark and light modes</title>`,
     `  <rect width="960" height="${height}" rx="20" fill="${variants[0].colors.panel}"/>`,
   ];

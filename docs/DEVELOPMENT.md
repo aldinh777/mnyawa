@@ -16,12 +16,13 @@ Use the [product goals](PRODUCT.md) for future pricing preferences and cost acco
 
 ## Browser development
 
-Install Clang with a wasm32 backend for secp256k1. The build compiles the public bridge and vault separately into one page. Seed setup requires writable IndexedDB and a vault worker. Use disposable test wallets only. Do not publish the build.
+Install Clang with a wasm32 backend for secp256k1. The build emits separate public bridge and vault modules. The Cargo `browser` profile optimizes for size, links across crates and strips symbols. This can slow rebuilds and makes binary debugging harder. Keep `licenses.txt` alongside `index.html` for the frontend and font notices. Seed setup requires writable IndexedDB and a vault worker. Use disposable test wallets only. Do not publish the build.
 
 Install the pinned Rust toolchain and run `rustup target add wasm32-unknown-unknown` at the repository root. The browser build uses npm with [one lockfile](../apps/browser/package-lock.json) for Svelte 5.60.2 and Bun for bundling. Tested locally with Bun 1.5.0, Node 26.15.1 and npm 12.2.3.
 
-- `just browser-build` builds Rust WASM, installs missing frontend dependencies and bundles the page in `apps/browser/dist/index.html`. Run it again after edits. After lockfile changes run `npm ci --ignore-scripts` in `apps/browser`.
-- `just browser` rebuilds and serves that directory on `0.0.0.0:4173` with Python 3. Open [localhost](http://127.0.0.1:4173) or use the host’s LAN IP. Each origin has separate storage. LAN HTTP supports setup but cannot protect the page against tampering.
+- Run `just browser-build` for unminified browser assets. It builds Rust WASM, installs missing frontend dependencies and writes HTML, JavaScript, CSS, SVGs, Dosis and both WASM modules to `apps/browser/dist/`. Serve the whole directory over HTTP or HTTPS. The page pins the hashes of `app.js`, its modules, stylesheets and shared SVG sprite. Run it again after edits. After lockfile changes run `npm ci --ignore-scripts` in `apps/browser`.
+- `just browser-build-prod` minifies the app, vault worker and styles in the same output directory. Both builds use the same optimized WASM modules.
+- `just browser` rebuilds and serves the unminified build on `0.0.0.0:4173` with the [Python development server](../scripts/browser_server.py). It serves only the files listed in `TYPES`, skips gzip for WOFF2 and checks ETags on reload. Restart the server after changing its file list. Open [localhost](http://127.0.0.1:4173) or use the host’s LAN IP. Each origin has separate storage. LAN HTTP supports setup but cannot protect the page against tampering.
 - `just browser-check` rebuilds and runs offline portfolio and vault fixtures and a Svelte render check. Run this separately from `just check`.
 
 ## Proposed SQLite and transaction milestone

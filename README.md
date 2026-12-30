@@ -39,7 +39,9 @@ Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a
 
 Click the palette button or press **t** outside a form field to open the [theme dropdown](brand/Themes.svg). Click a theme to select it. Use the separate sun or moon button to toggle light and dark mode. With the list focused, **↑/↓** changes themes and **←/→** selects dark or light mode. Changes save immediately and spread outward from the button you pressed. With reduced motion enabled, the colors switch instantly. Press **Esc** or click outside to close the dropdown.
 
-The browser bundles Dosis for interface text. Seed words and addresses keep their monospace font.
+Serve the whole `apps/browser/dist/` directory. The page loads `core.wasm` at startup and preloads `vault.wasm` in the background as soon as the core is ready. The first load of each module needs the local server. Browsers can evict cached modules.
+
+The page includes base styles, the default Mnyala palette and the wallet illustration with its flame mask. It fetches component styles, other palettes, Dosis and the remaining images separately from the same server. Interface text uses the system font until Dosis loads. Seed words and addresses keep their monospace font.
 
 `just browser` listens on all IPv4 interfaces. On another device, open `http://192.168.1.5:4173` using your computer’s LAN IP in place of the example. Stop with Ctrl+C. Anyone who can reach the port can load the static app. Each browser keeps its own data. Use disposable data only. On LAN HTTP, an attacker can modify the page in transit and capture recovery words.
 

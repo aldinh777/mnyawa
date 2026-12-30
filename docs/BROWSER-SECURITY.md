@@ -6,6 +6,7 @@
 
 ## Current controls
 
+- The page requests the core at startup and preloads the vault module immediately after the core is ready, even for watch-only profiles. Preloading runs no seed operation. The static host can observe the timing of those requests. Module URLs include a build hash and no wallet data. The loader rejects redirects and checks SHA-256 integrity against the page. Where Cache Storage is available, it caches only the module binaries and checks their hashes again before reuse. These checks cannot protect against replacement of the page itself.
 - The dedicated worker draws random bytes from browser Web Crypto for 128-bit BIP39 generation, a fresh salt and a nonce. The shared Rust vault uses the [terminal encryption parameters](SECURITY.md#experimental-terminal-vault). Only encrypted seed records enter the vault store.
 - Every sensitive action requires the profile password. Further imports and creations verify it against the first retained vault. Each worker handles one operation. The page clears secret controls and terminates the worker after completion or cancellation. Secret inputs use transferred buffers outside the public JSON bridge.
 - During backup confirmation the page keeps byte copies of the three requested words for live feedback and clears them when setup closes. The vault independently verifies the answers before saving.

@@ -1,11 +1,11 @@
 <script>
   import { onMount, tick, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
-  import { storage } from './store.js';
   import { lookup, refreshRows } from './bridge.js';
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
+  import WordmarkGradient from './WordmarkGradient.svelte';
   import Artwork from './Artwork.svelte';
   import { fieldFlames, flare } from './flames.js';
   import CursorTrail from './CursorTrail.svelte';
@@ -13,7 +13,7 @@
   import Scan from './Scan.svelte';
   import Seed from './Seed.svelte';
 
-  let { core, workerSource = '' } = $props();
+  let { core, store, profile, loadVault, initialTheme = savedTheme(null) } = $props();
   let candidates = $state.raw([]);
   function imported(targets) {
     candidates = targets;
@@ -37,25 +37,29 @@
   }
   let seedAction = $state(''),
     path = $state('');
-  const initial = untrack(() => (workerSource ? 'welcome' : 'add'));
+  const initial = untrack(() => (loadVault ? 'welcome' : 'add'));
   let motionPaused = $state(false);
-  const networks = untrack(() => core('networks'));
-  const watchNetworks = networks.filter((n) => n.watch);
-  const monero = networks.find((n) => n.slug === 'xmr');
+  const networks = $derived(core ? core('networks') : []);
+  const watchNetworks = $derived(networks.filter((n) => n.watch));
+  const monero = $derived(networks.find((n) => n.slug === 'xmr'));
   const chain = (slug) => networks.find((n) => n.slug === slug);
-  let accounts = $state.raw([]),
-    stage = $state(initial),
+  let updated = $state.raw(null);
+  const current = $derived(updated ?? profile);
+  const accounts = $derived(current?.accounts ?? []);
+  const menu = $derived(current?.menu);
+  const group = $derived(menu?.group || 'Main');
+  const wallet = $derived(menu?.wallet ?? 'Watch Only');
+  const ready = $derived(Boolean(core && store && profile));
+  let stage = $state(untrack(() => profile?.menu.groups.length ? 'list' : initial)),
     selected = $state.raw(null);
   let addressField = $state();
   let address = $state(''),
     query = $state(''),
     index = $state(-1);
   let busy = $state(false),
-    ready = $state(false),
-    storageError = $state(''),
     notice = $state(''),
     quote = $state('');
-  let theme = $state(savedTheme(null)),
+  let theme = $state(untrack(() => initialTheme)),
     themePicker = $state(),
     themeOpen = $state(false),
     themeWarning = $state('');
@@ -65,14 +69,11 @@
     filter = $state(''),
     detailIndex = $state(-1),
     copied = $state(null);
-  let dialog,
+  let dialog = $state(),
     help,
-    search,
+    search = $state(),
     details,
-    heading = $state(),
-    store = $state();
-  let group = $state('Main'),
-    wallet = $state('Watch Only');
+    heading = $state();
   let creating = $state(true),
     draftGroup = $state('Main'),
     draftWallet = $state('Watch Only');
@@ -82,8 +83,7 @@
     groupMenu = $state(),
     walletMenu = $state(),
     renameError = $state('');
-  let menu = $state.raw(null),
-    target = $state('group'),
+  let target = $state('group'),
     action = $state('rename'),
     status = $state({}),
     progress = $state(''),
@@ -92,7 +92,7 @@
     incomplete = $state(false);
   const seed = $derived(menu?.seeds.find((s) => s.group === group && s.wallet === wallet));
   function startSeed(action) {
-    if (!workerSource || busy || !ready) return;
+    if (!loadVault || busy || !ready) return;
     notice = '';
     if (!globalThis.Worker) {
       notice = 'This browser cannot run the vault worker. Use watch-only access.';
@@ -186,27 +186,12 @@
     return min < 1 ? 'Just now' : min < 60 ? min + ' min ago' : new Date(t * 1000).toLocaleString();
   };
   onMount(() => {
-    try {
-      theme = savedTheme(localStorage.getItem('mnyawa-theme'));
-    } catch {}
     const connectivity = () => (online = navigator.onLine);
     connectivity();
     window.addEventListener('online', connectivity);
     window.addEventListener('offline', connectivity);
     const timer = setInterval(() => (clock = Date.now()), 30000);
-    (async () => {
-      try {
-        store = await storage();
-        const saved = await store();
-        applyProfile(core('profile', Array.isArray(saved) ? { accounts: saved } : saved));
-        stage = groups.length ? 'list' : initial;
-        ready = true;
-        if (online) await refreshWallet();
-      } catch {
-        storageError =
-          'Browser storage is unavailable or unreadable. Allow site data and reload. No saved data was replaced.';
-      }
-    })();
+    if (online) refreshWallet();
     return () => {
       clearInterval(timer);
       window.removeEventListener('online', connectivity);
@@ -255,16 +240,10 @@
       moveHeaderPart(headerTools, tools, 'right');
     }
   }
-  function applyProfile(next) {
-    accounts = next.accounts;
-    menu = next.menu;
-    group = menu.group || 'Main';
-    wallet = menu.wallet;
-  }
   async function save(next, changes = {}, vaultChange) {
     const profile = core('profile', { accounts: next, menu, ...changes });
     await store(profile.accounts, profile.menu, vaultChange);
-    applyProfile(profile);
+    updated = profile;
   }
   async function manage(changes, dialog) {
     if (busy || !ready) return;
@@ -431,9 +410,9 @@
     event.preventDefault();
   }
   function startAdd(create, watch = false) {
-    if ((create || !wallet) && workerSource && !watch) return navigate('welcome');
+    if ((create || !wallet) && loadVault && !watch) return navigate('welcome');
     if (!create && seed) {
-      if (!workerSource) {
+      if (!loadVault) {
         notice = 'Seed access is unavailable in this watch-only build.';
         return;
       }
@@ -709,6 +688,13 @@
   </dl>
 {/snippet}
 
+{#snippet wordmark()}
+  <svg width="100%" height="100%" aria-hidden="true">
+    <use href="#mnyala-full-name" />
+    <use href="#mnyala-signature" />
+  </svg>
+{/snippet}
+
 <div
   class="shell"
   use:fieldFlames={!motionPaused}
@@ -717,13 +703,14 @@
   class:overview={stage === 'list'}
   class:workspace={stage !== 'list' && stage !== 'welcome'}
 >
+  <WordmarkGradient />
   <a class="skip" href="#content">Skip to content</a>
   {#if !motionPaused && (stage !== 'seed' || seedAction === 'create' || seedAction === 'import')}
     <CursorTrail sparks={stage !== 'seed'} />
   {/if}
   {#if stage === 'welcome'}
     <aside>
-      <div class="wordmark" bind:this={welcomeLogo} role="img" aria-label="Mnyala Wallet"></div>
+      <div class="wordmark" bind:this={welcomeLogo} role="img" aria-label="Mnyala Wallet">{@render wordmark()}</div>
       <div class="art-panel" transition:slideArtwork>
         <Artwork bind:paused={motionPaused} />
         <div class="motto">Your keys.<br /><span>Your devices.</span></div>
@@ -732,14 +719,14 @@
   {/if}
   <main aria-busy={busy}>
     <header>
-      <div class="wordmark" bind:this={headerLogo} role="img" aria-label="Mnyala Wallet"></div>
+      <div class="wordmark" bind:this={headerLogo} role="img" aria-label="Mnyala Wallet">{@render wordmark()}</div>
       <div class="tools" bind:this={headerTools}>
         <span class="mode">
           {#if stage === 'seed'}
             Local vault
           {:else}
             <Icon name="eye" size={17} />
-            {workerSource
+            {loadVault
               ? seed && stage === 'list'
                 ? 'Seed wallet · Locked'
                 : 'Test build'
@@ -840,23 +827,35 @@
           Test wallets only. Never use real recovery words or funds.
         </p>
       {:else if stage === 'seed'}
-        <Seed
-          source={workerSource}
-          action={seedAction}
-          {menu}
-          {group}
-          {wallet}
-          {seed}
-          networks={watchNetworks}
-          {accounts}
-          {store}
-          {save}
-          {imported}
-          close={finishSeed}
-          preview={previewSeed}
-          validate={(name) =>
-            core('profile', { accounts, menu, action: 'create', group, wallet: name })}
-        />
+        {#await loadVault()}
+          <div class="row heading">
+            <p role="status">Loading local vault…</p>
+            <CloseButton onclick={home} />
+          </div>
+        {:then source}
+          <Seed
+            {source}
+            action={seedAction}
+            {menu}
+            {group}
+            {wallet}
+            {seed}
+            networks={watchNetworks}
+            {accounts}
+            {store}
+            {save}
+            {imported}
+            close={finishSeed}
+            preview={previewSeed}
+            validate={(name) =>
+              core('profile', { accounts, menu, action: 'create', group, wallet: name })}
+          />
+        {:catch}
+          <div class="row heading">
+            <p role="alert">Could not load the vault. Check your connection and try again.</p>
+            <CloseButton onclick={home} />
+          </div>
+        {/await}
       {:else if stage === 'scan'}
         <Scan
           {core}
@@ -884,7 +883,7 @@
               class="primary small"
               aria-keyshortcuts={shortcuts ? 'i' : undefined}
               title="Add account (i)"
-              disabled={busy || !wallet || (seed && !workerSource)}
+              disabled={busy || !wallet || (seed && !loadVault)}
               onclick={() => startAdd(false)}
             >
               <Icon name="plus" /> Add account
@@ -963,7 +962,7 @@
           </div>
         </div>
         {#if seed}
-          {#if workerSource}
+          {#if loadVault}
             <div class="controls locked-wallet">
               <b>Seed wallet · Password required</b>
               <button disabled={busy} onclick={() => startSeed('reveal')}
@@ -996,7 +995,7 @@
                   disabled={busy ||
                     (kind === 'group'
                       ? walletsFor(group).length > 0
-                      : walletRows.length > 0 || (seed && !workerSource))}
+                      : walletRows.length > 0 || (seed && !loadVault))}
                   onclick={() =>
                     kind === 'wallet' && seed ? startSeed('delete') : editName(kind, 'delete')}
                   >Delete {kind}</button
@@ -1146,10 +1145,10 @@
           <h1 tabindex="-1" bind:this={heading}>
             {creating ? 'Watch a public address' : 'Add account'}
           </h1>
-          {#if groups.length || workerSource}
+          {#if groups.length || loadVault}
             <CloseButton
               disabled={busy}
-              onclick={() => (creating && workerSource ? navigate('welcome') : home())}
+              onclick={() => (creating && loadVault ? navigate('welcome') : home())}
             />
           {/if}
         </div>
@@ -1289,7 +1288,11 @@
           </button>
         {/if}
       {/if}
-      {#if storageError}<div class="notice failure" role="alert">{storageError}</div>{/if}
+      {#if core && !ready}
+        <div class="notice failure" role="alert">
+          Browser storage is unavailable or unreadable. Allow site data and reload. No saved data was replaced.
+        </div>
+      {/if}
 
       {#if notice}<div class="notice failure" role="alert">{notice}</div>{/if}
       {#if !online && stage !== 'seed' && stage !== 'welcome'}<div class="notice">
@@ -1338,34 +1341,36 @@
       >
     </form>
   </dialog>
-  <dialog bind:this={dialog} aria-label="Choose a network">
-    <div class="row heading">
-      <h2>Choose network</h2>
-      <button class="icon" aria-label="Close" onclick={() => dialog.close()}>
-        <Icon name="close" />
-      </button>
-    </div>
-    <div class="search">
-      <Icon name="search" /><input
-        aria-label="Search networks"
-        bind:this={search}
-        bind:value={query}
-        placeholder="Search by network or ticker"
-        onkeydown={(e) => {
-          if (e.key === 'Enter' && matches.length) choose(matches[0]);
-        }}
-      />
-    </div>
-    <div class="options">
-      {#each matches as n (n.slug)}
-        <button class="option" class:active={n.slug === selected?.slug} onclick={() => choose(n)}>
-          {@render coin(n)}<span>{n.name}</span><small>
-            {n.symbol}
-          </small>
+  {#if stage === 'add'}
+    <dialog bind:this={dialog} aria-label="Choose a network">
+      <div class="row heading">
+        <h2>Choose network</h2>
+        <button class="icon" aria-label="Close" onclick={() => dialog.close()}>
+          <Icon name="close" />
         </button>
-      {:else}<p>No matching network</p>{/each}
-    </div>
-  </dialog>
+      </div>
+      <div class="search">
+        <Icon name="search" /><input
+          aria-label="Search networks"
+          bind:this={search}
+          bind:value={query}
+          placeholder="Search by network or ticker"
+          onkeydown={(e) => {
+            if (e.key === 'Enter' && matches.length) choose(matches[0]);
+          }}
+        />
+      </div>
+      <div class="options">
+        {#each matches as n (n.slug)}
+          <button class="option" class:active={n.slug === selected?.slug} onclick={() => choose(n)}>
+            {@render coin(n)}<span>{n.name}</span><small>
+              {n.symbol}
+            </small>
+          </button>
+        {:else}<p>No matching network</p>{/each}
+      </div>
+    </dialog>
+  {/if}
   <dialog bind:this={details} aria-label="Holding details" onclose={() => (detailIndex = -1)}>
     {#if detailIndex >= 0 && accounts[detailIndex]}
       {@const a = accounts[detailIndex]}
@@ -1426,7 +1431,7 @@
   </dialog>
   <dialog bind:this={help} aria-label="Wallet help">
     <div class="row heading">
-      <h2>{workerSource ? 'Experimental access' : 'Watch-only access'}</h2>
+      <h2>{loadVault ? 'Experimental access' : 'Watch-only access'}</h2>
       <CloseButton label="Close help" onclick={() => help.close()} />
     </div>
     <p>
@@ -1446,13 +1451,13 @@
     <p>
       T theme · G group · W wallet · E rename group · N new wallet · I add account · R refresh
     </p>
-    {#if workerSource}<p>
+    {#if loadVault}<p>
         Seeds are encrypted locally. Losing both backup and site data means losing access.
       </p>{/if}
     <h2 class="quote-title">Monero price</h2>
     <p>USD price only. Public addresses hide Monero balances.</p>
-    {@render sources(monero)}
-    <button class="secondary" disabled={busy || !online} onclick={priceOnly}>Fetch XMR price</button
+    {#if monero}{@render sources(monero)}{/if}
+    <button class="secondary" disabled={!monero || busy || !online} onclick={priceOnly}>Fetch XMR price</button
     >
     <p aria-live="polite">{quote}</p>
   </dialog>

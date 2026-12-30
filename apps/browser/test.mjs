@@ -3,11 +3,19 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { savedTheme, themes } from './src/themes.js';
+import { loadWasm, vaultLoader } from './src/wasm.js';
 import { bridge, lookup, refreshRows } from './src/bridge.js';
 import { scanBalances, newAccounts } from './src/scan.js';
 
-const html = readFileSync(new URL('./dist/index.html', import.meta.url), 'utf8');
-const wasm = Buffer.from(html.match(/id="wasm">([^<]+)/)[1], 'base64');
+const asset = (file) => readFileSync(new URL('./dist/' + file, import.meta.url));
+const html = asset('index.html').toString();
+const script = asset('app.js').toString();
+const sprite = asset('symbols.svg').toString();
+const normalizeCss = (css) => css.toString().replace(/\s*([{:,])\s*/g, '$1').replaceAll('"', '');
+const boot = normalizeCss(html.match(/<style>([\s\S]+?)<\/style>/)[1]);
+const appCss = normalizeCss(asset('app.css'));
+const themeCss = normalizeCss(asset('themes.css'));
+const wasm = readFileSync(new URL('./dist/core.wasm', import.meta.url));
 const core = bridge(wasm);
 const networks = core('networks');
 const address = '0x' + 'ab'.repeat(20);
@@ -16,26 +24,120 @@ const rpc = (result) => JSON.stringify({ jsonrpc: '2.0', id: 1, result });
 const now = Math.floor(Date.now() / 1000);
 
 test('bundled script matches the policy and the module loads offline', () => {
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  assert.ok(html.includes('sha256-' + createHash('sha256').update(script).digest('base64')));
+  const hash = createHash('sha256').update(script).digest('base64');
+  assert.ok(html.includes(`script-src 'sha256-${hash}' 'wasm-unsafe-eval';`));
+  assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/g), [
+    `<script defer src="./app.js" integrity="sha256-${hash}"></script>`,
+  ]);
   assert.equal(networks.length, 31);
   assert.equal(networks.filter((n) => n.watch).length, 30);
   assert.equal(networks.find((n) => !n.watch).slug, 'xmr');
   assert.equal(core('portfolio', { accounts: [] }).total, null);
-  assert.ok(!html.includes('MARK_URI'));
+  assert.ok(!script.includes('MARK_URI'));
 });
 
-test('Dosis is the only bundled interface font', () => {
-  assert.ok(html.includes('font-src data:'));
-  assert.ok(html.includes('--mnyala-sans: "Dosis"'));
-  assert.ok(html.includes('@font-face{font-family:"Dosis"'));
-  assert.equal(html.match(/data:font\/woff2;base64,d09GMg/g)?.length, 1);
-  assert.ok(!html.includes('mnyawa-font'));
+test('the page links to complete frontend and font notices outside the HTML', () => {
+  assert.ok(html.includes('<link rel="license" href="./licenses.txt">'));
+  assert.ok(!html.includes('dependency-notices'));
+  const notices = asset('licenses.txt').toString();
+  for (const file of [
+    'svelte/LICENSE.md', 'clsx/license', 'esm-env/LICENSE', 'devalue/LICENSE',
+    '@fontsource-variable/dosis/LICENSE',
+  ]) {
+    const text = readFileSync(new URL('./node_modules/' + file, import.meta.url), 'utf8');
+    assert.ok(notices.includes(text), file);
+    assert.ok(!html.includes(text), file);
+  }
+});
+
+test('the page pins separate core and vault binaries without embedding them', () => {
+  assert.ok(html.includes("connect-src 'self' "));
+  for (const name of ['core', 'vault']) {
+    const bytes = readFileSync(new URL(`./dist/${name}.wasm`, import.meta.url));
+    assert.ok(script.includes('./' + name + '.wasm'));
+    assert.ok(script.includes(createHash('sha256').update(bytes).digest('base64')));
+    assert.ok(!script.includes(bytes.toString('base64')));
+  }
+});
+
+test('vault loader retries failures and reuses only verified cache entries', async (t) => {
+  const bytes = readFileSync(new URL('./dist/vault.wasm', import.meta.url));
+  const digest = createHash('sha256').update(bytes).digest('base64');
+  const previous = globalThis.caches;
+  let cached = wasm;
+  const cache = {
+    match: async () => new Response(cached),
+    put: async (_, response) => (cached = await response.arrayBuffer()),
+  };
+  globalThis.caches = { open: async () => cache };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.caches;
+    else globalThis.caches = previous;
+  });
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, './vault.wasm?v=' + encodeURIComponent(digest));
+    assert.equal(options.integrity, 'sha256-' + digest);
+    assert.equal(options.mode, 'same-origin');
+    assert.equal(options.redirect, 'error');
+    if (++requests === 1) return new Response(null, { status: 404 });
+    return new Response(bytes);
+  });
+  const load = vaultLoader('worker', digest);
+  assert.equal(requests, 0);
+  await assert.rejects(load(), /Module unavailable/);
+  const first = load();
+  assert.equal(load(), first);
+  assert.ok((await first).module instanceof WebAssembly.Module);
+  assert.equal(load(), first);
+  await loadWasm('./vault.wasm', digest);
+  assert.equal(requests, 2);
+  globalThis.caches.open = async () => { throw Error('Storage denied'); };
+  await loadWasm('./vault.wasm', digest);
+  assert.equal(requests, 3);
+});
+
+test('the HTML loader uses the embedded app icon and yields to app content', () => {
+  assert.match(html, /<div id="app"><\/div>\s*<div id="boot">/);
+  const icon = readFileSync(new URL('../../brand/svg/app-icon.svg', import.meta.url), 'utf8');
+  assert.ok(html.includes(`<div role="status" aria-label="Loading Mnyala Wallet">${icon}</div>`));
+  assert.ok(!html.includes('href="#wallet-mark"'));
+  assert.match(boot, /#app:not\(:empty\)\s*\+\s*#boot\{display:none/);
+  assert.ok(boot.includes('@keyframes boot-slide'));
+});
+
+test('only boot styles stay inline alongside the artwork mask', () => {
+  assert.match(boot, /body\{[^}]*background:#160e0b/);
+  assert.doesNotMatch(boot, /var\(|data-theme|button\{|\.shell\{|@font-face/);
+  assert.ok(appCss.includes('--mnyala-sans:Dosis'));
+  assert.ok(appCss.includes('button{') && appCss.includes('.shell{'));
+  assert.ok(themeCss.includes('[data-theme=mnyala]'));
+  const mark = readFileSync(new URL('../../brand/svg/mark-cream.svg', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="wallet-mark"'));
+  assert.ok(html.includes(mark.slice(mark.indexOf('<path'), mark.indexOf('</svg>'))));
+  assert.ok(script.includes('wallet-body') && script.includes('#wallet-mark'));
+  assert.doesNotMatch(html, /colors\.css|wallet\.svg|mark-cream\.svg/);
+});
+
+test('component styles, themes, Dosis and images remain external', () => {
+  assert.doesNotMatch(html + script, /<symbol id="mnyala-|data:(image|font)\//);
+  assert.ok(html.includes("img-src 'self'; font-src 'self'"));
+  assert.doesNotMatch(html, /rel="preload" as="style"|<div id="app" hidden/);
+  for (const name of ['themes.css', 'app.css']) {
+    const hash = createHash('sha256').update(asset(name)).digest('base64');
+    assert.ok(html.includes(`rel="stylesheet" href="./${name}" integrity="sha256-${hash}"`));
+  }
+  assert.ok(html.includes('as="font" href="./dosis.woff2" type="font/woff2" crossorigin'));
+  assert.ok(appCss.includes('url(./dosis.woff2)'));
+  assert.equal(asset('dosis.woff2').subarray(0, 4).toString(), 'wOF2');
+  assert.ok(script.includes(createHash('sha256').update(asset('symbols.svg')).digest('base64')));
+  assert.ok(html.includes('rel="icon" href="./mark.svg"'));
+  assert.deepEqual(asset('mark.svg'), readFileSync(new URL('../../brand/svg/mark.svg', import.meta.url)));
 });
 
 test('seed setup does not request browser storage persistence', () => {
-  assert.doesNotMatch(html, /navigator\.storage\??\.persist/);
-  assert.ok(!html.includes('isSecureContext'));
+  assert.doesNotMatch(script, /navigator\.storage\??\.persist/);
+  assert.ok(!script.includes('isSecureContext'));
 });
 
 test('network identity, locally validated imports and duplicates', () => {
@@ -269,21 +371,40 @@ test('full amounts contribute before rounding and exact zero differs from missin
   assert.equal(p.rows[3].value, null);
 });
 
-test('all theme pairs are bundled and keep their mode', () => {
+test('two shared wordmarks use the active theme with transparent flame cutouts', () => {
+  assert.ok(!html.includes('--full-name:') && !html.includes('--signature:'));
+  const mark = readFileSync(new URL('../../brand/svg/mark.svg', import.meta.url), 'utf8');
+  const flamePaths = mark.split('</defs>')[1].split('</svg>')[0];
+  for (const name of ['signature', 'full-name']) {
+    const template = readFileSync(new URL(`../../brand/svg/${name}-dark.svg`, import.meta.url), 'utf8');
+    const symbol = sprite.split(`<symbol id="mnyala-${name}"`)[1].split('</symbol>')[0];
+    assert.ok(symbol.includes(template.match(/viewBox="[^"]+"/)[0]));
+    assert.ok(symbol.includes(flamePaths.replaceAll('#fire', '#wordmark-fire')));
+    assert.ok(!symbol.includes('fill="#'));
+    const lettering = sprite.match(/<path id="brand-type" (d="[^"]+")/)[1];
+    const expanded = symbol.replace(/<use href="#brand-type" (transform="[^"]+")\/>/, `<path $1 ${lettering}/>`);
+    assert.deepEqual(expanded.match(/<path [^>]+>/g), template.match(/<path [^>]+>/g)
+      .map((path) => path.replace('#fire', '#wordmark-fire')));
+  }
   for (const { id } of themes) {
+    const palette = themeCss.split(`[data-theme=${id}]{`)[1].split('}')[0];
     for (const mode of ['dark', 'light']) {
       assert.deepEqual(savedTheme(id + ':' + mode), { id, mode });
-      const file = new URL(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, import.meta.url);
-      const selector = `[data-theme="${id}"][data-mode="${mode}"]`;
-      const logo = readFileSync(file, 'utf8');
-      const prefix = `${selector}{--full-name:url("data:image/svg+xml;base64,${Buffer.from(logo).toString('base64')}");--signature:url("data:image/svg+xml;base64,`;
-      assert.ok(html.includes(prefix));
-      const compact = Buffer.from(html.split(prefix)[1].split('"')[0], 'base64').toString();
-      assert.ok(compact.includes('viewBox="0 0 450 105"'));
-      assert.deepEqual(compact.match(/stop-color="[^"]+"/g), logo.match(/stop-color="[^"]+"/g));
-      assert.equal(compact.match(/<g fill="[^"]+"/)[0], logo.match(/<g fill="[^"]+"/)[0]);
+      const color = (role) => {
+        const pair = palette.split(`--${role}:light-dark(`)[1].split(')')[0].split(',');
+        const hex = pair[mode === 'light' ? 0 : 1];
+        return hex.length === 4 ? hex.replace(/[a-f0-9]/g, '$&$&') : hex;
+      };
+      const logo = readFileSync(new URL(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, import.meta.url), 'utf8');
+      const icon = readFileSync(new URL(`../../brand/svg/variant-${id}-${mode}.svg`, import.meta.url), 'utf8');
+      for (const asset of [logo, icon]) {
+        assert.ok(asset.includes(flamePaths), `${id} ${mode}`);
+        assert.ok(!asset.includes('class="monogram"'), `${id} ${mode}`);
+        assert.deepEqual([...asset.matchAll(/stop-color="([^"]+)"/g)].map((m) => m[1]),
+          ['flame-base', 'flame-mid', 'flame-tip'].map(color));
+      }
+      assert.ok(logo.includes(`<g fill="${color('ink')}"`));
     }
-    assert.ok(html.includes('[data-theme="' + id + '"]'));
   }
 });
 
@@ -299,11 +420,11 @@ test('legacy themes keep brightness and invalid preferences use Mnyala Dark', ()
 });
 
 test('all interface icons are bundled locally without the catalog artwork', () => {
-  const symbols = [...html.matchAll(/<symbol id="mnyala-([a-z-]+)"/g)].map((m) => m[1]);
+  const symbols = [...sprite.matchAll(/<symbol id="mnyala-([a-z-]+)"/g)].map((m) => m[1]);
   const names = new Set(symbols);
   assert.equal(symbols.length, names.size);
   assert.ok(names.size >= 24);
-  assert.ok(!html.includes('Interface icons · 24 px'));
+  assert.ok(!sprite.includes('Interface icons · 24 px'));
   const app = readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8');
   for (const [, name] of app.matchAll(/<Icon\s+name="([^"]+)"/g)) assert.ok(names.has(name), name);
   for (const name of ['eye', 'hidden', 'check', 'palette']) assert.ok(names.has(name));

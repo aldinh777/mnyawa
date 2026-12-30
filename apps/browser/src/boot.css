@@ -1,0 +1,66 @@
+body {
+  margin: 0;
+  background: #160e0b;
+  color: #fffefa;
+}
+#boot {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+#boot svg {
+  display: block;
+  width: 80px;
+  height: 80px;
+}
+#app:not(:empty) + #boot {
+  display: none;
+}
+.boot-track {
+  width: 96px;
+  height: 3px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #fffefa24;
+}
+.boot-track::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(30deg, #ff7829, #ffb529 56%, #ffe45c);
+}
+#boot a {
+  position: absolute;
+  top: calc(50% + 72px);
+  justify-self: center;
+  color: inherit;
+  font: 14px system-ui, sans-serif;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #boot {
+    animation: boot-in 160ms ease-out 120ms backwards;
+  }
+  .boot-track::before {
+    width: 40%;
+    animation: boot-slide 900ms ease-in-out infinite alternate;
+  }
+  #boot a {
+    animation: boot-in 200ms ease-out 10s backwards;
+  }
+}
+@keyframes boot-in {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes boot-slide {
+  to {
+    transform: translateX(150%);
+  }
+}

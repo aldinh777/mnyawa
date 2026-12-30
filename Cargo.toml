@@ -14,3 +14,10 @@ mnyawa-wallet = { path = "crates/wallet" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.browser]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
