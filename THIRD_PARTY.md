@@ -24,6 +24,8 @@ The native contract adapter uses [starknet-crypto](https://github.com/xJonathanL
 
 ## Browser
 
+The browser embeds the Latin variable WOFF2 file from [Fontsource Dosis](https://fontsource.org/fonts/dosis) under the SIL Open Font License 1.1. The page’s `dependency-notices` template includes the copyright and license.
+
 The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The build embeds the MIT notices for Svelte, clsx, esm-env and devalue in the page. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The watch-only browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation. The separate test worker uses the existing Rust vault and derivation dependencies listed above, including bitcoin and bip39. It excludes reqwest and the Monero scanner.
 
 ## Terminal QR codes

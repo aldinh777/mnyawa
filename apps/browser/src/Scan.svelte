@@ -73,11 +73,11 @@
       ? 'Checking balances'
       : 'Scan results'}
 </h1>
-<p>{group} / {wallet} · Encrypted wallet saved</p>
+<p>{group} / {wallet} · <span class="success">Encrypted wallet saved</span></p>
 {#if phase === 'review'}
   <p>
-    Compare these addresses with your original wallet. This checks native balances at index 0 across {networks.length}
-    networks. This excludes higher indices, token balances and transaction history.
+    Check these addresses against your wallet. Native balances at index 0 only · {networks.length}
+    networks. No tokens or history.
   </p>
   <div class="scan-list">
     {#each samples as t}
@@ -85,7 +85,7 @@
     {/each}
   </div>
   <details class="providers">
-    <summary>Review all {candidates.length} addresses, paths and providers</summary>
+    <summary>{candidates.length} addresses, paths and providers</summary>
     {#each candidates as t}
       <p><b>{chain(t.network).name}</b> · {t.path}</p>
       <code>{t.address}</code>
@@ -94,9 +94,8 @@
     {/each}
   </details>
   <p class="notice">
-    Providers and their backups may link your public addresses. FastNEAR receives your public key to
-    find up to eight linked names. NEAR RPC providers receive those names for verification. Your
-    recovery words stay on this device.
+    Providers and backups may link addresses. FastNEAR gets your public key. NEAR RPC providers
+    verify up to eight names. Recovery words stay local.
   </p>
   <button class="primary" disabled={!online} onclick={start}>Start balance scan</button>
   <button class="secondary" onclick={close}>Skip scan</button>
@@ -109,12 +108,12 @@
     {#if phase !== 'error'}
       <h2>{additions.length ? 'New funded accounts' : 'No new funded accounts found'}</h2>
       {#if failures.length === networks.length}<p class="notice">
-          Every network had at least one failed check. The scan cannot rule out funds.
+          Every network had errors. Funds may be missing from results.
         </p>{/if}
-      <p>Zero balances and saved addresses are skipped. Failed checks remain unknown.</p>
+      <p>Zero balances and saved addresses are hidden. Failed checks remain unknown.</p>
       {#if failures.length}
         <details class="providers">
-          <summary>Review failed checks</summary>
+          <summary class="failure">Review failed checks</summary>
           {#each failures as n}<p>{chain(n).name} · {results[n].failed.join(', ')}</p>{/each}
         </details>
       {/if}
@@ -128,8 +127,7 @@
       </div>
       {#if additions.length}
         <p>
-          Saving requests USD prices. Opening or switching to this wallet refreshes saved balances
-          and prices.
+          Saving fetches USD prices. Opening or switching wallets refreshes balances and prices.
         </p>
         <button class="primary" disabled={phase === 'saving'} onclick={save}
           >Save funded accounts ({additions.length})</button
@@ -140,7 +138,7 @@
       >{additions.length ? 'Discard results' : 'Go to wallet'}</button
     >
   {/if}
-  {#if message}<p role="alert" class="notice">{message}</p>{/if}
+  {#if message}<p class="notice failure" role="alert">{message}</p>{/if}
   <ul class="network-grid">
     {#each networks as n}
       {@const state = results[n]?.state ?? 'Queued'}

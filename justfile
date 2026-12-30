@@ -43,11 +43,11 @@ providers *networks:
 browser-build:
     cargo build --locked -p mnyawa-browser --release --target wasm32-unknown-unknown
     cargo build --locked -p mnyawa-browser-vault --release --target wasm32-unknown-unknown
-    cd apps/browser && (test -d node_modules/svelte || npm ci --ignore-scripts --no-audit --no-fund) && bun build.ts
+    cd apps/browser && (test -d node_modules/svelte && test -d node_modules/@fontsource-variable/dosis || npm ci --ignore-scripts --no-audit --no-fund) && bun build.ts
 
-# Serve the current local build at http://127.0.0.1:4173
+# Serve the browser build on all IPv4 interfaces
 browser: browser-build
-    python3 -m http.server 4173 --bind 127.0.0.1 --directory apps/browser/dist
+    python3 -m http.server 4173 --bind 0.0.0.0 --directory apps/browser/dist
 
 # Exercise both WASM modules and onboarding with offline fixtures
 browser-check: browser-build

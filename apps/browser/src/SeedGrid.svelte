@@ -1,8 +1,10 @@
 <script>
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { vaultOperation } from './seed.js';
+  import { flare } from './flames.js';
   import Icon from './Icon.svelte';
 
-  let { mode, busy = false } = $props();
+  let { mode, source, busy = false } = $props();
   const lengths = [12, 15, 18, 21, 24];
   let count = $state(12);
   let visible = $state(false);
@@ -12,11 +14,41 @@
   const reading = $derived(mode === 'display');
   const inputs = () => Array.from(container?.querySelectorAll('input') ?? []);
 
+  let dictionary;
+  onMount(() => {
+    if (reading) return;
+    const controller = new AbortController();
+    vaultOperation(source, 'dictionary', controller.signal)
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        dictionary = list;
+        for (const field of inputs()) checkWord(field);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) error = 'Word checks unavailable. The vault checks the full phrase on submit.';
+      });
+    return () => controller.abort();
+  });
+
+  function checkWord(field) {
+    if (!field.value || !dictionary) {
+      field.removeAttribute('aria-invalid');
+      field.setCustomValidity('');
+      return;
+    }
+    const valid = dictionary.has(field.value);
+    field.setAttribute('aria-invalid', String(!valid));
+    field.setCustomValidity(valid ? '' : 'Use an English BIP39 word.');
+  }
+
   export function clear() {
     visible = false;
     backup?.fill(0);
     backup = undefined;
-    for (const field of inputs()) field.value = '';
+    for (const field of inputs()) {
+      field.value = '';
+      checkWord(field);
+    }
     for (const cell of container?.querySelectorAll('strong') ?? []) cell.textContent = '••••';
   }
   onDestroy(clear);
@@ -60,10 +92,10 @@
     const parts = value.split(/\s+/);
     const full = index === 0 && mode === 'import' && lengths.includes(parts.length);
     if (
-      parts.some((part) => !/^[a-z]{1,8}$/.test(part)) ||
+      parts.some((part) => part.length > 32) ||
       (!full && index + parts.length > count)
     ) {
-      error = 'Check the word count and use lowercase English words.';
+      error = 'Check the word count and length.';
       return;
     }
     error = '';
@@ -71,13 +103,19 @@
     await tick();
     const fields = inputs();
     if (!fields.length || busy) return;
-    parts.forEach((word, i) => (fields[index + i].value = word));
-    fields[Math.min(index + parts.length, fields.length - 1)].focus();
+    parts.forEach((word, i) => {
+      const field = fields[index + i];
+      field.value = word;
+      checkWord(field);
+    });
+    const next = fields[Math.min(index + parts.length, fields.length - 1)];
+    next.focus();
+    flare(next);
   }
 </script>
 
 <fieldset class="seed-grid" class:importing={mode === 'import'} disabled={busy}>
-  <legend>{mode === 'confirm' ? 'Re-enter all 12 words in order' : 'Recovery phrase'}</legend>
+  <legend>{mode === 'confirm' ? 'Re-enter 12 words in order' : 'Recovery phrase'}</legend>
   <div class="grid-tools">
     {#if mode === 'import'}
       <select
@@ -114,7 +152,10 @@
             autocapitalize="none"
             spellcheck="false"
             enterkeyhint="next"
-            oninput={() => (error = '')}
+            oninput={(event) => {
+              error = '';
+              checkWord(event.currentTarget);
+            }}
             onkeydown={(event) => move(event, i)}
             onpaste={(event) => paste(event, i)}
           />
@@ -122,6 +163,6 @@
       </div>
     {/each}
   </div>
-  {#if error}<small role="alert">{error}</small>{/if}
-  {#if !reading}<small>Press Space to advance or paste the phrase into word 1.</small>{/if}
+  {#if error}<small class="failure" role="alert">{error}</small>{/if}
+  {#if !reading}<small>Space advances. Paste a phrase in word 1.</small>{/if}
 </fieldset>

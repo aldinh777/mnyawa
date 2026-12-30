@@ -6,18 +6,8 @@ const operations = {
   delete: 5,
   derive: 6,
   contracts: 7,
+  dictionary: 8,
 };
-export async function requireStorage() {
-  if (
-    !globalThis.isSecureContext ||
-    !navigator.storage?.persist ||
-    !globalThis.Worker ||
-    !((await navigator.storage.persisted()) || (await navigator.storage.persist()))
-  )
-    throw new Error(
-      'Persistent storage is required. Allow persistent site data or use watch-only access.',
-    );
-}
 
 export function vaultOperation(
   source,
@@ -54,7 +44,7 @@ export function vaultOperation(
       const { bytes, ok } = data ?? {};
       if (
         !(bytes instanceof Uint8Array) ||
-        bytes.length > (action === 'import' ? 32768 : 1024) ||
+        bytes.length > (action === 'import' || action === 'dictionary' ? 32768 : 1024) ||
         ok !== true
       ) {
         reject(
@@ -83,6 +73,16 @@ export function vaultOperation(
               throw Error();
             resolve({ record, candidates });
           }
+        } else if (action === 'dictionary') {
+          const list = new TextDecoder().decode(bytes).split(' ');
+          const dictionary = new Set(list);
+          if (
+            list.length !== 2048 ||
+            dictionary.size !== 2048 ||
+            !list.every((word) => /^[a-z]{1,8}$/.test(word))
+          )
+            throw Error();
+          resolve(dictionary);
         } else if (action === 'reveal') resolve(bytes.slice());
         else if (action === 'derive' || action === 'contracts') {
           const result = JSON.parse(new TextDecoder().decode(bytes));

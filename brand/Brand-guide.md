@@ -36,7 +36,7 @@ In dark mode, use #FAFAFA for primary text and #C4C4C8 for secondary text. Use #
 
 Use Dark Chocolate lettering on all three bright fills. Pair state colors with an icon and plain text. The custom logotype is outlined in every logo SVG and needs no installed fonts.
 
-Use Adwaita Sans or the system sans-serif for interface text, bold for headlines and regular for body copy. Use DejaVu Sans Mono or the platform monospace for commands, amounts and addresses. Fonts are not bundled.
+Use Dosis for browser interface text with a system sans-serif fallback, bold for headlines and regular for body copy. Use DejaVu Sans Mono or the platform monospace for commands, amounts and addresses. The browser bundles the Latin subset of Dosis.
 
 ## Interface themes and icons
 
@@ -48,7 +48,7 @@ Each row shows the app icon, name and description on the theme canvas. The five 
 
 The [original app icon](svg/app-icon.svg) remains the default. Each theme also has a rounded SVG and a 1024 × 1024 PNG in `brand/icons/`, named by theme ID and mode. For example, use [Meteor Wallet Dark](icons/meteor-wallet-dark.svg) or [Meteor Wallet Light](icons/meteor-wallet-light.png). These are optional exports. Changing the browser theme recolors the [wallet illustration](../apps/browser/src/Artwork.svelte) while the installed icon stays the same.
 
-The [full-name preview](Wordmarks.svg) shows both modes of every theme. The transparent SVG and 1800 × 460 PNG files in `brand/wordmarks/` use the same flame gradient as the matching icon and the theme’s primary text color for the lettering. For example, use [Uniswap Dark](wordmarks/full-name-uniswap-dark.svg) on a dark surface and [Uniswap Light](wordmarks/full-name-uniswap-light.png) on a light one. The browser switches full-name logos automatically. Compact layouts retain the standard signature.
+The [full-name preview](Wordmarks.svg) shows both modes of every theme. The transparent SVG and 1800 × 460 PNG files in `brand/wordmarks/` use the same flame gradient as the matching icon and the theme’s primary text color for the lettering. For example, use [Uniswap Dark](wordmarks/full-name-uniswap-dark.svg) on a dark surface and [Uniswap Light](wordmarks/full-name-uniswap-light.png) on a light one. The browser applies the same theme gradient and lettering color to the full name and compact signature.
 
 The [terminal palettes](../apps/tui/src/tui/theme.rs) define the [catalog](themes.json), [CSS colors](themes.css), [swatch sheet](Themes.svg) and icon and full-name variants. Set `data-theme` to a catalog ID and `data-mode` to `dark` or `light` on the same element. The illustration shares the icon's three gradient colors through `--flame-base`, `--flame-mid` and `--flame-tip`.
 

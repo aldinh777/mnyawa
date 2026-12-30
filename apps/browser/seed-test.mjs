@@ -39,6 +39,13 @@ function invoke(
   if (!reply?.ok) throw new Error('Vault operation rejected');
   return reply.bytes;
 }
+test('the vault provides its public English dictionary without credentials', () => {
+  const list = new TextDecoder().decode(invoke(8, { pass: empty })).split(' ');
+  assert.equal(list.length, 2048);
+  assert.equal(new Set(list).size, 2048);
+  assert.ok(list.every((word) => /^[a-z]{1,8}$/.test(word)));
+});
+
 test('experimental worker requires valid recovery words, password and authenticated envelope', () => {
   assert(html.includes('worker-src blob:'));
   assert(html.includes(bytes.toString('base64')));

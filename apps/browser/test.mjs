@@ -25,6 +25,19 @@ test('bundled script matches the policy and the module loads offline', () => {
   assert.ok(!html.includes('MARK_URI'));
 });
 
+test('Dosis is the only bundled interface font', () => {
+  assert.ok(html.includes('font-src data:'));
+  assert.ok(html.includes('--mnyala-sans: "Dosis"'));
+  assert.ok(html.includes('@font-face{font-family:"Dosis"'));
+  assert.equal(html.match(/data:font\/woff2;base64,d09GMg/g)?.length, 1);
+  assert.ok(!html.includes('mnyawa-font'));
+});
+
+test('seed setup does not request browser storage persistence', () => {
+  assert.doesNotMatch(html, /navigator\.storage\??\.persist/);
+  assert.ok(!html.includes('isSecureContext'));
+});
+
 test('network identity, locally validated imports and duplicates', () => {
   const account = core('review', { ...item, accounts: [] });
   assert.deepEqual(account, { ...item, group: 'Main', wallet: 'Watch Only' });
@@ -262,7 +275,13 @@ test('all theme pairs are bundled and keep their mode', () => {
       assert.deepEqual(savedTheme(id + ':' + mode), { id, mode });
       const file = new URL(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, import.meta.url);
       const selector = `[data-theme="${id}"][data-mode="${mode}"]`;
-      assert.ok(html.includes(`${selector}{--full-name:url("data:image/svg+xml;base64,${readFileSync(file, 'base64')}")`));
+      const logo = readFileSync(file, 'utf8');
+      const prefix = `${selector}{--full-name:url("data:image/svg+xml;base64,${Buffer.from(logo).toString('base64')}");--signature:url("data:image/svg+xml;base64,`;
+      assert.ok(html.includes(prefix));
+      const compact = Buffer.from(html.split(prefix)[1].split('"')[0], 'base64').toString();
+      assert.ok(compact.includes('viewBox="0 0 450 105"'));
+      assert.deepEqual(compact.match(/stop-color="[^"]+"/g), logo.match(/stop-color="[^"]+"/g));
+      assert.equal(compact.match(/<g fill="[^"]+"/)[0], logo.match(/<g fill="[^"]+"/)[0]);
     }
     assert.ok(html.includes('[data-theme="' + id + '"]'));
   }

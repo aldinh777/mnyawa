@@ -31,13 +31,17 @@ rustup target add wasm32-unknown-unknown
 just browser
 ```
 
-Open [Mnyala on localhost](http://127.0.0.1:4173). For **Watch a public address**, open **Wallet settings** to change the default **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help**.
+Open [Mnyala on localhost](http://127.0.0.1:4173). For **Watch a public address**, open **Wallet settings** to change the default **Main / Watch Only**. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help** in the footer.
 
 Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a group, **New wallet** to create a wallet or **Add account** to watch another address or network. Under **Manage groups and wallets**, rename or reorder entries and delete empty ones. **Total Portfolio** and 24-hour change cover the selected wallet. Choose a network or address within grouped EVM and NEAR holdings. Open a holding to see its address and exact balance.
 
 **Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. See **Refresh providers** for destinations. Press **r** to refresh the wallet or refresh one row. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
-Click the palette button or press **t** outside a form field to open the [theme dropdown](brand/Themes.svg). Choose **Dark** or **Light**, then click a theme. With the list focused, **↑/↓** changes themes and **←/→** selects dark or light mode. Changes save immediately and spread outward from the palette button. With reduced motion enabled, the colors switch instantly. Press **Esc** or click outside to close the dropdown.
+Click the palette button or press **t** outside a form field to open the [theme dropdown](brand/Themes.svg). Click a theme to select it. Use the separate sun or moon button to toggle light and dark mode. With the list focused, **↑/↓** changes themes and **←/→** selects dark or light mode. Changes save immediately and spread outward from the button you pressed. With reduced motion enabled, the colors switch instantly. Press **Esc** or click outside to close the dropdown.
+
+The browser bundles Dosis for interface text. Seed words and addresses keep their monospace font.
+
+`just browser` listens on all IPv4 interfaces. On another device, open `http://192.168.1.5:4173` using your computer’s LAN IP in place of the example. Stop with Ctrl+C. Anyone who can reach the port can load the static app. Each browser keeps its own data. Use disposable data only. On LAN HTTP, an attacker can modify the page in transit and capture recovery words.
 
 Public portfolio data is unencrypted. Seed vaults are encrypted. Browser and terminal profiles are separate. Use the same browser profile and URL each time. Clearing site data deletes the portfolio. There is no signing or device sync yet. See the [development guide](docs/DEVELOPMENT.md) to rebuild after edits.
 
@@ -45,7 +49,7 @@ Public portfolio data is unencrypted. Seed vaults are encrypted. Browser and ter
 
 Existing portfolios can access all three options through **New wallet**. Data previously saved on port 4174 stays separate.
 
-**Use disposable test phrases only. Never deposit funds.** Independent review is pending. Choose **Create a new wallet**, **Import recovery phrase** or **Watch a public address**. Seed setup requires persistent site storage. The local password protects every seed wallet in this profile. Keep a separate offline backup. Clearing site data deletes the vault.
+**Use disposable test phrases only. Never deposit funds.** Independent review is pending. Choose **Create a new wallet**, **Import recovery phrase** or **Watch a public address**. The browser may evict saved data under storage pressure. The local password protects every seed wallet in this profile. Keep a separate offline backup. Clearing site data deletes the vault.
 
 After import, review the optional index-0 balance scan. Choose **Add account** to preview a receiving address offline. See [browser seed flows](docs/FLOWS.md#experimental-browser-seed-wallets) and [security limits](docs/BROWSER-SECURITY.md).
 

@@ -1,15 +1,17 @@
 <script>
   import { onMount, tick, untrack } from 'svelte';
+  import { fly } from 'svelte/transition';
   import { storage } from './store.js';
   import { lookup, refreshRows } from './bridge.js';
   import { themes, savedTheme } from './themes.js';
+  import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
   import Artwork from './Artwork.svelte';
+  import { fieldFlames, flare } from './flames.js';
   import CursorTrail from './CursorTrail.svelte';
 
   import Scan from './Scan.svelte';
   import Seed from './Seed.svelte';
-  import { requireStorage } from './seed.js';
 
   let { core, workerSource = '' } = $props();
   let candidates = $state.raw([]);
@@ -44,6 +46,7 @@
   let accounts = $state.raw([]),
     stage = $state(initial),
     selected = $state.raw(null);
+  let addressField = $state();
   let address = $state(''),
     query = $state(''),
     index = $state(-1);
@@ -61,7 +64,7 @@
   let hidden = $state(false),
     filter = $state(''),
     detailIndex = $state(-1),
-    copied = $state('');
+    copied = $state(null);
   let dialog,
     help,
     search,
@@ -88,19 +91,12 @@
     found = $state.raw([]),
     incomplete = $state(false);
   const seed = $derived(menu?.seeds.find((s) => s.group === group && s.wallet === wallet));
-  async function startSeed(action) {
+  function startSeed(action) {
     if (!workerSource || busy || !ready) return;
     notice = '';
-    if (action === 'create' || action === 'import') {
-      busy = true;
-      try {
-        await requireStorage();
-      } catch (e) {
-        notice = e.message;
-        return;
-      } finally {
-        busy = false;
-      }
+    if (!globalThis.Worker) {
+      notice = 'This browser cannot run the vault worker. Use watch-only access.';
+      return;
     }
     seedAction = action;
     navigate('seed');
@@ -161,7 +157,7 @@
     return balance.includes('.') ? balance.replace(/0+$/, '').replace(/\.$/, '') : balance;
   }
   async function showDetails(i) {
-    copied = '';
+    copied = null;
     detailIndex = i;
     await tick();
     details.showModal();
@@ -169,9 +165,9 @@
   async function copyAddress() {
     try {
       await navigator.clipboard.writeText(accounts[detailIndex].address);
-      copied = 'Address copied';
+      copied = true;
     } catch {
-      copied = 'Select and copy the address above.';
+      copied = false;
     }
   }
   const colors = {
@@ -217,11 +213,47 @@
       window.removeEventListener('offline', connectivity);
     };
   });
+  let welcomeLogo = $state(), headerLogo = $state(), headerTools = $state();
+  let headerAnimations = [];
+  const navigationDuration = 380;
+  function navigationMotion() {
+    return !motionPaused && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+  function slideArtwork(node) {
+    const duration = ready && navigationMotion() && node.offsetWidth ? navigationDuration : 0;
+    return fly(node, { x: '-100%', opacity: 1, duration });
+  }
+  function visibleLogo() {
+    return welcomeLogo?.offsetWidth ? welcomeLogo : headerLogo;
+  }
+  function moveHeaderPart(node, from, edge) {
+    const to = node.getBoundingClientRect();
+    const x = from[edge] - to[edge];
+    const y = from.top - to.top;
+    if (!x && !y) return;
+    headerAnimations.push(
+      node.animate(
+        [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
+        { duration: navigationDuration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      ),
+    );
+  }
   async function navigate(next) {
+    const animate = stage !== next && navigationMotion();
+    // Measure before cancelling so a quick return starts at the current position.
+    const logo = animate && visibleLogo().getBoundingClientRect();
+    const tools = animate && headerTools.getBoundingClientRect();
+    for (const animation of headerAnimations) animation.cancel();
+    headerAnimations = [];
     stage = next;
     notice = '';
     await tick();
+    if (stage !== next) return;
     heading?.focus();
+    if (animate) {
+      moveHeaderPart(visibleLogo(), logo, 'left');
+      moveHeaderPart(headerTools, tools, 'right');
+    }
   }
   function applyProfile(next) {
     accounts = next.accounts;
@@ -289,7 +321,11 @@
     }
   }
   let pendingTheme, themeTransition;
-  function applyTheme(change) {
+  function toggleMode(event) {
+    const mode = (pendingTheme ?? theme).mode === 'dark' ? 'light' : 'dark';
+    applyTheme({ mode }, event.currentTarget);
+  }
+  function applyTheme(change, button = themePicker?.querySelector('.theme-button')) {
     const current = pendingTheme ?? theme;
     const next = { ...current, ...change };
     if (current.id === next.id && current.mode === next.mode) return;
@@ -297,7 +333,7 @@
       localStorage.setItem('mnyawa-theme', next.id + ':' + next.mode);
       themeWarning = '';
     } catch {
-      themeWarning = 'Theme applied for this tab only. Browser preferences could not be saved.';
+      themeWarning = 'Theme changed for this tab only. Could not save.';
     }
 
     // A skipped transition still runs its update callback. Only paint the latest choice.
@@ -308,7 +344,6 @@
       theme = next;
       return tick();
     };
-    const button = themePicker?.querySelector('.theme-button');
     if (!button || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       update();
       return;
@@ -331,16 +366,15 @@
     });
   }
   let shortcuts = $state(true);
-  function shortcut(event) {
-    if (stage === 'seed') return;
-    if (themeOpen) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeThemePicker();
-      }
-      return;
+  function handleThemeEscape(event) {
+    if (themeOpen && event.key === 'Escape') {
+      event.preventDefault();
+      closeThemePicker();
     }
+  }
+  function shortcut(event) {
     if (
+      themeOpen ||
       busy ||
       event.defaultPrevented ||
       event.repeat ||
@@ -468,8 +502,13 @@
     search.focus();
   }
   async function paste() {
+    const field = addressField;
     try {
-      address = (await navigator.clipboard.readText()).trim();
+      const pasted = (await navigator.clipboard.readText()).trim();
+      if (!field?.isConnected) return;
+      address = pasted;
+      field.focus();
+      flare(field);
       notice = '';
     } catch {
       notice = 'Paste directly into the public address field.';
@@ -642,12 +681,24 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcut} onpointerdown={dismissThemePicker} onfocusin={dismissThemePicker} />
+<svelte:window
+  onkeydowncapture={handleThemeEscape}
+  onkeydown={shortcut}
+  onpointerdown={dismissThemePicker}
+  onfocusin={dismissThemePicker}
+/>
 
 {#snippet coin(n)}
   <span class="coin" style:background={colors[n.slug] || '#363439'} aria-hidden="true">
     {#if n.slug === 'eth'}♦{:else if n.slug === 'btc'}₿{:else}{n.symbol.slice(0, 2)}{/if}
   </span>
+{/snippet}
+{#snippet readingStatus(value)}
+  {#if value}
+    {#each value.split(' · ') as part, i}
+      {#if i} · {/if}<span class:failure={/failed/i.test(part)} class:success={part.endsWith(' OK')}>{part}</span>
+    {/each}
+  {/if}
 {/snippet}
 {#snippet sources(n)}
   <dl>
@@ -660,149 +711,133 @@
 
 <div
   class="shell"
+  use:fieldFlames={!motionPaused}
   data-theme={theme.id}
   data-mode={theme.mode}
-  class:dark={theme.mode === 'dark'}
   class:overview={stage === 'list'}
   class:workspace={stage !== 'list' && stage !== 'welcome'}
 >
   <a class="skip" href="#content">Skip to content</a>
-  {#if !motionPaused && stage !== 'seed'}
-    <CursorTrail />
+  {#if !motionPaused && (stage !== 'seed' || seedAction === 'create' || seedAction === 'import')}
+    <CursorTrail sparks={stage !== 'seed'} />
   {/if}
   {#if stage === 'welcome'}
     <aside>
-      <div class="wordmark" role="img" aria-label="Mnyala Wallet"></div>
-      <Artwork bind:paused={motionPaused} />
-      <div class="motto">Your keys.<br /><span>Your devices.</span></div>
+      <div class="wordmark" bind:this={welcomeLogo} role="img" aria-label="Mnyala Wallet"></div>
+      <div class="art-panel" transition:slideArtwork>
+        <Artwork bind:paused={motionPaused} />
+        <div class="motto">Your keys.<br /><span>Your devices.</span></div>
+      </div>
     </aside>
   {/if}
   <main aria-busy={busy}>
-    {#if stage === 'seed'}<header>
-        <div class="wordmark" role="img" aria-label="Mnyala Wallet"></div>
-        <span class="mode">Local vault</span>
-      </header>{/if}
-    {#if stage !== 'seed'}<header>
-        <div class="wordmark" role="img" aria-label="Mnyala Wallet"></div>
-        <div class="tools">
-          <span class="mode"
-            ><Icon name="eye" size={17} />
+    <header>
+      <div class="wordmark" bind:this={headerLogo} role="img" aria-label="Mnyala Wallet"></div>
+      <div class="tools" bind:this={headerTools}>
+        <span class="mode">
+          {#if stage === 'seed'}
+            Local vault
+          {:else}
+            <Icon name="eye" size={17} />
             {workerSource
               ? seed && stage === 'list'
                 ? 'Seed wallet · Locked'
                 : 'Test build'
-              : 'Watch only'}</span
+              : 'Watch only'}
+          {/if}
+        </span>
+        <div class="theme-picker" bind:this={themePicker}>
+          <button
+            class="theme-button"
+            aria-label="Choose theme"
+            aria-expanded={themeOpen}
+            aria-controls="theme-options"
+            aria-keyshortcuts={shortcuts ? 't' : undefined}
+            title="Choose theme (T)"
+            onclick={toggleThemePicker}
           >
-          <div class="theme-picker" bind:this={themePicker}>
-            <button
-              class="theme-button"
-              aria-label="Choose theme"
-              aria-expanded={themeOpen}
-              aria-controls="theme-options"
-              aria-keyshortcuts={shortcuts ? 't' : undefined}
-              title="Choose theme (T)"
-              onclick={toggleThemePicker}
-            >
-              <Icon name="palette" /><span>{themes.find((t) => t.id === theme.id).name}</span><Icon
-                name="down"
-                size={15}
-              />
-            </button>
-            <div id="theme-options" class="theme-options" hidden={!themeOpen}>
-              <div class="theme-modes" role="group" aria-label="Color mode">
-                {#each ['dark', 'light'] as mode}
-                  <button aria-pressed={theme.mode === mode} onclick={() => applyTheme({ mode })}>
-                    <Icon name={mode === 'dark' ? 'moon' : 'sun'} />
-                    {mode === 'dark' ? 'Dark' : 'Light'}
-                  </button>
-                {/each}
-              </div>
-              <div class="themes" role="radiogroup" aria-label="Theme">
-                {#each themes as option}
-                  <label data-theme={option.id} class:chosen={theme.id === option.id}>
-                    <input
-                      type="radio"
-                      name="appearance"
-                      value={option.id}
-                      checked={theme.id === option.id}
-                      onchange={() => applyTheme({ id: option.id })}
-                      onclick={(event) => {
-                        if (event.detail > 0) closeThemePicker();
-                      }}
-                      onkeydown={(event) => {
-                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                          event.preventDefault();
-                          applyTheme({ mode: event.key === 'ArrowLeft' ? 'dark' : 'light' });
-                        }
-                        if (event.key === 'Enter') closeThemePicker();
-                      }}
-                      aria-label={option.name}
-                    />
-                    <span class="sample" aria-hidden="true">
-                      <i></i><i></i><i></i>
-                    </span>
-                    <span>{option.name}<small>{option[theme.mode]}</small></span>
-                    {#if theme.id === option.id}<Icon name="check" size={17} />{/if}
-                  </label>
-                {/each}
-              </div>
+            <Icon name="palette" /><span>{themes.find((t) => t.id === theme.id).name}</span><Icon
+              name="down"
+              size={15}
+            />
+          </button>
+          <div id="theme-options" class="theme-options" hidden={!themeOpen}>
+            <div class="themes" role="radiogroup" aria-label="Theme">
+              {#each themes as option}
+                <label data-theme={option.id} class:chosen={theme.id === option.id}>
+                  <input
+                    type="radio"
+                    name="appearance"
+                    value={option.id}
+                    checked={theme.id === option.id}
+                    onchange={() => applyTheme({ id: option.id })}
+                    onclick={(event) => {
+                      if (event.detail > 0) closeThemePicker();
+                    }}
+                    onkeydown={(event) => {
+                      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                        event.preventDefault();
+                        applyTheme({ mode: event.key === 'ArrowLeft' ? 'dark' : 'light' });
+                      }
+                      if (event.key === 'Enter') closeThemePicker();
+                    }}
+                    aria-label={option.name}
+                  />
+                  <span class="sample" aria-hidden="true">
+                    <i></i><i></i><i></i>
+                  </span>
+                  <span>{option.name}<small>{option[theme.mode]}</small></span>
+                  {#if theme.id === option.id}<Icon name="check" size={17} />{/if}
+                </label>
+              {/each}
             </div>
           </div>
-          <button class="icon" disabled={busy} aria-label="Help" onclick={() => help.showModal()}>
-            <Icon name="help" />
-          </button>
         </div>
-      </header>{/if}
+        <button
+          class="icon"
+          aria-label="Dark mode"
+          aria-pressed={theme.mode === 'dark'}
+          title={theme.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          onclick={toggleMode}
+        >
+          <Icon name={theme.mode === 'dark' ? 'sun' : 'moon'} />
+        </button>
+      </div>
+    </header>
     <section id="content" tabindex="-1">
       {#if themeWarning}<div class="notice" role="status">{themeWarning}</div>{/if}
       {#if stage === 'welcome'}
-        {#if groups.length}<button class="link" disabled={busy} onclick={home}
-            >Back to portfolio</button
-          >{/if}
-        <h1 tabindex="-1" bind:this={heading}>
-          {groups.length ? 'New wallet' : 'Welcome to Mnyala'}
-        </h1>
-        <p>Choose how to get started. You can add more wallets later.</p>
+        <div class="row heading">
+          <h1 tabindex="-1" bind:this={heading}>
+            {groups.length ? 'New wallet' : 'Welcome to Mnyala'}
+          </h1>
+          {#if groups.length}<CloseButton disabled={busy} onclick={home} />{/if}
+        </div>
         <div class="start-choices">
           <button
             aria-label="Create a new wallet"
-            aria-describedby="choice-create"
             class="primary"
             disabled={!ready || busy}
             onclick={() => startSeed('create')}
-            ><Icon name="plus" /><span
-              >Create a new wallet<small id="choice-create"
-                >Generate 12 words and back them up offline.</small
-              ></span
-            ><Icon name="arrow" /></button
+            ><Icon name="plus" /><span>Create a new wallet</span><Icon name="arrow" /></button
           >
           <button
             aria-label="Import recovery phrase"
-            aria-describedby="choice-import"
             class="secondary"
             disabled={!ready || busy}
             onclick={() => startSeed('import')}
-            ><Icon name="wallet" /><span
-              >Import recovery phrase<small id="choice-import"
-                >Restore from 12–24 words, then review a balance scan.</small
-              ></span
-            ><Icon name="arrow" /></button
+            ><Icon name="wallet" /><span>Import recovery phrase</span><Icon name="arrow" /></button
           >
           <button
             aria-label="Watch a public address"
-            aria-describedby="choice-watch"
             class="secondary"
             disabled={!ready || busy}
             onclick={() => startAdd(true, true)}
-            ><Icon name="eye" /><span
-              >Watch a public address<small id="choice-watch"
-                >Track balances without a recovery phrase or password.</small
-              ></span
-            ><Icon name="arrow" /></button
+            ><Icon name="eye" /><span>Watch a public address</span><Icon name="arrow" /></button
           >
         </div>
         <p class="notice">
-          Experimental build · Use disposable test wallets only. Never enter a real recovery phrase.
+          Test wallets only. Never use real recovery words or funds.
         </p>
       {:else if stage === 'seed'}
         <Seed
@@ -887,7 +922,7 @@
                 : 'Unavailable'}
           </div>
           {#if walletRows.some((r) => status[r.i]?.price.startsWith('Failed') || status[r.i]?.balance.startsWith('Failed'))}
-            <small>Some updates failed. Check reading times.</small>
+            <small class="failure">Some updates failed. Check reading times.</small>
           {/if}
           <div class="selectors">
             <label
@@ -969,7 +1004,7 @@
               </div>
             {/if}
           {/each}
-          <small>Only empty wallets and groups can be deleted.</small>
+          <small>Delete empty wallets or groups only.</small>
         </details>
         <div class="row heading holdings">
           <h2>Holdings</h2>
@@ -995,9 +1030,8 @@
             ></summary
           >
           <p class="minor">
-            Opening or switching wallets refreshes every holding in the active wallet. Refresh sends
-            the public address to the balance provider and only the asset to the price provider.
-            Backups may be used on failure.
+            Opening or switching wallets refreshes all holdings. Balance providers receive addresses.
+            Price providers receive asset IDs. Backups may handle failed requests.
           </p>
           {#each [...new Set(walletRows.map((r) => r.network))] as slug}
             <b>{chain(slug).name}</b>{@render sources(chain(slug))}
@@ -1056,12 +1090,12 @@
                     ? 'Unavailable'
                     : row.compact + ' ' + n.symbol}
               </b><small
-                >Balance · {stamp(accounts[i].balance?.time)} {status[i]?.balance ?? ''}</small
+                >Balance · {stamp(accounts[i].balance?.time)} {@render readingStatus(status[i]?.balance)}</small
               >
             </div>
             <div>
               <b>{row.price ?? 'Unavailable'}</b><small
-                >Unit price · {stamp(accounts[i].price?.time)} {status[i]?.price ?? ''}</small
+                >Unit price · {stamp(accounts[i].price?.time)} {@render readingStatus(status[i]?.price)}</small
               >
             </div>
             <div class="usd">
@@ -1098,7 +1132,7 @@
           {#if !wallet}<p>Create a wallet in this group.</p>
           {:else if !walletRows.length}<p>
               {seed
-                ? 'Use Add account to derive a receiving address.'
+                ? 'Add an account for a receiving address.'
                 : 'Add a public address to this wallet.'}
             </p>
           {:else}<p>
@@ -1108,21 +1142,18 @@
             </p>{/if}
         {/each}
       {:else if stage === 'add'}
-        {#if groups.length || workerSource}<button
-            class="link"
-            disabled={busy}
-            onclick={() => (creating && workerSource ? navigate('welcome') : home())}
-          >
-            <Icon name="back" /> Back
-          </button>{/if}
-        <h1 tabindex="-1" bind:this={heading}>
-          {creating ? 'Watch a public address' : 'Add account'}
-        </h1>
-        <p>
-          {creating
-            ? 'View balances without sharing your recovery phrase.'
-            : group + ' / ' + wallet}
-        </p>
+        <div class="row heading">
+          <h1 tabindex="-1" bind:this={heading}>
+            {creating ? 'Watch a public address' : 'Add account'}
+          </h1>
+          {#if groups.length || workerSource}
+            <CloseButton
+              disabled={busy}
+              onclick={() => (creating && workerSource ? navigate('welcome') : home())}
+            />
+          {/if}
+        </div>
+        {#if !creating}<p>{group} / {wallet}</p>{/if}
         <form
           onsubmit={review}
           oninvalidcapture={(e) => {
@@ -1156,7 +1187,7 @@
                   /></label
                 >
               </div>
-              <small>Use an existing group or enter a new name.</small>
+              <small>Choose or name a group.</small>
               <button
                 type="button"
                 class="link"
@@ -1194,6 +1225,7 @@
           <div class="entry">
             <textarea
               id="address"
+              bind:this={addressField}
               bind:value={address}
               oninput={() => (notice = '')}
               onkeydown={(event) => {
@@ -1220,16 +1252,15 @@
           </button>
         </form>
       {:else}
-        <button
-          class="link"
-          disabled={busy}
-          onclick={() => (stage === 'review' && !path ? navigate('add') : home())}
-        >
-          <Icon name="back" /> Back
-        </button>
-        <h1 tabindex="-1" bind:this={heading}>
-          {stage === 'remove' ? 'Delete account?' : 'Review address'}
-        </h1>
+        <div class="row heading">
+          <h1 tabindex="-1" bind:this={heading}>
+            {stage === 'remove' ? 'Delete account?' : 'Review address'}
+          </h1>
+          <CloseButton
+            disabled={busy}
+            onclick={() => (stage === 'review' && !path ? navigate('add') : home())}
+          />
+        </div>
         <p>
           {stage === 'remove' ? group : draftGroup} / {stage === 'remove' ? wallet : draftWallet}
         </p>
@@ -1241,18 +1272,16 @@
         {#if path}<p>Receiving path · {path}</p>{/if}
         {#if stage === 'remove'}
           <p>
-            Delete this account and saved readings from this browser for {affected
+            Remove this account and local readings for {affected
               .map((r) => chain(r.network).name)
-              .join(', ')}. The wallet will stay in this browser. Funds and other devices are
-            unaffected.
+              .join(', ')}. The wallet stays. Funds and other devices are unaffected.
           </p>
           <button class="primary" disabled={busy} onclick={remove}>Remove from browser</button>
         {:else}
           {@render sources(selected)}
           <p class="minor">
-            Opening or switching to this wallet refreshes all its balances and prices automatically.
-            The listed backup may be used if the first provider fails. No transaction history is
-            requested.
+            Opening or switching wallets refreshes balances and prices, never history.
+            Failed requests may use backup providers.
           </p>
           <button class="primary" disabled={busy || !online} onclick={refresh}>
             {busy ? 'Updating…' : 'Save and fetch'}
@@ -1260,15 +1289,16 @@
           </button>
         {/if}
       {/if}
-      {#if storageError}<div class="notice" role="alert">{storageError}</div>{/if}
+      {#if storageError}<div class="notice failure" role="alert">{storageError}</div>{/if}
 
-      {#if notice}<div class="notice" role="alert">{notice}</div>{/if}
+      {#if notice}<div class="notice failure" role="alert">{notice}</div>{/if}
       {#if !online && stage !== 'seed' && stage !== 'welcome'}<div class="notice">
-          Offline · Connect to add an account or refresh balances.
+          Offline · Connect to add or refresh.
         </div>{/if}
     </section>
     <footer>
-      <Icon name="shield" size={16} /> Saved only in this browser. Clearing site data removes your portfolio.
+      <Icon name="shield" size={16} /> Clearing site data erases local wallets.
+      <button disabled={busy} onclick={() => help.showModal()}>Help</button>
     </footer>
   </main>
   <dialog
@@ -1278,13 +1308,16 @@
       if (busy) e.preventDefault();
     }}
   >
-    <h2 id="manage-heading">
-      {action === 'delete'
-        ? 'Delete empty ' + target + '?'
-        : action === 'group'
-          ? 'New group'
-          : 'Rename ' + target}
-    </h2>
+    <div class="row heading">
+      <h2 id="manage-heading">
+        {action === 'delete'
+          ? 'Delete empty ' + target + '?'
+          : action === 'group'
+            ? 'New group'
+            : 'Rename ' + target}
+      </h2>
+      <CloseButton disabled={busy} onclick={() => renameDialog.close()} />
+    </div>
     <form onsubmit={rename}>
       {#if action === 'delete'}
         <p>Remove {target === 'group' ? group : wallet} from this browser?</p>
@@ -1299,12 +1332,9 @@
           /></label
         >
       {/if}
-      {#if renameError}<p role="alert">{renameError}</p>{/if}
+      {#if renameError}<p class="failure" role="alert">{renameError}</p>{/if}
       <button class="primary" disabled={busy}
         >{action === 'delete' ? 'Confirm deletion' : 'Save name'}</button
-      >
-      <button type="button" class="secondary" disabled={busy} onclick={() => renameDialog.close()}
-        >Cancel</button
       >
     </form>
   </dialog>
@@ -1379,7 +1409,9 @@
       {:else}<button class="secondary" onclick={copyAddress}>
           <Icon name="copy" /> Copy address
         </button>
-        <div aria-live="polite">{copied}</div>{/if}
+        <div aria-live="polite" class:success={copied === true} class:failure={copied === false}>
+          {#if copied}Address copied{:else if copied === false}Select and copy the address above.{/if}
+        </div>{/if}
     {/if}
   </dialog>
   <dialog bind:this={namesDialog} aria-label="Linked NEAR names">
@@ -1395,36 +1427,30 @@
   <dialog bind:this={help} aria-label="Wallet help">
     <div class="row heading">
       <h2>{workerSource ? 'Experimental access' : 'Watch-only access'}</h2>
-      <button class="icon" aria-label="Close help" onclick={() => help.close()}>
-        <Icon name="close" />
-      </button>
+      <CloseButton label="Close help" onclick={() => help.close()} />
     </div>
     <p>
-      Track native balances on 30 networks and check the Monero price. Mnyala cannot sign or send
-      funds.
+      30 networks · Native balances only. No signing or sending.
     </p>
     <p>
-      Your public addresses and readings stay unencrypted in this browser profile. They are separate
-      from the terminal app. Private browsing or clearing site data can erase them.
+      Addresses and balances stay unencrypted in this browser, separate from the terminal.
+      Private browsing or clearing site data can erase them.
     </p>
     <p>
-      Opening or switching wallets sends public addresses to balance providers and asset IDs to
-      price providers. See Refresh providers for details. Some services block direct requests from
-      browsers.
+      Opening or switching wallets shares addresses with balance providers and asset IDs with
+      price providers. See Refresh providers. Some providers block browser requests.
     </p>
     <label class="shortcut-switch"
-      ><input type="checkbox" bind:checked={shortcuts} />Single-key shortcuts in this tab</label
+      ><input type="checkbox" bind:checked={shortcuts} />Single-key shortcuts</label
     >
     <p>
-      Press T to choose a theme. Portfolio keys · G for group, W for wallet, E to rename the group,
-      N for a new wallet, I to add an account and R to refresh this wallet.
+      T theme · G group · W wallet · E rename group · N new wallet · I add account · R refresh
     </p>
     {#if workerSource}<p>
-        Encrypted seeds stay in this browser. Losing your backup and site data can permanently
-        remove access.
+        Seeds are encrypted locally. Losing both backup and site data means losing access.
       </p>{/if}
     <h2 class="quote-title">Monero price</h2>
-    <p>Public addresses cannot reveal Monero balances. This lookup requests only the USD price.</p>
+    <p>USD price only. Public addresses hide Monero balances.</p>
     {@render sources(monero)}
     <button class="secondary" disabled={busy || !online} onclick={priceOnly}>Fetch XMR price</button
     >

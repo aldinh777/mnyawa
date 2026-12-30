@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { requireStorage, vaultOperation } from './seed.js';
+  import { vaultOperation } from './seed.js';
+  import CloseButton from './CloseButton.svelte';
   import SeedGrid from './SeedGrid.svelte';
   import { recordId } from './store.js';
 
@@ -54,6 +55,13 @@
     wipe();
     pending = null;
     close();
+  }
+  function handleKey(event) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+      cancel();
+    } else {
+      activity();
+    }
   }
   function activity() {
     clearTimeout(timer);
@@ -110,8 +118,6 @@
       if (size < 12 || size > 128 || !password.value.trim())
         throw new Error('Use a password of 12–128 bytes.');
       if (repeat && password.value !== repeat.value) throw new Error('Passwords do not match.');
-      if (newWallet) await requireStorage();
-      signal.throwIfAborted();
       const id = newWallet ? menu?.seeds[0]?.id : seed.id;
       const record = pending ?? (id ? await store.readVault(id) : undefined);
       signal.throwIfAborted();
@@ -170,22 +176,30 @@
 
 <svelte:window
   onpagehide={cancel}
-  onkeydown={(e) => (e.key === 'Escape' ? cancel() : activity())}
+  onkeydown={handleKey}
   onpointerdown={activity}
 />
-<h1 tabindex="-1" bind:this={title}>
-  {step === 'words'
-    ? 'Your recovery phrase'
-    : step === 'confirm'
-      ? 'Verify your backup'
-      : labels[action]}
-</h1>
+<div class="row heading">
+  <h1 tabindex="-1" bind:this={title}>
+    {step === 'words'
+      ? 'Your recovery phrase'
+      : step === 'confirm'
+        ? 'Verify your backup'
+        : labels[action]}
+  </h1>
+  {#if step !== 'words' || action === 'create'}
+    <CloseButton onclick={cancel} />
+  {/if}
+</div>
 <p class="notice">
-  Experimental · Disposable test wallets only. Never use real funds or a real recovery phrase.
+  Test only. Never use real funds or recovery words.
+  {#if globalThis.location?.protocol === 'http:'}
+    On HTTP, attackers can alter this page and steal your words.
+  {/if}
 </p>
 {#if step === 'words'}
   <p>
-    Anyone with these words controls the wallet. Write them down in order and keep them offline.
+    These words control your wallet. Save them offline in order.
   </p>
   <SeedGrid mode="display" bind:this={phrase} />
   {#if action === 'create'}
@@ -195,7 +209,7 @@
         wipe();
         step = 'confirm';
         tick().then(() => title?.focus());
-      }}>I wrote down all 12 words</button
+      }}>I saved all 12 words</button
     >
   {:else}
     <button class="primary" onclick={cancel}>Hide and close</button>
@@ -205,8 +219,8 @@
     {#if newWallet && step === 'entry'}
       <p>
         {action === 'create'
-          ? 'Generate a 12-word English BIP39 phrase on this device.'
-          : 'Enter 12, 15, 18, 21 or 24 English BIP39 words. Only an empty BIP39 passphrase is supported.'}
+          ? '12 English BIP39 words, generated locally.'
+          : 'English BIP39 words only. Passphrases aren’t supported.'}
       </p>
       <label>Wallet name<input required maxlength="18" bind:value={name} disabled={busy} /></label>
       <small>Group · {group}</small>
@@ -228,25 +242,24 @@
           </select></label
         >
       {/if}
-      <p>Derive the next receiving address offline. Review it before contacting providers.</p>
+      <p>Preview offline before contacting providers.</p>
     {:else if action === 'delete'}
       <p>
-        This removes the encrypted seed from this browser. Only your offline backup can restore it.
+        This deletes the local seed. Only your offline backup can restore it.
       </p>
       <label class="confirm"
-        ><input type="checkbox" required /> I have a backup and want to delete this wallet.</label
+        ><input type="checkbox" required /> I have a backup. Delete this wallet.</label
       >
     {:else if action === 'reveal'}
       <p>
-        Anyone who sees the words can control this wallet. Check your surroundings before
-        continuing.
+        Reveal in private. These words control your wallet.
       </p>
     {/if}
     {#if action === 'import' || step === 'confirm'}
-      <SeedGrid mode={step === 'confirm' ? 'confirm' : 'import'} {busy} bind:this={phrase} />
+      <SeedGrid {source} mode={step === 'confirm' ? 'confirm' : 'import'} {busy} bind:this={phrase} />
     {/if}
     <label class="password-field"
-      >{first && step === 'entry' ? 'Set profile password' : 'Profile password'} · Required
+      >{first && step === 'entry' ? 'Set profile password' : 'Profile password'}
       <input
         type="password"
         required
@@ -258,8 +271,7 @@
     </label>
     {#if first && step === 'entry'}
       <small
-        >Use 12–128 bytes. Each English letter counts as one byte. One password protects all seed
-        wallets in this browser profile.</small
+        >12–128 bytes · One password for all seed wallets in this profile.</small
       >
       <label
         >Confirm password<input
@@ -274,11 +286,10 @@
     {/if}
     {#if newWallet}
       <p>
-        Clearing site data erases this local vault. Keep an offline backup. There is no password
-        reset.
+        Browsers can erase vaults. Back up offline. No password reset.
       </p>
     {/if}
-    {#if message}<p role="alert" class="notice">{message}</p>{/if}
+    {#if message}<p class="notice failure" role="alert">{message}</p>{/if}
     <button
       class="primary"
       disabled={busy || (action === 'derive' && (!network || (contracts.length && !contract)))}
@@ -297,6 +308,3 @@
     </button>
   </form>
 {/if}
-{#if step !== 'words' || action === 'create'}<button class="secondary" onclick={cancel}
-    >Cancel</button
-  >{/if}

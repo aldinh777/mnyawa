@@ -6,6 +6,7 @@
     "build": "bun build.ts"
   },
   "devDependencies": {
+    "@fontsource-variable/dosis": "6.0.1",
     "svelte": "5.60.2"
   }
 }

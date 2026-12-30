@@ -98,6 +98,9 @@ fn run(op: u32, fields: &[Buffer; 5]) -> Result<Buffer> {
             };
             Ok(Zeroizing::new(result.to_string().into_bytes()))
         }
+        8 => Ok(Zeroizing::new(
+            bip39::Language::English.word_list().join(" ").into_bytes(),
+        )),
         _ => Err(INVALID),
     }
 }

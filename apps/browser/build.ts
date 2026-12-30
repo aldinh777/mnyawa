@@ -56,21 +56,33 @@ let css =
   (await readFile('../../brand/colors.css', 'utf8')) +
   (await readFile('../../brand/themes.css', 'utf8')) +
   (await readFile('./src/app.css', 'utf8'));
+const signature = await readFile('../../brand/svg/signature-dark.svg', 'utf8');
+const gradient = /<linearGradient\b[^>]*>[\s\S]*?<\/linearGradient>/;
+const lettering = /<g fill="#[\da-f]+"/i;
+const imageUrl = (svg) => `url("data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}")`;
 for (const { id } of themes) {
   for (const mode of ['dark', 'light']) {
-    const logo = await readFile(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, 'base64');
-    css += `[data-theme="${id}"][data-mode="${mode}"]{--full-name:url("data:image/svg+xml;base64,${logo}")}\n`;
+    const logo = await readFile(`../../brand/wordmarks/full-name-${id}-${mode}.svg`, 'utf8');
+    const flame = logo.match(gradient)?.[0];
+    const ink = logo.match(lettering)?.[0];
+    if (!flame || !ink) throw new Error(`Missing logo colors for ${id} ${mode}`);
+    const compact = signature.replace(gradient, flame).replace(lettering, ink);
+    css += `[data-theme="${id}"][data-mode="${mode}"]{--full-name:${imageUrl(logo)};--signature:${imageUrl(compact)}}\n`;
   }
 }
-for (const name of ['signature-light', 'signature-dark', 'mark-cream', 'mark'])
+for (const name of ['mark-cream', 'mark'])
   css = css.replaceAll('@' + name + '@', await svg(name));
 const notices = await Promise.all(
   ['svelte/LICENSE.md', 'clsx/license', 'esm-env/LICENSE', 'devalue/LICENSE'].map(async (file) => {
     return file.split('/')[0] + '\n' + (await readFile('node_modules/' + file, 'utf8'));
   }),
 );
+const fontDir = 'node_modules/@fontsource-variable/dosis';
+const dosis = await readFile(fontDir + '/files/dosis-latin-wght-normal.woff2', 'base64');
+css += `@font-face{font-family:"Dosis";font-weight:200 800;font-display:swap;src:url(data:font/woff2;base64,${dosis}) format("woff2")}\n`;
+notices.push('Dosis\n' + (await readFile(fontDir + '/LICENSE', 'utf8')));
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src blob:; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src ${[...hosts].join(' ')}; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src blob:; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src ${[...hosts].join(' ')}; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Mnyala Wallet</title>
 <link rel="icon" href="${await svg('mark')}"><style>${css}</style></head>

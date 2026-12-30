@@ -1,6 +1,8 @@
 <script>
   import { onMount } from 'svelte';
+  import { ignite } from './flames.js';
 
+  let { sparks = true } = $props();
   let trail;
   const capacity = 48;
 
@@ -9,9 +11,7 @@
     let last;
     const animations = [];
     const bursts = new Set();
-    const blaze = document.createElement('i');
-    blaze.className = 'button-blaze';
-    blaze.setAttribute('aria-hidden', 'true');
+    let blaze;
     let index = 0;
 
     function reset() {
@@ -21,37 +21,25 @@
       index = 0;
       for (const burst of bursts) burst.remove();
       bursts.clear();
-      blaze.remove();
+      blaze?.remove();
     }
 
     function hover(event) {
       if (reduced.matches || event.pointerType !== 'mouse') return;
       const button = event.target.closest?.('button:enabled');
-      if (!button || button === blaze.parentElement) return;
-      const count = Math.min(48, Math.ceil(button.offsetWidth / 8));
-      const height = Math.min(26, button.offsetHeight * 0.5);
-      blaze.replaceChildren();
-      for (let i = 0; i < count; i++) {
-        const flame = document.createElement('i');
-        const position = (i + 0.5) / count;
-        const duration = 480 + Math.random() * 420;
-        flame.style.left = position * 100 + '%';
-        flame.style.height = height * (0.65 + Math.random() * 0.7) * Math.min(1, position * 12, (1 - position) * 12) + 'px';
-        flame.style.setProperty('--lean', Math.random() * 28 - 14 + 'deg');
-        flame.style.animationDelay = -Math.random() * duration + 'ms';
-        flame.style.animationDuration = duration + 'ms';
-        blaze.append(flame);
-      }
-      button.append(blaze);
+      if (!button || button === blaze?.parentElement) return;
+      blaze?.remove();
+      blaze = ignite(button, Math.min(26, button.offsetHeight * 0.5));
     }
 
     function leave(event) {
       // Moving between the icon and label inside one button keeps the fire going.
-      if (!blaze.parentElement?.contains(event.relatedTarget)) blaze.remove();
+      if (blaze && !blaze.parentElement?.contains(event.relatedTarget)) blaze.remove();
     }
 
     function click(event) {
       if (
+        !sparks ||
         reduced.matches ||
         event.pointerType === 'touch' ||
         !event.detail ||

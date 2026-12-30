@@ -22,9 +22,7 @@ const { body } = render(App, { props: { core } });
 for (const text of [
   'Mnyala Wallet',
   'Choose theme',
-  'Color mode',
-  'Dark',
-  'Light',
+  'Switch to light mode',
   ...themes.flatMap((theme) => [theme.name, theme.dark]),
   'Watch a public address',
   'Group name',
@@ -38,6 +36,13 @@ for (const text of [
 ]) {
   assert.ok(body.includes(text), 'missing ' + text);
 }
+assert.ok(!body.includes('font-picker'));
+assert.match(body, /aria-label="Dark mode" aria-pressed="true"[^>]*>[\s\S]*?#mnyala-sun/);
+assert.ok(body.indexOf('aria-label="Dark mode"') > body.indexOf('id="theme-options"'));
+assert.ok(!body.includes('#mnyala-help'));
+assert.ok(body.includes('class="close-button" aria-label="Close help"'));
+assert.match(body, /<footer>[\s\S]*?>Help<\/button>/);
+assert.ok(!body.includes('theme-modes'));
 assert.ok(!body.includes('Apply theme'));
 assert.ok(body.includes('aria-controls="theme-options"'));
 assert.ok(body.includes('role="radiogroup"'));
@@ -58,6 +63,14 @@ for (const action of ['Create a new wallet', 'Import recovery phrase', 'Watch a 
 }
 assert.ok(!welcome.includes('Group name'));
 assert.ok(!body.includes('Import recovery phrase'));
+
+assert.ok(!body.includes('>Cancel<'));
+const { default: Seed } = await import('./src/Seed.svelte');
+for (const action of ['create', 'import', 'derive', 'reveal', 'delete']) {
+  const { body: screen } = render(Seed, { props: { action, networks: [] } });
+  assert.match(screen, /class="row heading">\s*<h1[\s\S]*<\/h1>[\s\S]*aria-label="Close"[\s\S]*#mnyala-close/);
+  assert.ok(!screen.includes('Cancel'));
+}
 
 const { default: SeedGrid } = await import('./src/SeedGrid.svelte');
 for (const mode of ['import', 'confirm', 'display']) {

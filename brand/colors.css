@@ -6,6 +6,6 @@
   --mnyala-mango: #ffb529;
   --mnyala-banana: #ffe45c;
   --mnyala-flame: linear-gradient(30deg, var(--mnyala-orange), var(--mnyala-mango) 56%, var(--mnyala-banana));
-  --mnyala-sans: "Adwaita Sans", system-ui, sans-serif;
+  --mnyala-sans: "Dosis", system-ui, sans-serif;
   --mnyala-mono: "DejaVu Sans Mono", ui-monospace, monospace;
 }
