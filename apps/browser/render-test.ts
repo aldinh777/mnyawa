@@ -89,9 +89,23 @@ assert.ok(!welcome.includes('core-loading'));
 assert.ok(!welcome.includes('Browser storage is unavailable'));
 const profile = core('profile', { accounts: [], action: 'create', group: 'Main', wallet: 'Saved' });
 const { body: returning } = render(App, { props: { ...setup, profile } });
-assert.match(returning, /aria-label="Manage groups and wallets"[\s\S]*?aria-expanded="false"/);
+assert.match(returning, /aria-label="Wallet Management"/);
 assert.ok(returning.includes('No readings yet'));
-assert.ok(!returning.includes('Move wallet up'));
+assert.doesNotMatch(returning, /class="wallet-group"|Reveal recovery phrase/);
+const { default: WalletManagement } = await import('./src/WalletManagement.svelte');
+const management = (data, vaultAvailable = true) =>
+  render(WalletManagement, { props: { ...data, vaultAvailable, busy: false } }).body;
+const emptyGroup = core('profile', { ...profile, action: 'group', group: 'Empty' });
+const tree = management(emptyGroup);
+assert.match(tree, /class="new-group"[^>]*>[\s\S]*?New group[\s\S]*?class="wallet-group"/);
+assert.equal(tree.match(/class="wallet-group"/g)?.length, 2);
+assert.equal(tree.match(/class="wallet-entry"/g)?.length, 1);
+assert.doesNotMatch(tree, /aria-label="Reorder wallet Saved"[^>]*disabled/);
+assert.match(management(profile), /aria-label="Reorder wallet Saved"[^>]*disabled/);
+assert.match(tree, /disabled[^>]*aria-label="Delete group Main/);
+assert.match(tree, /aria-label="Delete group Empty"/);
+assert.doesNotMatch(tree, /disabled[^>]*aria-label="Delete group Empty/);
+assert.doesNotMatch(tree, /Reveal recovery phrase/);
 for (const [units, color, usd, percent] of [
   ['2000000000000', 'gain', '+$1,500.00', '+100.00%'],
   ['500000000000', 'loss', '-$750.00', '-50.00%'],
@@ -125,6 +139,7 @@ assert.match(holdings, /Partial total[\s\S]*?1\/3 priced/);
 assert.match(holdings, /<details class="account-group">/);
 assert.equal(holdings.match(/class="holding"/g)?.length, 2);
 assert.match(holdings, /aria-label="Search assets"[^>]*aria-expanded="false"/);
+assert.match(management(portfolio), /disabled[^>]*aria-label="Delete wallet/);
 assert.doesNotMatch(holdings, /Filter holdings|Refresh account|Delete account/);
 assert.doesNotMatch(holdings, /class="movement|24h ·/);
 const seeded = core('profile', {
@@ -133,6 +148,9 @@ const seeded = core('profile', {
 const locked = render(App, { props: { ...setup, profile: seeded } }).body;
 checkHeader(locked, 'lock', 'Seed Phrase Wallet');
 assert.ok(locked.includes('aria-label="Locked"'));
+assert.match(management(seeded), /aria-label="Reveal recovery phrase for Watch Only"/);
+assert.match(management(seeded, false), /disabled[^>]*aria-label="Delete wallet Watch Only/);
+assert.match(management(seeded), /<strong>Active<\/strong>/);
 const switched = core('profile', { ...seeded, action: 'select', group: 'Main', wallet: 'Saved' });
 checkHeader(render(App, { props: { ...setup, profile: switched } }).body, 'eye', 'Watch Only Wallet');
 assert.ok(!returning.includes('Welcome to Mnyala') && !returning.includes('art-panel'));

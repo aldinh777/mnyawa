@@ -33,7 +33,7 @@ just browser
 
 Open [Mnyala on localhost](http://127.0.0.1:4173). Choose **Watch a public address** and enter a wallet name or keep **Watch Only**. The wallet uses the current group, or **Main** on first setup. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help** in the footer.
 
-Switch groups and wallets above the total. Open **•••** to create a wallet, rename or reorder entries and delete empty ones. Use **Add account** to add a network or address. The USD total and 24-hour change cover the selected wallet. Expand EVM or NEAR accounts to switch members. Open a holding for its address, exact balance, unit price, reading times and account actions.
+Switch groups and wallets above the total. Choose **Manage** to open **Wallet Management**. Expand a group to see its wallets. Drag or tap the dotted handles to reorder entries or move wallets between groups. Only empty wallets and groups can be deleted. Use **Add account** to add a network or address. The USD total and 24-hour change cover the selected wallet. Expand EVM or NEAR accounts to switch members. Open a holding for its address, exact balance, unit price, reading times and account actions.
 
 **Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. Use the network icon beside refresh to see **Refresh providers**. Press **r** to refresh the wallet or select **Refresh account** in holding details. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
@@ -61,13 +61,13 @@ After import, review the optional index-0 balance scan. Choose **Add account** t
 
 Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive terminal this opens the full-screen Ratatui interface. The first build may download dependencies.
 
-For a test phrase, choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase · BIP39** with **↓** and **Enter**. Review the [scan scope](docs/CHAINS.md#terminal-bip39-paths) before pressing **y**. Press **s** to save funded entries and an encrypted vault. The terminal then fetches USD prices and 24-hour comparisons automatically. The first saved seed wallet sets one password for all seed wallets in this profile, across groups. Each import, derivation and proof requires local authorization. For another account, press **i**, select the network and unlock locally. TON and Starknet prompt for a [contract](docs/CHAINS.md#ton-and-starknet-contract-addresses) before unlock. Review the first unsaved receiving address and press **y** to save it even at zero balance. Press **p** on a supported non-contract derived entry for an offline ownership proof. There is no transaction signing or broadcast.
+For a test phrase, choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase Wallet** with **↓** and **Enter**. Review the [scan scope](docs/CHAINS.md#terminal-bip39-paths) before pressing **y**. Press **s** to save funded entries and an encrypted vault. The terminal then fetches USD prices and 24-hour comparisons automatically. The first saved seed wallet sets one password for all seed wallets in this profile, across groups. Each import, derivation and proof requires local authorization. For another account, press **i**, select the network and unlock locally. TON and Starknet prompt for a [contract](docs/CHAINS.md#ton-and-starknet-contract-addresses) before unlock. Review the first unsaved receiving address and press **y** to save it even at zero balance. Press **p** on a supported non-contract derived entry for an offline ownership proof. There is no transaction signing or broadcast.
 
 For [Monero](docs/FLOWS.md#monero-balance), open a saved BIP39 wallet, press **i** and select **Monero**. Choose a restore height, confirm and unlock. Only the Cake Wallet BIP39 primary address is covered. Initial import skips XMR, so a phrase funded only on Monero cannot create a saved wallet yet.
 
 For a public address, follow these steps.
 
-1. Press **Enter** on **Create wallet**. Name the wallet or accept **Watch Only**. Saving uses the current group or creates **Main** if no groups exist. Confirm the **Watch Only** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
+1. Press **Enter** on **Create wallet**. Name the wallet or accept **Watch Only**. Saving uses the current group or creates **Main** if no groups exist. Confirm the **Watch Only Wallet** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save the address locally and fetch its native balance, USD price and 24-hour price comparison.
 
@@ -91,14 +91,15 @@ The terminal defaults to Mnyala in dark mode. Each palette below adapts brand co
 
 ### Terminal shortcuts
 
-Press **g** for Groups or **w** for Wallets. Seed wallets have an extra export shortcut.
+Press **w** for Wallet Management. Groups start expanded and the active wallet is highlighted. Seed wallets have an extra export shortcut.
 
 | Key | Action |
 | --- | --- |
 | **↑ / ↓** | Highlight an entry |
-| **Shift+↑ / Shift+↓** | Move the highlighted entry up or down |
-| **Enter** | Open the highlighted entry |
-| **a** | Add a group or create a wallet in the current group |
+| **← / →** | Collapse or expand a group. Left on a wallet highlights its group |
+| **Shift+↑ / Shift+↓** | Move a group or wallet immediately. At a group boundary the wallet moves into the adjacent group |
+| **Enter** | Toggle a group, open a wallet or activate a creation row |
+| **a** | Add a wallet to the highlighted group, or add a group on **+ New group** |
 | **e** | Rename the highlighted entry |
 | **x** | Export the highlighted seed wallet’s phrase after password verification |
 | **d / Delete** | Delete an empty group or wallet after confirmation |
@@ -106,7 +107,7 @@ Press **g** for Groups or **w** for Wallets. Seed wallets have an extra export s
 
 For an offline backup, press **w**, highlight a seed wallet and press **x**. Enter its vault password. The numbered grid starts masked. Press **u** to show or hide the words, **c** then **y** to copy, or **Esc** to lock. Clipboard history and terminal recordings may retain the words. The grid locks after 120 seconds.
 
-The terminal saves the two menu orders independently and reopens the last active wallet on launch. Moving a wallet keeps it in its original group. See [wallet flows](docs/FLOWS.md#onboarding-and-portfolio) for how opening a group selects a wallet.
+The terminal saves each move immediately and reopens the last active wallet on launch, even after a move to another group. See [wallet flows](docs/FLOWS.md#onboarding-and-portfolio) for how opening a group selects a wallet.
 
 **Opening or switching wallets requests fresh balances and prices for the current wallet.** Monero refreshes the price only. Other networks send their public addresses to balance providers. There is no timed refresh.
 

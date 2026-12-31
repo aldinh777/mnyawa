@@ -2,7 +2,7 @@ mod confirmation;
 mod monitor;
 use super::recovery::{Recovery, WORD_SLOTS, WordGrid};
 use super::theme::{PAIRS, THEMES, Theme};
-use super::{App, NAME_LIMIT, Profile, Screen, Step};
+use super::{App, Entry, NAME_LIMIT, Profile, Screen, Step};
 use mnyawa_wallet::watch::vault::monero::ScanStatus;
 use mnyawa_wallet::watch::{
     LookupStatus,
@@ -21,18 +21,22 @@ pub fn fits(w: u16, h: u16) -> bool {
     w >= 50 && h >= 21
 }
 
-fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+fn shortcuts(
+    screen: Screen,
+    entry: Option<Entry>,
+    empty: bool,
+    width: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
     let actions: &[(&str, &str)] = match screen {
         Screen::Home if empty => &[
             ("Enter", "Open"),
             ("w", "Wallets"),
-            ("g", "Groups"),
             ("i", "Import"),
             ("t", "Themes"),
             ("q", "Quit"),
         ],
         Screen::Home => &[
-            ("g", "Groups"),
             ("w", "Wallets"),
             ("↑↓", "Row"),
             ("i", "Add"),
@@ -49,14 +53,29 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
             ("Enter", "Save"),
             ("Esc", "Back"),
         ],
-        Screen::Wallets | Screen::Groups => &[
+        Screen::Wallets if matches!(entry, Some(Entry::NewGroup | Entry::NewWallet(_))) => {
+            &[("↑↓", "Select"), ("Enter", "Create"), ("Esc", "Close")]
+        }
+        Screen::Wallets => &[
             ("↑↓", "Select"),
+            if matches!(entry, Some(Entry::Group(..))) {
+                ("←→", "Fold")
+            } else {
+                ("←", "Group")
+            },
             ("Shift+↑↓", "Move"),
-            ("Enter", "Open"),
+            (
+                "Enter",
+                if matches!(entry, Some(Entry::Group(..))) {
+                    "Toggle"
+                } else {
+                    "Open"
+                },
+            ),
             ("a", "Add"),
-            ("e", "Edit"),
+            ("e", "Rename"),
             ("d", "Delete"),
-            ("Esc", "Back"),
+            ("Esc", "Close"),
         ],
         Screen::DeleteGroup => &[
             ("y", "Delete group"),
@@ -108,7 +127,13 @@ fn shortcuts(screen: Screen, empty: bool, width: usize, theme: &Theme) -> Vec<Li
     lines
 }
 
-fn list(f: &mut Frame, area: Rect, items: Vec<String>, index: usize, theme: &Theme) {
+fn list(
+    f: &mut Frame,
+    area: Rect,
+    items: Vec<impl Into<ratatui::widgets::ListItem<'static>>>,
+    index: usize,
+    theme: &Theme,
+) {
     let widget = List::new(items).highlight_symbol(" › ").highlight_style(
         ratatui::style::Style::default()
             .bg(theme.highlight)
@@ -1033,7 +1058,36 @@ fn address_review(f: &mut Frame, area: Rect, theme: &Theme, r: &Recovery) {
     }
 }
 
+const SEED_WALLET: &str = "Seed Phrase Wallet";
+const WATCH_WALLET: &str = "Watch Only Wallet";
+
 impl App {
+    fn wallet_label(&self, p: &Profile, entry: Option<Entry>) -> &'static str {
+        let seed = match self.screen {
+            Screen::Recovery => true,
+            Screen::Source => self.cursor == 1,
+            Screen::Wallets | Screen::RenameWallet | Screen::DeleteWallet => {
+                let Some(Entry::Wallet(group, name, _)) = entry else {
+                    return "";
+                };
+                p.is_seed_wallet((group, name))
+            }
+            Screen::Networks | Screen::Address | Screen::Review => {
+                p.is_seed_wallet((&self.group, &self.wallet))
+            }
+            Screen::Wallet | Screen::AddGroup | Screen::RenameGroup | Screen::DeleteGroup => {
+                return "";
+            }
+            _ => {
+                let Some(account) = p.accounts().get(self.account) else {
+                    return "";
+                };
+                p.is_seed_wallet(account.location())
+            }
+        };
+        if seed { SEED_WALLET } else { WATCH_WALLET }
+    }
+
     pub(super) fn draw(&self, f: &mut Frame, p: &Profile) {
         let area = f.area();
         let theme = &THEMES[if self.screen == Screen::Themes {
@@ -1089,7 +1143,14 @@ impl App {
         let width = area.width.min(92);
         let mut pane = Rect::new((area.width - width) / 2 + 2, 1, width - 4, area.height - 2);
         let status_height = if self.screen == Screen::Home && !p.accounts().is_empty() {
-            pane = Rect::new(area.x + 2, area.y + 1, area.width - 4, area.height - 1);
+            let side = if area.width >= 96 { 4 } else { 2 };
+            let bottom = u16::from(area.height >= 24);
+            pane = Rect::new(
+                area.x + side,
+                area.y + 1,
+                area.width - 2 * side,
+                area.height - 1 - bottom,
+            );
             1
         } else if self.screen == Screen::Themes {
             1
@@ -1102,8 +1163,18 @@ impl App {
             } else {
                 2
             };
+        let tree = if matches!(
+            self.screen,
+            Screen::Wallets | Screen::RenameWallet | Screen::DeleteWallet | Screen::RenameGroup
+        ) {
+            self.tree(p)
+        } else {
+            Vec::new()
+        };
+        let entry = tree.get(self.cursor).copied();
         let mut hints = shortcuts(
             self.screen,
+            entry,
             p.accounts().is_empty(),
             pane.width.into(),
             theme,
@@ -1128,10 +1199,8 @@ impl App {
             hints = vec![Line::from(hint).fg(theme.highlight)];
         }
         if self.screen == Screen::Wallets
-            && self
-                .wallet_entries(p)
-                .get(self.cursor)
-                .is_some_and(|w| p.is_seed_wallet((w.group, w.name)))
+            && let Some(Entry::Wallet(g, w, _)) = entry
+            && p.is_seed_wallet((g, w))
         {
             hints
                 .push(Line::from("[x] Export seed phrase · Password required").fg(theme.highlight));
@@ -1191,28 +1260,16 @@ impl App {
             ),
         ])
         .areas(pane);
-        f.render_widget(
-            Line::from(vec![
-                " Mnyala Wallet "
-                    .fg(theme.background)
-                    .bg(theme.accent)
-                    .bold(),
-                (if self.screen == Screen::Recovery
-                    || self.derived.is_some()
-                    || (self.screen == Screen::Networks
-                        && p.is_seed_wallet((&self.group, &self.wallet)))
-                    || p.accounts()
-                        .get(self.account)
-                        .is_some_and(|a| a.chain().slug == "xmr" || a.candidate().is_some())
-                {
-                    "   BIP39 · EXPERIMENTAL"
-                } else {
-                    "   WATCH ONLY"
-                })
-                .fg(theme.muted),
-            ]),
-            head,
-        );
+        let header = Line::from(vec![
+            " Mnyala Wallet "
+                .fg(theme.background)
+                .bg(theme.accent)
+                .bold(),
+            " ".into(),
+            self.wallet_label(p, entry).fg(theme.muted),
+        ]);
+        let header_width = header.width();
+        f.render_widget(header, head);
         match self.screen {
             Screen::Home if p.accounts().is_empty() => {
                 let [_, title, tag, action, detail, _] = Layout::vertical([
@@ -1357,6 +1414,11 @@ impl App {
                 } else {
                     format!(" {} · {} ", n.name, n.account_type())
                 };
+                let inset = if body.width >= 88 {
+                    2
+                } else {
+                    u16::from(token.is_none() || body.width >= 48)
+                };
                 let block = Block::bordered()
                     .bg(theme.panel)
                     .border_style(theme.accent)
@@ -1365,9 +1427,7 @@ impl App {
                         Line::from(format!(" Balance {balance_age} · Price {price_age} "))
                             .fg(theme.text),
                     )
-                    .padding(Padding::horizontal(u16::from(
-                        token.is_none() || body.width >= 48,
-                    )));
+                    .padding(Padding::horizontal(inset));
                 let width = usize::from(block.inner(body).width);
                 let mut scope = if n.slug == "xmr" {
                     match a.monero_status() {
@@ -1467,19 +1527,28 @@ impl App {
                     theme,
                 ));
                 let info_height = details.len() as u16 + 2;
-                let pad = u16::from(body.height >= content_height + info_height + 9);
+                // Allow for wrapped addresses and provider lines before spending space on padding.
+                let available = body.height.saturating_sub(content_height + info_height);
+                let pad = u16::from(available >= 9);
+                let gap = u16::from(area.height >= 24 && available >= 9);
+                let detail_pad = u16::from(available >= 13);
                 let panel = portfolio_panel(theme, pad);
-                let [title, rows, info] = Layout::vertical([
+                let block = block.padding(Padding::new(inset, inset, detail_pad, detail_pad));
+                let [title, _, rows, _, info] = Layout::vertical([
                     Length(content_height + 2 * pad),
+                    Length(gap),
                     Min(2),
-                    Length(info_height),
+                    Length(gap),
+                    Length(info_height + 2 * detail_pad),
                 ])
                 .areas(body);
-                f.render_widget(
-                    Line::from(format!("Account {}/{}", pos + 1, members.len()).fg(theme.muted))
-                        .right_aligned(),
-                    head,
-                );
+                let count = format!("{}/{}", pos + 1, members.len());
+                let full = format!("Account {count}");
+                let room = usize::from(head.width).saturating_sub(header_width + 1);
+                let counter = if full.len() <= room { full } else { count };
+                if counter.len() <= room {
+                    f.render_widget(Line::from(counter.fg(theme.muted)).right_aligned(), head);
+                }
                 f.render_widget(
                     Paragraph::new(summary)
                         .block(panel)
@@ -1546,60 +1615,52 @@ impl App {
                 f.render_widget(Paragraph::new(lines), choices);
                 theme_preview(f, sample, theme);
             }
-            Screen::Wallets | Screen::Groups => {
-                let groups = self.screen == Screen::Groups;
+            Screen::Wallets => {
                 let [title, rows] = Layout::vertical([Length(2), Min(1)]).areas(body);
-                let (heading, items) = if groups {
-                    (
-                        "Groups".to_string(),
-                        p.groups()
-                            .into_iter()
-                            .map(|(g, i)| {
-                                if i.is_none() {
-                                    format!("{g}  ·  Empty")
+                f.render_widget(Line::from("Wallet Management").bold(), title);
+                let width = usize::from(rows.width.saturating_sub(3));
+                let items = tree
+                    .into_iter()
+                    .map(|row| match row {
+                        Entry::NewGroup => Line::from("+ New group").fg(theme.accent).bold(),
+                        Entry::NewWallet(_) => Line::from("  └─ + New wallet").fg(theme.accent),
+                        Entry::Group(g, count) => {
+                            let arrow = if self.collapsed.contains(g) {
+                                "▸"
+                            } else {
+                                "▾"
+                            };
+                            let label = format!("{arrow} {g}");
+                            let gap = width
+                                .saturating_sub(label.chars().count() + count.to_string().len());
+                            Line::from(format!("{label}{:gap$}{count}", ""))
+                                .bold()
+                                .bg(theme.group_row)
+                        }
+                        Entry::Wallet(g, w, account) => {
+                            let kind = if p.is_seed_wallet((g, w)) {
+                                "Seed phrase"
+                            } else if account.is_none() {
+                                "Empty"
+                            } else {
+                                "Watch only"
+                            };
+                            let active = account.is_some() && self.location(p) == (g, w);
+                            let gap = width.saturating_sub(5 + 19 + 7);
+                            Line::from(vec![
+                                "  ├─ ".fg(theme.muted),
+                                format!("{w:<19}").into(),
+                                format!("{kind:<gap$}").fg(theme.muted),
+                                if active {
+                                    " Active".fg(theme.accent).bold()
                                 } else {
-                                    g.to_owned()
-                                }
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                } else {
-                    (
-                        self.wallet_scope.as_ref().map_or_else(
-                            || "Wallets · Group  /  Wallet".to_string(),
-                            |g| format!("Wallets · {g}"),
-                        ),
-                        self.wallet_entries(p)
-                            .into_iter()
-                            .map(|w| {
-                                let name = if self.wallet_scope.is_some() {
-                                    w.name.to_string()
-                                } else {
-                                    format!("{}  /  {}", w.group, w.name)
-                                };
-                                if w.account.is_none() {
-                                    format!("{name} · Empty")
-                                } else {
-                                    name
-                                }
-                            })
-                            .collect(),
-                    )
-                };
-                f.render_widget(Line::from(heading).bold(), title);
-                if items.is_empty() {
-                    f.render_widget(
-                        Line::from(if groups {
-                            "No groups yet. Press a to add one."
-                        } else {
-                            "No wallets yet. Press a to add one."
-                        })
-                        .fg(theme.muted),
-                        rows,
-                    );
-                } else {
-                    list(f, rows, items, self.cursor, theme);
-                }
+                                    "".into()
+                                },
+                            ])
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                list(f, rows, items, self.cursor, theme);
             }
             Screen::DeleteWallet => {
                 f.render_widget(
@@ -1648,7 +1709,13 @@ impl App {
                 let (title, context) = if editing {
                     (
                         "Edit group",
-                        format!("Current group · {}", p.groups()[self.cursor].0),
+                        format!(
+                            "Current group · {}",
+                            match entry {
+                                Some(Entry::Group(name, _)) => name,
+                                _ => "",
+                            }
+                        ),
                     )
                 } else {
                     ("Add group", "Create an empty group on this device.".into())
@@ -1865,14 +1932,14 @@ impl App {
                         Line::from(format!("{}  /  {}", self.group, self.source_name())).bold(),
                         Line::raw(""),
                         Line::raw("Wallet source"),
-                        option(0, "Watch Only"),
-                        option(1, "Seed Phrase · BIP39"),
+                        option(0, WATCH_WALLET),
+                        option(1, SEED_WALLET),
                         option(2, "Empty watch wallet"),
-                        Line::from("   Private Key     Unavailable").fg(theme.muted),
+                        Line::from("   Private Key Wallet · Unavailable").fg(theme.muted),
                         Line::raw(""),
                         Line::raw(match self.cursor {
                             0 => "Import one public address.",
-                            1 => "Encrypted vault · offline proofs only.",
+                            1 => "BIP39 · Test phrases only. Offline proofs only.",
                             _ => "Save now. Open the wallet to add an address.",
                         }),
                     ])

@@ -732,6 +732,50 @@ impl Profile {
         Ok(next)
     }
 
+    /// Move one step in group order and return the wallet's resulting group.
+    pub fn step_wallet(&mut self, group: &str, name: &str, down: bool) -> Result<String> {
+        let entries = self.wallets();
+        let mut siblings = entries.iter().filter(|w| w.group == group);
+        let index = siblings
+            .position(|w| w.name == name)
+            .ok_or("Unknown wallet")?;
+        let within_group = if down {
+            siblings.next().is_some()
+        } else {
+            index > 0
+        };
+        if within_group {
+            self.move_wallet(Some(group), index, down)?;
+            return Ok(group.into());
+        }
+        let groups = self.groups();
+        let current = groups
+            .iter()
+            .position(|g| g.0 == group)
+            .ok_or("Unknown group")?;
+        let Some(next) = Self::neighbor(current, groups.len(), down) else {
+            return Ok(group.into());
+        };
+        let dest = groups[next].0.to_owned();
+        if entries.iter().any(|w| w.group == dest && w.name == name) {
+            return Err("Wallet already exists in this group.");
+        }
+
+        let mut order: Vec<WalletId> = entries
+            .iter()
+            .filter(|w| (w.group, w.name) != (group, name))
+            .map(|w| (w.group.into(), w.name.into()))
+            .collect();
+        let slot = if down {
+            order.iter().position(|w| w.0 == dest)
+        } else {
+            order.iter().rposition(|w| w.0 == dest).map(|i| i + 1)
+        };
+        order.insert(slot.unwrap_or(order.len()), (dest.clone(), name.into()));
+        self.relabel_wallet((group, name), (&dest, name), Some(order))?;
+        Ok(dest)
+    }
+
     fn neighbor(cursor: usize, len: usize, down: bool) -> Option<usize> {
         let next = if down {
             cursor.checked_add(1)?
@@ -869,37 +913,56 @@ impl Profile {
         if entries.iter().any(|w| w.group == group && w.name == new) {
             return Err("Wallet already exists in this group.");
         }
+        self.relabel_wallet((group, old), (group, new), None)
+    }
+
+    // Both keys are validated by the caller. Keep account indices and vault IDs stable.
+    fn relabel_wallet(
+        &mut self,
+        old: (&str, &str),
+        new: (&str, &str),
+        order: Option<Vec<WalletId>>,
+    ) -> Result<()> {
+        let mut groups = self.data.groups.clone();
         let mut wallets = self.data.wallets.clone();
-        wallets.remove(&(group.into(), old.into()));
-        wallets.insert((group.into(), new.into()));
-        for a in &mut self.data.accounts {
-            if a.location() == (group, old) {
-                a.wallet = new.into()
-            }
-        }
+        wallets.remove(&(old.0.into(), old.1.into()));
+        wallets.insert((new.0.into(), new.1.into()));
         let menu = self.data.menu.clone();
+        let version = self.data.version;
         for (g, w) in self.data.menu.labels() {
-            if g == group && w == old {
-                *w = new.into();
+            if (g.as_str(), w.as_str()) == old {
+                *g = new.0.into();
+                *w = new.1.into();
             }
         }
-        let prior = self.data.seeds.clone();
-        for s in &mut self.data.seeds {
-            if s.location() == (group, old) {
-                s.wallet = new.into()
-            }
+        if let Some(order) = order {
+            groups.insert(old.0.into());
+            self.data.menu.order = order;
+            self.data.version = version.max(10);
         }
-        if let Err(e) = self.save_labels(self.data.groups.clone(), wallets) {
+        self.relabel_records(old, new);
+        if let Err(e) = self.save_labels(groups, wallets) {
             self.data.menu = menu;
-            self.data.seeds = prior;
-            for a in &mut self.data.accounts {
-                if a.location() == (group, new) {
-                    a.wallet = old.into()
-                }
-            }
+            self.data.version = version;
+            self.relabel_records(new, old);
             return Err(e);
         }
         Ok(())
+    }
+
+    fn relabel_records(&mut self, old: (&str, &str), new: (&str, &str)) {
+        for a in &mut self.data.accounts {
+            if a.location() == old {
+                a.group = new.0.into();
+                a.wallet = new.1.into();
+            }
+        }
+        for s in &mut self.data.seeds {
+            if s.location() == old {
+                s.group = new.0.into();
+                s.wallet = new.1.into();
+            }
+        }
     }
 
     pub fn add_group(&mut self, name: &str) -> Result<()> {
@@ -1399,6 +1462,41 @@ mod tests {
             p.accounts()[p.startup_account()].location(),
             (MAIN, "First")
         );
+    }
+
+    #[test]
+    fn cross_group_move_is_atomic_and_preserves_seed_and_active_wallet() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("watch.json"),br#"{"version":6,"seeds":[{"group":"A","wallet":"Seed","salt":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],"accounts":[{"group":"B","wallet":"Other","network":"near","address":"other.near"},{"group":"A","wallet":"Seed","network":"near","address":"first.near"},{"group":"A","wallet":"Seed","network":"near","address":"second.near"}]}"#).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let path = p.path.clone();
+        p.path = dir.path().join("missing/watch.json");
+        assert_eq!(p.step_wallet("A", "Seed", true), Err(SAVE));
+        assert_eq!(p.data.version, 6);
+        assert!(p.data.menu.empty() && p.data.groups.is_empty());
+        assert!(p.is_seed_wallet(("A", "Seed")));
+        assert_eq!(p.accounts()[2].location(), ("A", "Seed"));
+        p.path = path;
+        p.remember_wallet(1).unwrap();
+        p.step_wallet("A", "Seed", true).unwrap();
+        drop(p);
+        let mut p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.groups(), [("A", None), ("B", Some(0))]);
+        assert_eq!(p.wallets()[0].name, "Seed");
+        assert_eq!(p.startup_account(), 1);
+        assert!(p.is_seed_wallet(("B", "Seed")));
+        assert_eq!(p.accounts()[2].location(), ("B", "Seed"));
+        p.add_wallet("A", "First").unwrap();
+        p.step_wallet("B", "Seed", false).unwrap();
+        let rows = p.wallets();
+        assert_eq!(
+            rows.iter()
+                .filter(|w| w.group == "A")
+                .map(|w| w.name)
+                .collect::<Vec<_>>(),
+            ["First", "Seed"]
+        );
+        assert!(p.is_seed_wallet(("A", "Seed")));
     }
 
     #[test]

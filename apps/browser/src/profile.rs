@@ -85,6 +85,15 @@ impl Menu {
     }
 }
 
+fn move_entry<T>(entries: &mut Vec<T>, from: usize, to: usize) -> Result<()> {
+    if to >= entries.len() {
+        return Err("Already last.");
+    }
+    let entry = entries.remove(from);
+    entries.insert(to, entry);
+    Ok(())
+}
+
 pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
     let mut m: Menu = if v["menu"].is_null() {
         let mut m = Menu::default();
@@ -136,45 +145,56 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
             m.group = g.into();
             m.wallet = w.into();
         }
-        "rename" | "delete" | "up" | "down" => {
+        "rename" | "delete" | "up" | "down" | "move" => {
+            let group = v["target"] == "group";
+            // Editing a row must not select it or refresh its accounts.
+            let (group_name, wallet_name) = match v.get("subject") {
+                Some(row) if group => (name(&row["group"])?, ""),
+                Some(row) => (name(&row["group"])?, name(&row["wallet"])?),
+                None => (m.group.as_str(), m.wallet.as_str()),
+            };
+            let active = group_name == m.group && (group || wallet_name == m.wallet);
             let i = m
                 .groups
                 .iter()
-                .position(|g| g.name == m.group)
+                .position(|g| g.name == group_name)
                 .ok_or("Unknown group.")?;
-            let group = v["target"] == "group";
             let wallets = &mut m.groups[i].wallets;
             let j = if group {
                 i
             } else {
                 wallets
                     .iter()
-                    .position(|w| w == &m.wallet)
+                    .position(|w| w == wallet_name)
                     .ok_or("Unknown wallet.")?
             };
             match action {
                 "rename" => {
                     let new = name(&v["name"])?;
                     for seed in &mut m.seeds {
-                        if seed.group == m.group {
+                        if seed.group == group_name {
                             if group {
                                 seed.group = new.into();
-                            } else if seed.wallet == m.wallet {
+                            } else if seed.wallet == wallet_name {
                                 seed.wallet = new.into();
                             }
                         }
                     }
                     for a in &mut accounts {
-                        if a["group"] == m.group && (group || a["wallet"] == m.wallet) {
+                        if a["group"] == group_name && (group || a["wallet"] == wallet_name) {
                             a[if group { "group" } else { "wallet" }] = json!(new);
                         }
                     }
                     if group {
                         m.groups[i].name = new.into();
-                        m.group = new.into();
+                        if active {
+                            m.group = new.into();
+                        }
                     } else {
                         wallets[j] = new.into();
-                        m.wallet = new.into();
+                        if active {
+                            m.wallet = new.into();
+                        }
                     }
                 }
                 "delete" if group => {
@@ -182,25 +202,27 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
                         return Err("Remove all wallets first.");
                     }
                     m.groups.remove(i);
-                    m.group = m.groups.first().map(|g| g.name.clone()).unwrap_or_default();
-                    m.wallet = m
-                        .groups
-                        .first()
-                        .and_then(|g| g.wallets.first())
-                        .cloned()
-                        .unwrap_or_default();
+                    if active {
+                        m.group = m.groups.first().map(|g| g.name.clone()).unwrap_or_default();
+                        m.wallet = m
+                            .groups
+                            .first()
+                            .and_then(|g| g.wallets.first())
+                            .cloned()
+                            .unwrap_or_default();
+                    }
                 }
                 "delete" => {
                     if accounts
                         .iter()
-                        .any(|a| a["group"] == m.group && a["wallet"] == m.wallet)
+                        .any(|a| a["group"] == group_name && a["wallet"] == wallet_name)
                     {
                         return Err("Remove all accounts first.");
                     }
                     if let Some(k) = m
                         .seeds
                         .iter()
-                        .position(|s| s.group == m.group && s.wallet == m.wallet)
+                        .position(|s| s.group == group_name && s.wallet == wallet_name)
                     {
                         if v["removeSeed"] != m.seeds[k].id {
                             return Err("Unlock this seed wallet before deleting it.");
@@ -208,25 +230,55 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
                         m.seeds.remove(k);
                     }
                     wallets.remove(j);
-                    m.wallet = wallets.first().cloned().unwrap_or_default();
+                    if active {
+                        m.wallet = wallets.first().cloned().unwrap_or_default();
+                    }
                 }
                 _ => {
-                    let k = if action == "up" {
-                        j.checked_sub(1)
-                    } else {
-                        Some(j + 1)
-                    }
-                    .ok_or("Already first.")?;
+                    let k = match action {
+                        "up" => j.checked_sub(1).ok_or("Already first.")?,
+                        "down" => j + 1,
+                        _ => v["to"]
+                            .as_u64()
+                            .and_then(|n| usize::try_from(n).ok())
+                            .ok_or("Invalid position.")?,
+                    };
                     if group {
-                        if k >= m.groups.len() {
-                            return Err("Already last.");
+                        move_entry(&mut m.groups, j, k)?;
+                    } else if action == "move" && v.get("destination").is_some() {
+                        let destination = name(&v["destination"])?;
+                        let source = wallets.remove(j);
+                        let target = m
+                            .groups
+                            .iter_mut()
+                            .find(|g| g.name == destination)
+                            .ok_or("Unknown group.")?;
+                        if k > target.wallets.len() {
+                            return Err("Invalid position.");
                         }
-                        m.groups.swap(j, k);
+                        if target.wallets.contains(&source) {
+                            return Err(
+                                "That group already has a wallet with this name. Rename one first.",
+                            );
+                        }
+                        target.wallets.insert(k, source);
+                        for seed in &mut m.seeds {
+                            if seed.group == group_name && seed.wallet == wallet_name {
+                                seed.group = destination.into();
+                            }
+                        }
+                        for account in &mut accounts {
+                            if account["group"] == group_name && account["wallet"] == wallet_name {
+                                account["group"] = json!(destination);
+                            }
+                        }
+                        // Follow the active wallet, or fill the active group's first empty slot.
+                        if active || (m.group == destination && m.wallet.is_empty()) {
+                            m.wallet = wallet_name.into();
+                            m.group = destination.into();
+                        }
                     } else {
-                        if k >= wallets.len() {
-                            return Err("Already last.");
-                        }
-                        wallets.swap(j, k);
+                        move_entry(wallets, j, k)?;
                     }
                 }
             }

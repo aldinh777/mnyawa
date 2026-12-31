@@ -597,11 +597,15 @@ mod tests {
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
         app.key(Key::Char('w'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Watch Only Wallet"));
         assert!(!render(&app, &p, 50, 21).contains("Export seed phrase"));
         app.key(Key::Char('x'), &mut p);
         assert_eq!(app.screen, Screen::Wallets);
         assert!(app.message.contains("Watch-only"));
-        app.key(Key::Down, &mut p);
+        for _ in 0..3 {
+            app.key(Key::Down, &mut p);
+        }
+        assert!(render(&app, &p, 50, 21).contains("Seed Phrase Wallet"));
         assert!(render(&app, &p, 50, 21).contains("[x] Export seed phrase"));
         app.key(Key::Char('x'), &mut p);
         assert!(render(&app, &p, 50, 21).contains("Work / Seed"));
@@ -659,7 +663,7 @@ mod tests {
         app.key(Key::Esc, &mut p);
         assert!(app.recovery.phrase.is_none());
         assert_eq!(app.screen, Screen::Wallets);
-        assert_eq!(app.cursor, 1);
+        assert_eq!(app.cursor, 5);
         assert_eq!(app.account, 0);
         app.key(Key::Char('x'), &mut p);
         assert!(app.recovery.step == Export);

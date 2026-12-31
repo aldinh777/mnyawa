@@ -25,11 +25,12 @@ Run `just check` for formatting, lint, tests and local links. For documentation 
 
 Use an isolated profile and synthetic entries with external traffic blocked.
 
-1. Open **w**. Move a wallet with **Shift+↑** and **Shift+↓**. Check that the highlight follows it, stops at the list boundaries and preserves group membership. Repeat in a filtered menu.
+1. Open **w**. Move a wallet with **Shift+↑** and **Shift+↓**. Check that the highlight follows it across group boundaries in both directions, expands collapsed destinations and stops at the outer boundaries. Try an empty group and a duplicate name.
 2. Open a wallet with **Enter**. Highlight another wallet and cancel. Reopen the terminal and verify that it restores the opened wallet and the saved order.
-3. Open **g** and move a group. Confirm that the Wallets order stays unchanged. Rename the moved group and verify its position after a restart. Check that only empty groups and wallets can be deleted.
+3. In **w**, press **←** on a wallet to highlight its group. Collapse, expand and move the group. Confirm that its wallets follow in the same order. Rename the moved group and verify its position after a restart. Check that only empty groups and wallets can be deleted.
 4. Check single and grouped EVM and NEAR rows. Switch members with **←/→**, then restart. Check that each selection survives USD reordering. Deleting one NEAR address must preserve the others.
 5. Check [profile migrations](STORAGE.md#current-terminal-profile) through version 13 and failed writes. Verify that failed menu changes leave the saved order and active wallet intact.
+6. Resize the portfolio from 50×21 to 80×24 and 120×36. Check that the summary, holdings and account details gain separation as space allows. Confirm that the highlighted holding, provider lines and shortcuts remain visible.
 
 Passing offline fixtures does not establish endpoint availability or mainnet correctness.
 

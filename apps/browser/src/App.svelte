@@ -4,6 +4,7 @@
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
+  import WalletManagement from './WalletManagement.svelte';
   import Coin from './Coin.svelte';
   import NetworkPicker from './NetworkPicker.svelte';
   import WordmarkGradient from './WordmarkGradient.svelte';
@@ -17,6 +18,7 @@
   let { core, store, profile, loadVault, initialTheme = savedTheme(null) } = $props();
   let candidates = $state.raw([]);
   function imported(targets) {
+    managementTarget = null;
     candidates = targets;
     navigate('scan');
   }
@@ -48,8 +50,10 @@
   const current = $derived(updated ?? profile);
   const accounts = $derived(current?.accounts ?? []);
   const menu = $derived(current?.menu);
-  const group = $derived(menu?.group || 'Main');
-  const wallet = $derived(menu?.wallet ?? 'Watch Only');
+  // Setup and vault screens can target another row without switching the portfolio.
+  let managementTarget = $state(null);
+  const group = $derived(managementTarget?.group ?? (menu?.group || 'Main'));
+  const wallet = $derived(managementTarget?.wallet ?? menu?.wallet ?? 'Watch Only');
   const ready = $derived(Boolean(core && store && profile));
   let stage = $state(untrack(() => profile?.menu.groups.length ? 'list' : initial)),
     selected = $state.raw(null);
@@ -69,7 +73,7 @@
     filter = $state(''),
     detailIndex = $state(-1),
     copied = $state(null);
-  let managing = $state(false),
+  let subject = $state(null),
     searching = $state(false),
     searchInput = $state(),
     searchButton = $state(),
@@ -102,23 +106,36 @@
     found = $state.raw([]),
     incomplete = $state(false);
   const seed = $derived(menu?.seeds.find((s) => s.group === group && s.wallet === wallet));
-  function startSeed(action) {
+  function startSeed(action, row = null) {
     if (!loadVault || busy || !ready) return;
     notice = '';
     if (!globalThis.Worker) {
       notice = 'This browser cannot run the vault worker. Use watch-only access.';
       return;
     }
+    if (row) {
+      managementTarget = { ...row, active: row.group === menu.group && row.wallet === menu.wallet };
+    }
     seedAction = action;
     navigate('seed');
   }
   function cancelSeed() {
     if (seedAction === 'create' || seedAction === 'import') navigate('welcome');
-    else home();
+    else cancelSetup();
+  }
+  function cancelSetup() {
+    if (!managementTarget) return home();
+    managementTarget = null;
+    navigate('management');
   }
   function finishSeed(deleted = false) {
+    if (managementTarget && (deleted || seedAction === 'reveal')) {
+      const wasActive = managementTarget.active;
+      cancelSetup();
+      if (deleted && wasActive) refreshWallet();
+      return;
+    }
     home();
-    if (deleted) refreshWallet();
   }
   function previewSeed(slug, candidate) {
     selected = chain(slug);
@@ -285,10 +302,11 @@
   }
   async function changeStage(next, transition) {
     const animate = stage !== next && navigationMotion();
+    const moveFooter = animate && stage !== 'management' && next !== 'management';
     // Measure before cancelling so a quick return starts at the current position.
     const logo = animate && visibleLogo().getBoundingClientRect();
     const tools = animate && headerTools.getBoundingClientRect();
-    const bottom = animate && footer.getBoundingClientRect();
+    const bottom = moveFooter && footer.getBoundingClientRect();
     for (const animation of navigationAnimations) animation.cancel();
     navigationAnimations = [];
     stage = next;
@@ -299,7 +317,7 @@
     if (animate && (!transition || transition === pageTransition)) {
       moveNavigationPart(visibleLogo(), logo, 'left', transition && 'logo');
       moveNavigationPart(headerTools, tools, 'right', transition && 'tools');
-      moveNavigationPart(footer, bottom, 'center', transition && 'footer');
+      if (moveFooter) moveNavigationPart(footer, bottom, 'center', transition && 'footer');
     }
   }
   async function save(next, changes = {}, vaultChange) {
@@ -312,10 +330,12 @@
     busy = true;
     notice = renameError = '';
     try {
+      const active = changes.subject?.group === group &&
+        (changes.target === 'group' || changes.subject.wallet === wallet);
       await save(accounts, changes);
       dialog?.close();
-      home();
-      if (online && ['select', 'delete'].includes(changes.action))
+      if (stage !== 'management' || !groups.length) home();
+      if (online && (changes.action === 'select' || (changes.action === 'delete' && active)))
         await updateRows(walletRows.map((r) => r.i));
     } catch (e) {
       if (changes.action === 'select') {
@@ -324,6 +344,15 @@
       }
       if (dialog?.open) renameError = e.message;
       else notice = e.message;
+    } finally {
+      busy = false;
+    }
+  }
+  async function reorder(target, subject, to, destination) {
+    if (busy || !ready) return;
+    busy = true;
+    try {
+      await save(accounts, { target, subject, action: 'move', to, destination });
     } finally {
       busy = false;
     }
@@ -440,6 +469,11 @@
       next.click();
       return;
     }
+    if (stage === 'management' && event.key === 'Escape') {
+      event.preventDefault();
+      navigate('list');
+      return;
+    }
     if (!shortcuts || event.target.closest('select')) return;
     if (event.key === 't') {
       event.preventDefault();
@@ -470,6 +504,10 @@
         return;
     }
     event.preventDefault();
+  }
+  function newWalletIn(group) {
+    managementTarget = { group, wallet: '' };
+    startAdd(true);
   }
   function startAdd(create, watch = false) {
     if ((create || !wallet) && loadVault && !watch) return navigate('welcome');
@@ -504,10 +542,11 @@
       wallet: draftWallet.trim(),
     });
   }
-  async function editName(kind, mode = 'rename') {
+  async function editName(kind, mode = 'rename', row = { group, wallet }) {
+    subject = row;
     target = kind;
     action = mode;
-    newGroup = mode === 'group' ? '' : kind === 'group' ? group : wallet;
+    newGroup = mode === 'group' ? '' : row[kind];
     renameError = '';
     await tick();
     renameDialog.showModal();
@@ -515,14 +554,16 @@
   }
   function rename(event) {
     event.preventDefault();
-    manage({ action, target, name: newGroup.trim(), group: newGroup.trim() }, renameDialog);
+    const name = newGroup.trim();
+    manage(action === 'group' ? { action, group: name } : { action, target, name, subject }, renameDialog);
   }
   function home() {
+    managementTarget = null;
     candidates = [];
     path = '';
     selected = null;
     index = -1;
-    managing = searching = false;
+    searching = false;
     address = filter = '';
     if (!groups.length) {
       draftWallet = 'Watch Only';
@@ -749,8 +790,8 @@
   use:fieldFlames={!motionPaused}
   data-theme={theme.id}
   data-mode={theme.mode}
-  class:overview={stage === 'list'}
-  class:workspace={stage !== 'list' && stage !== 'welcome'}
+  class:overview={stage === 'list' || stage === 'management'}
+  class:workspace={!['list', 'management', 'welcome'].includes(stage)}
 >
   <div class="atmosphere" class:paused={motionPaused} aria-hidden="true">
     {#each Array(24) as _, i}
@@ -783,7 +824,9 @@
       <div class="wordmark" bind:this={headerLogo} role="img" aria-label="Mnyala Wallet">{@render wordmark()}</div>
       <div class="tools" bind:this={headerTools}>
         <span class="mode">
-          {#if stage === 'welcome'}
+          {#if stage === 'management'}
+            <Icon name="group" size={16} /> Groups and wallets
+          {:else if stage === 'welcome'}
             <Icon name="wallet" size={16} /> Wallet Setup
           {:else if stage === 'seed' && seedAction === 'create'}
             <Icon name="plus" size={16} /> Create Seed Phrase Wallet
@@ -869,7 +912,7 @@
           <h1 tabindex="-1" bind:this={heading}>
             {groups.length ? 'New wallet' : 'Welcome to Mnyala'}
           </h1>
-          {#if groups.length}<CloseButton disabled={busy} onclick={home} />{/if}
+          {#if groups.length}<CloseButton disabled={busy} onclick={cancelSetup} />{/if}
         </div>
         <div class="start-choices">
           <button
@@ -940,8 +983,17 @@
           accept={saveScanned}
           close={home}
         />
+      {:else if stage === 'management'}
+        <div class="management">
+          <div class="management-title">
+            <h1 tabindex="-1" bind:this={heading}>Wallet Management</h1>
+            <CloseButton label="Close wallet management" disabled={busy} onclick={() => navigate('list')} />
+          </div>
+          <WalletManagement {menu} {accounts} vaultAvailable={!!loadVault} {busy}
+            newWallet={newWalletIn} {editName} {startSeed} {reorder} />
+        </div>
       {:else if stage === 'list'}
-        <h1 class="portfolio-title" tabindex="-1" bind:this={heading}>Portfolio</h1>
+        <h1 class="sr-only" tabindex="-1" bind:this={heading}>Portfolio</h1>
         <div class="selectors">
           <Icon name="group" size={17} />
           <select
@@ -970,65 +1022,11 @@
             {#if !wallet}<option value="">No wallets</option>{/if}
             {#each walletsFor(group) as w}<option value={w}>{w}</option>{/each}
           </select>
-          <button class="icon more" aria-label="Manage groups and wallets"
-            title="Manage groups and wallets" aria-expanded={managing}
-            onclick={() => (managing = !managing)}>•••</button>
+          <button class="manage-link" title="Wallet Management" aria-label="Wallet Management"
+            disabled={busy} onclick={() => navigate('management')}>
+            <Icon name="group" size={18} /> Manage
+          </button>
         </div>
-        {#if managing}
-          <div class="manage">
-            <div class="controls">
-              <button
-                class="link"
-                aria-keyshortcuts={shortcuts ? 'n' : undefined}
-                title="New wallet (n)"
-                disabled={busy}
-                onclick={() => startAdd(true)}><Icon name="wallet" size={18} />New wallet</button
-              >
-              <button class="link" disabled={busy} onclick={() => editName('group', 'group')}
-                >New group</button
-              >
-            </div>
-            {#each ['group', 'wallet'] as kind}
-              {@const list = kind === 'group' ? groups : walletsFor(group)}
-              {@const current = kind === 'group' ? group : wallet}
-              {#if current}
-                <div class="controls">
-                  <b>{kind === 'group' ? 'Group' : 'Wallet'} · {current}</b>
-                  <button disabled={busy} onclick={() => editName(kind)}
-                    aria-keyshortcuts={shortcuts && kind === 'group' ? 'e' : undefined}>Rename {kind}</button>
-                  {#each ['up', 'down'] as move}
-                    <button
-                      disabled={busy ||
-                        list.indexOf(current) === (move === 'up' ? 0 : list.length - 1)}
-                      onclick={() => manage({ action: move, target: kind })}
-                      >Move {kind} {move}</button
-                    >
-                  {/each}
-                  <button
-                    disabled={busy ||
-                      (kind === 'group'
-                        ? walletsFor(group).length > 0
-                        : walletRows.length > 0 || (seed && !loadVault))}
-                    onclick={() =>
-                      kind === 'wallet' && seed ? startSeed('delete') : editName(kind, 'delete')}
-                    >Delete {kind}</button
-                  >
-                </div>
-              {/if}
-            {/each}
-            <small>Delete empty wallets or groups only.</small>
-            {#if seed}
-              {#if loadVault}
-                <div class="controls locked-wallet">
-                  <b>Seed wallet · Password required</b>
-                  <button disabled={busy} onclick={() => startSeed('reveal')}
-                    >Reveal recovery phrase</button
-                  >
-                </div>
-              {:else}<p>Seed access is unavailable in this watch-only build.</p>{/if}
-            {/if}
-          </div>
-        {/if}
         <div class="summary">
           <div class="row heading summary-top">
             <div class="row amount">
@@ -1191,7 +1189,7 @@
           {#if groups.length || loadVault}
             <CloseButton
               disabled={busy}
-              onclick={() => (creating && loadVault ? navigate('welcome') : home())}
+              onclick={() => (creating && loadVault ? navigate('welcome') : cancelSetup())}
             />
           {/if}
         </div>
@@ -1330,8 +1328,9 @@
     </div>
     <form onsubmit={rename}>
       {#if action === 'delete'}
-        <p>Remove {target === 'group' ? group : wallet} from this browser?</p>
+        <p>Remove {subject.group}{target === 'wallet' ? ' / ' + subject.wallet : ''} from this browser?</p>
       {:else}
+        {#if action === 'rename' && subject}<p>{subject.group}{target === 'wallet' ? ' / ' + subject.wallet : ''}</p>{/if}
         <label
           >New {target} name<input
             required

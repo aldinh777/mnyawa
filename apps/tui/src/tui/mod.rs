@@ -1,6 +1,8 @@
 mod clipboard;
 mod details;
 mod live;
+mod management;
+use management::Entry;
 mod recovery;
 use recovery::{Recovery, Step};
 use zeroize::Zeroizing;
@@ -29,7 +31,6 @@ enum Screen {
     Wallets,
     RenameWallet,
     DeleteWallet,
-    Groups,
     RenameGroup,
     AddGroup,
     DeleteGroup,
@@ -65,7 +66,7 @@ struct App {
     cursor: usize,
     group: String,
     wallet: String,
-    wallet_scope: Option<String>,
+    collapsed: std::collections::BTreeSet<String>,
     wallet_return: Option<usize>,
     creating: bool,
     network: usize,
@@ -106,30 +107,6 @@ impl App {
         }
     }
 
-    fn wallet_entries<'a>(&self, p: &'a Profile) -> Vec<mnyawa_wallet::watch::WalletEntry<'a>> {
-        p.wallets()
-            .into_iter()
-            .filter(|w| self.wallet_scope.as_deref().is_none_or(|g| g == w.group))
-            .collect()
-    }
-
-    fn show_wallets(&mut self, p: &Profile, cursor: usize) {
-        let scope = self.wallet_scope.take();
-        self.home();
-        self.wallet_scope = scope;
-        self.screen = Screen::Wallets;
-        self.cursor = cursor.min(self.wallet_entries(p).len().saturating_sub(1));
-    }
-
-    fn select_saved_wallet(&mut self, p: &Profile) {
-        let selected = self
-            .wallet_entries(p)
-            .iter()
-            .position(|w| w.group == self.group && w.name == self.wallet)
-            .unwrap_or(0);
-        self.show_wallets(p, selected);
-    }
-
     fn source_name(&self) -> &str {
         if !self.wallet.is_empty() {
             &self.wallet
@@ -152,15 +129,11 @@ impl App {
         (group, WATCH_ONLY)
     }
 
-    fn start_wallet(&mut self, p: &Profile) {
+    fn start_wallet(&mut self, group: &str) {
         self.wallet_return = (self.screen == Screen::Wallets).then_some(self.cursor);
         self.cursor = 0;
         self.creating = true;
-        self.group = self
-            .wallet_scope
-            .as_deref()
-            .unwrap_or_else(|| self.location(p).0)
-            .into();
+        self.group = group.into();
         self.screen = Screen::Wallet;
     }
 
@@ -275,21 +248,11 @@ impl App {
         }
     }
     fn key_event(&mut self, k: Key, modifiers: KeyModifiers, p: &mut Profile) -> Action {
-        if matches!(self.screen, Screen::Wallets | Screen::Groups)
+        if self.screen == Screen::Wallets
             && modifiers == KeyModifiers::SHIFT
             && matches!(k, Key::Up | Key::Down)
         {
-            self.message.clear();
-            let down = k == Key::Down;
-            let moved = if self.screen == Screen::Groups {
-                p.move_group(self.cursor, down)
-            } else {
-                p.move_wallet(self.wallet_scope.as_deref(), self.cursor, down)
-            };
-            match moved {
-                Ok(index) => self.cursor = index,
-                Err(e) => self.message = e.into(),
-            }
+            self.move_entry(p, k == Key::Down);
             return Action::Stay;
         }
         self.key(k, p)
@@ -322,11 +285,11 @@ impl App {
                 Screen::Home if self.monero.is_some() => self.pause_monero(p),
                 Screen::Home => return Action::Exit,
                 Screen::RemoveToken => self.screen = Screen::Home,
-                Screen::AddGroup | Screen::RenameGroup | Screen::DeleteGroup => {
-                    self.group.clear();
-                    self.screen = Screen::Groups;
-                }
-                Screen::RenameWallet | Screen::DeleteWallet => self.show_wallets(p, self.cursor),
+                Screen::AddGroup
+                | Screen::RenameGroup
+                | Screen::DeleteGroup
+                | Screen::RenameWallet
+                | Screen::DeleteWallet => self.show_wallets(p, self.cursor),
                 Screen::Wallet if self.wallet_return.is_some() => {
                     self.show_wallets(p, self.wallet_return.unwrap())
                 }
@@ -369,22 +332,13 @@ impl App {
                 Key::Enter if count > 0 => {
                     self.details = Some(details::Details::new(&p.accounts()[self.account]));
                 }
-                Key::Enter if count == 0 && p.wallets().is_empty() => self.start_wallet(p),
-                Key::Char('g') => {
-                    self.cursor = p
-                        .groups()
-                        .iter()
-                        .position(|(g, _)| *g == self.location(p).0)
-                        .unwrap_or(0);
-                    self.screen = Screen::Groups;
+                Key::Enter if count == 0 && p.wallets().is_empty() => {
+                    self.start_wallet(self.location(p).0)
                 }
                 Key::Char('w') | Key::Enter if count == 0 || k == Key::Char('w') => {
-                    let index = p
-                        .wallets()
-                        .iter()
-                        .position(|w| (w.group, w.name) == self.location(p))
-                        .unwrap_or(0);
-                    self.show_wallets(p, index);
+                    let (group, wallet) = self.location(p);
+                    self.show_wallets(p, 0);
+                    self.focus_wallet(p, group, wallet);
                 }
                 Key::Char('i' | '1') => {
                     let (group, wallet) = self.location(p);
@@ -462,57 +416,17 @@ impl App {
                 Key::Enter => return Action::SaveTheme,
                 _ => {}
             },
-            Screen::Wallets => {
-                let entries = self.wallet_entries(p);
-                let selected = entries.get(self.cursor);
-                match (k, selected) {
-                    (Key::Up, _) => self.cursor = self.cursor.saturating_sub(1),
-                    (Key::Down, _) if self.cursor + 1 < entries.len() => self.cursor += 1,
-                    (Key::Char('a'), _) => self.start_wallet(p),
-                    (Key::Enter, Some(w)) => {
-                        if let Some(i) = w.account {
-                            return self.open_wallet(p, i);
-                        }
-                        self.wallet_return = Some(self.cursor);
-                        self.group = w.group.into();
-                        self.wallet = w.name.into();
-                        self.screen = Screen::Networks;
-                    }
-                    (Key::Char('x'), Some(w)) => {
-                        if p.is_seed_wallet((w.group, w.name)) {
-                            self.group = w.group.into();
-                            self.wallet = w.name.into();
-                            self.recovery = Recovery::default();
-                            self.recovery.step = Step::Export;
-                            self.screen = Screen::Recovery;
-                        } else {
-                            self.message = "Watch-only wallets have no seed phrase.".into();
-                        }
-                    }
-                    (Key::Char('e'), Some(w)) => {
-                        self.group = w.group.into();
-                        self.wallet = w.name.into();
-                        self.screen = Screen::RenameWallet;
-                    }
-                    (Key::Char('d') | Key::Delete, Some(w)) => {
-                        if w.account.is_some() {
-                            self.message = "Only empty wallets can be deleted.".into()
-                        } else {
-                            self.group = w.group.into();
-                            self.wallet = w.name.into();
-                            self.screen = Screen::DeleteWallet;
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            Screen::Wallets => return self.manage(k, p),
             Screen::RenameWallet => match k {
                 Key::Backspace => {
                     self.wallet.pop();
                 }
                 Key::Char(c) => self.input(&c.to_string()),
                 Key::Enter => {
-                    let old = self.wallet_entries(p)[self.cursor].name.to_owned();
+                    let Entry::Wallet(_, old, _) = self.tree(p)[self.cursor] else {
+                        return Action::Stay;
+                    };
+                    let old = old.to_owned();
                     match p.rename_wallet(&self.group, &old, &self.wallet) {
                         Ok(()) => self.select_saved_wallet(p),
                         Err(e) => self.message = e.into(),
@@ -528,55 +442,15 @@ impl App {
                 Key::Enter | Key::Char('n') => self.show_wallets(p, self.cursor),
                 _ => {}
             },
-            Screen::Groups => {
-                let groups = p.groups();
-                let selected = groups.get(self.cursor).copied();
-                match (k, selected) {
-                    (Key::Up, _) => self.cursor = self.cursor.saturating_sub(1),
-                    (Key::Down, _) if self.cursor + 1 < groups.len() => self.cursor += 1,
-                    (Key::Char('a'), _) => {
-                        self.group.clear();
-                        self.screen = Screen::AddGroup;
-                    }
-                    (Key::Char('e'), Some((name, _))) => {
-                        self.group = name.into();
-                        self.screen = Screen::RenameGroup;
-                    }
-                    (Key::Char('d') | Key::Delete, Some((name, None))) => {
-                        self.group = name.into();
-                        self.screen = Screen::DeleteGroup;
-                    }
-                    (Key::Char('d') | Key::Delete, Some(_)) => {
-                        self.message = "Only empty groups can be deleted.".into()
-                    }
-                    (Key::Enter, Some((name, first))) => {
-                        if let Some(index) = first.and_then(|i| p.wallets()[i].account) {
-                            if name == self.location(p).0 {
-                                self.home()
-                            } else {
-                                return self.open_wallet(p, index);
-                            }
-                        } else {
-                            self.wallet_scope = Some(name.into());
-                            self.show_wallets(p, 0);
-                        }
-                    }
-                    _ => {}
-                }
-            }
             Screen::DeleteGroup => match k {
                 Key::Char('y') => match p.delete_group(&self.group) {
                     Ok(()) => {
-                        self.cursor = self.cursor.min(p.groups().len().saturating_sub(1));
-                        self.group.clear();
-                        self.screen = Screen::Groups;
+                        self.collapsed.remove(&self.group);
+                        self.show_wallets(p, self.cursor);
                     }
                     Err(e) => self.message = e.into(),
                 },
-                Key::Char('n') | Key::Enter => {
-                    self.group.clear();
-                    self.screen = Screen::Groups;
-                }
+                Key::Char('n') | Key::Enter => self.show_wallets(p, self.cursor),
                 _ => {}
             },
             Screen::AddGroup | Screen::RenameGroup => match k {
@@ -584,26 +458,7 @@ impl App {
                     self.group.pop();
                 }
                 Key::Char(c) => self.input(&c.to_string()),
-                Key::Enter => {
-                    let result = if self.screen == Screen::AddGroup {
-                        p.add_group(&self.group)
-                    } else {
-                        let old = p.groups()[self.cursor].0.to_owned();
-                        p.rename_group(&old, &self.group)
-                    };
-                    match result {
-                        Ok(()) => {
-                            self.cursor = p
-                                .groups()
-                                .iter()
-                                .position(|(name, _)| *name == self.group)
-                                .unwrap_or(0);
-                            self.group.clear();
-                            self.screen = Screen::Groups;
-                        }
-                        Err(error) => self.message = error.into(),
-                    }
-                }
+                Key::Enter => self.save_group(p),
                 _ => {}
             },
             Screen::Wallet => match k {
@@ -630,7 +485,8 @@ impl App {
                         .iter()
                         .any(|w| w.group == self.group && w.name == name)
                     {
-                        self.message = "Wallet already exists. Open it from Wallets.".into();
+                        self.message =
+                            "Wallet already exists. Open it from Wallet Management.".into();
                     } else if self.cursor == 2 {
                         match p.add_wallet(&self.group, &name) {
                             Ok(()) => {
@@ -1267,10 +1123,10 @@ mod tests {
         let mut p = Profile::open(dir.path()).unwrap();
         let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
         p.import(near, "sample-fixture.near".into()).unwrap();
-        for width in [50, 80, 130] {
+        for (width, margin) in [(50, 2), (80, 2), (130, 4)] {
             let mut terminal = Terminal::new(TestBackend::new(width, 21)).unwrap();
             terminal.draw(|f| App::default().draw(f, &p)).unwrap();
-            let logo = &terminal.backend().buffer()[(3, 1)];
+            let logo = &terminal.backend().buffer()[(margin + 1, 1)];
             assert_eq!(logo.symbol(), "M");
             assert_eq!(logo.fg, Color::Rgb(0x16, 0x0e, 0x0b));
             assert_eq!(logo.bg, Color::Rgb(255, 120, 41));
@@ -1278,18 +1134,42 @@ mod tests {
             let key = buffer
                 .content
                 .windows(3)
-                .position(|cells| cells.iter().map(|c| c.symbol()).eq(["[", "g", "]"]))
+                .position(|cells| cells.iter().map(|c| c.symbol()).eq(["[", "w", "]"]))
                 .unwrap();
             for cell in &buffer.content[key..key + 3] {
                 assert_eq!(cell.fg, THEMES[0].highlight);
             }
             assert_eq!(buffer.content[key + 4].fg, THEMES[0].text);
-            let panel = buffer[(4, 2)].bg;
+            let panel = buffer[(margin + 2, 2)].bg;
             assert_ne!(panel, buffer[(0, 2)].bg);
-            assert_eq!(buffer[(4, 2)].symbol(), "M");
-            assert_eq!(buffer[(4, 3)].symbol(), "T");
-            assert_eq!(buffer[(4, 3)].bg, panel);
-            assert_eq!(buffer[(width - 3, 3)].bg, panel);
+            assert_eq!(buffer[(margin + 2, 2)].symbol(), "M");
+            assert_eq!(buffer[(margin + 2, 3)].symbol(), "T");
+            assert_eq!(buffer[(margin + 2, 3)].bg, panel);
+            assert_eq!(buffer[(width - margin - 1, 3)].bg, panel);
+        }
+    }
+
+    #[test]
+    fn portfolio_adds_space_around_sections_on_taller_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        p.import(near, "sample-fixture.near".into()).unwrap();
+        for (width, height) in [(80, 24), (120, 36)] {
+            let screen = render(&App::default(), &p, width, height);
+            let chars = screen.chars().collect::<Vec<_>>();
+            let rows = chars
+                .chunks(width as usize)
+                .map(|line| line.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            let row = |text: &str| rows.iter().position(|r| r.contains(text)).unwrap();
+            assert_eq!(row("Network"), row("Total Portfolio") + 3);
+            assert!(rows[row("Network") - 1].trim().is_empty());
+            let top = row("┌");
+            assert!(rows[top - 1].trim().is_empty());
+            assert_eq!(row("Address"), top + if height >= 30 { 3 } else { 2 });
+            assert!(rows.last().unwrap().trim().is_empty());
+            assert!(screen.contains("[w] Wallets") && screen.contains("sample-fixture.near"));
         }
     }
 
@@ -1298,6 +1178,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("watch.json"),br#"{"version":6,"seeds":[{"group":"Main","wallet":"Seed","salt":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],"accounts":[{"group":"Main","wallet":"Seed","network":"near","address":"fixture.near"}]}"#).unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
+        let home = render(&App::default(), &p, 50, 21);
+        assert!(home.contains("Seed Phrase Wallet") && home.contains("Account 1/1"));
         for (slug, names) in [
             ("ton", &["V4R1", "W5"][..]),
             ("strk", &["OpenZeppelin", "Argent", "Braavos"][..]),
@@ -1510,9 +1392,14 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(lines[0].trim().is_empty());
             assert!(lines[1].contains("Mnyala Wallet"));
-            assert!(lines.iter().any(|line| line.starts_with("  Network")
-                && line.contains("Price USD")
-                && line.ends_with("USD Balance  ")));
+            let margin = if width == 130 { "    " } else { "  " };
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.starts_with(&format!("{margin}Network"))
+                        && line.contains("Price USD")
+                        && line.ends_with(&format!("USD Balance{margin}")))
+            );
             assert!(!screen.contains("1.25") && !screen.contains("$2.50"));
         }
         app.account = 2;
@@ -1535,6 +1422,48 @@ mod tests {
     }
 
     #[test]
+    fn management_follows_active_wallet_into_collapsed_group_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let near = NETWORKS.iter().find(|n| n.slug == "near").unwrap();
+        p.import_into(near, "fixture.near".into(), "A", "Current")
+            .unwrap();
+        p.add_group("B").unwrap();
+        let mut app = App::default();
+        app.key(Key::Char('g'), &mut p);
+        assert_eq!(app.screen, Screen::Home);
+        app.key(Key::Char('w'), &mut p);
+        for key in [Key::Down, Key::Down, Key::Left, Key::Up, Key::Up] {
+            assert!(matches!(app.key(key, &mut p), Action::Stay));
+        }
+        assert!(app.collapsed.contains("B"));
+        for (key, group) in [(Key::Down, "B"), (Key::Up, "A")] {
+            assert!(matches!(
+                app.key_event(key, KeyModifiers::SHIFT, &mut p),
+                Action::Stay
+            ));
+            assert_eq!(app.location(&p), (group, "Current"));
+            assert_eq!(
+                app.tree(&p)[app.cursor],
+                Entry::Wallet(group, "Current", Some(0))
+            );
+            assert!(app.collapsed.is_empty());
+            for width in [50, 80, 120] {
+                let screen = render(&app, &p, width, 21);
+                assert!(screen.contains("Active") && screen.contains("Watch only"));
+            }
+        }
+        for i in 0..20 {
+            p.add_wallet("B", &format!("Item {i:02}")).unwrap();
+        }
+        for _ in 0..30 {
+            app.key(Key::Down, &mut p);
+        }
+        assert_eq!(app.tree(&p)[app.cursor], Entry::NewWallet("B"));
+        assert!(render(&app, &p, 50, 21).contains("Item 19"));
+    }
+
+    #[test]
     fn shift_arrows_move_groups_and_follow_the_highlight() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
@@ -1542,16 +1471,16 @@ mod tests {
             p.add_group(name).unwrap();
         }
         let mut app = App::default();
-        app.key(Key::Char('g'), &mut p);
+        app.key(Key::Char('w'), &mut p);
         assert!(render(&app, &p, 50, 21).contains("[Shift+↑↓] Move"));
         for key in [Key::Up, Key::Down, Key::Down, Key::Down, Key::Up] {
             assert!(matches!(
                 app.key_event(key, KeyModifiers::SHIFT, &mut p),
                 Action::Stay
             ));
-            assert_eq!(p.groups()[app.cursor].0, "A");
+            assert_eq!(app.tree(&p)[app.cursor], Entry::Group("A", 0));
         }
-        assert_eq!(app.cursor, 1);
+        assert_eq!(app.cursor, 3);
         drop(p);
         let p = Profile::open(dir.path()).unwrap();
         assert_eq!(p.groups(), [("B", None), ("A", None), ("C", None)]);
@@ -1570,20 +1499,26 @@ mod tests {
         let mut app = App::default();
         app.key(Key::Char('w'), &mut p);
         assert!(render(&app, &p, 50, 21).contains("[Shift+↑↓] Move"));
-        for key in [Key::Up, Key::Down, Key::Up] {
+        for key in [Key::Up, Key::Down, Key::Down] {
             assert!(matches!(
                 app.key_event(key, KeyModifiers::SHIFT, &mut p),
                 Action::Stay
             ));
-            assert_eq!(p.wallets()[app.cursor].name, "Same");
+            assert_eq!(
+                app.tree(&p)[app.cursor],
+                Entry::Wallet("Main", "Same", Some(0))
+            );
         }
-        app.key_event(Key::Down, KeyModifiers::empty(), &mut p);
-        app.key_event(Key::Down, KeyModifiers::empty(), &mut p);
-        assert_eq!(app.cursor, 2);
-        app.key_event(Key::Down, KeyModifiers::SHIFT, &mut p);
-        assert_eq!(app.cursor, 2);
-        app.key_event(Key::Up, KeyModifiers::SHIFT, &mut p);
-        assert_eq!(p.wallets()[1].group, "Travel");
+        assert!(app.message.contains("already exists"));
+        app.key(Key::Up, &mut p);
+        for key in [Key::Down, Key::Down] {
+            app.key_event(key, KeyModifiers::SHIFT, &mut p);
+        }
+        assert_eq!(
+            app.tree(&p)[app.cursor],
+            Entry::Wallet("Travel", "Spare", None)
+        );
+        app.key(Key::Down, &mut p);
         assert_eq!(app.account, 0);
         assert!(matches!(app.key(Key::Enter,&mut p),Action::FetchWallet(ids) if ids==[1]));
         app.key(Key::Char('w'), &mut p);
@@ -1597,10 +1532,11 @@ mod tests {
         };
         assert_eq!(app.location(&p), ("Travel", "Same"));
         assert_eq!(wallet_indices(&app, &p), [1]);
-        assert_eq!(p.wallets()[1].group, "Travel");
-        assert_eq!(p.wallets()[2].name, "Spare");
         app.key(Key::Char('w'), &mut p);
-        assert_eq!(app.cursor, 1);
+        assert_eq!(
+            app.tree(&p)[app.cursor],
+            Entry::Wallet("Travel", "Same", Some(1))
+        );
     }
 
     #[test]
@@ -1617,34 +1553,49 @@ mod tests {
         }
         let mut app = App::default();
         let home = render(&app, &p, 50, 21);
-        assert!(home.contains("[g] Groups") && !home.contains("[e]") && home.contains("[q] Quit"));
+        assert!(home.contains("Watch Only Wallet") && home.contains("Account 1/1"));
+        assert!(
+            home.contains("[w] Wallets")
+                && !home.contains("[g]")
+                && !home.contains("[e]")
+                && home.contains("[q] Quit")
+        );
         app.key(Key::Char('e'), &mut p);
         assert_eq!(app.screen, Screen::Home);
-        app.key(Key::Char('g'), &mut p);
+        app.key(Key::Char('w'), &mut p);
+        app.key(Key::Left, &mut p);
         let picker = render(&app, &p, 50, 21);
         assert_eq!(picker.matches("Main").count(), 1);
-        for shortcut in ["[a] Add", "[e] Edit", "[d] Delete"] {
+        for shortcut in ["[a] Add", "[e] Rename", "[d] Delete"] {
             assert!(picker.contains(shortcut));
         }
         app.key(Key::Char('d'), &mut p);
-        assert_eq!(app.screen, Screen::Groups);
+        assert_eq!(app.screen, Screen::Wallets);
         assert!(app.message.contains("Only empty"));
+        app.key(Key::Enter, &mut p);
+        assert!(!render(&app, &p, 50, 21).contains("Other"));
+        app.key(Key::Down, &mut p);
         app.key(Key::Down, &mut p);
         assert!(matches!(app.key(Key::Enter, &mut p), Action::FetchWallet(ids) if ids == [2]));
         assert_eq!(app.location(&p), ("Travel", "First"));
-        app.key(Key::Char('g'), &mut p);
+        app.key(Key::Char('w'), &mut p);
+        app.key(Key::Left, &mut p);
         app.key(Key::Char('e'), &mut p);
         app.input("s");
         app.key(Key::Esc, &mut p);
         assert_eq!(app.location(&p).0, "Travel");
-        assert_eq!(app.screen, Screen::Groups);
-        app.key(Key::Up, &mut p);
+        assert_eq!(app.screen, Screen::Wallets);
+        for _ in 0..4 {
+            app.key(Key::Up, &mut p);
+        }
         app.key(Key::Char('e'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Current group · Main"));
         assert!(render(&app, &p, 50, 21).contains("Main▏"));
         app.input("land");
         assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
         assert_eq!(app.location(&p).0, "Travel");
-        assert_eq!(app.screen, Screen::Groups);
+        assert_eq!(app.screen, Screen::Wallets);
+        app.key(Key::Down, &mut p);
         assert!(matches!(app.key(Key::Enter,&mut p),Action::FetchWallet(ids) if ids==[0]));
         assert_eq!(app.location(&p).0, "Mainland");
         drop(p);
@@ -1658,31 +1609,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
-        assert!(render(&app, &p, 50, 21).contains("[g] Groups"));
-        for k in [
-            Key::Char('g'),
-            Key::Enter,
-            Key::Char('e'),
-            Key::Char('d'),
-            Key::Char('a'),
-        ] {
-            assert!(matches!(app.key(k, &mut p), Action::Stay));
-        }
+        assert!(render(&app, &p, 50, 21).contains("[w] Wallets"));
+        app.key(Key::Char('w'), &mut p);
+        app.key(Key::Enter, &mut p);
         app.input("Work");
         app.key(Key::Enter, &mut p);
-        assert!(render(&app, &p, 50, 21).contains("Work  ·  Empty"));
+        assert!(render(&app, &p, 50, 21).contains("▾ Work"));
         app.key(Key::Char('e'), &mut p);
         app.input("s");
         app.key(Key::Enter, &mut p);
         app.key(Key::Enter, &mut p);
         assert_eq!(app.screen, Screen::Wallets);
-        assert!(render(&app, &p, 50, 21).contains("Wallets · Works"));
+        assert!(render(&app, &p, 50, 21).contains("▸ Works"));
         app.key(Key::Char('a'), &mut p);
         assert_eq!(app.screen, Screen::Wallet);
         assert_eq!(app.group, "Works");
         app.key(Key::Esc, &mut p);
-        app.key(Key::Esc, &mut p);
-        app.key(Key::Char('g'), &mut p);
         app.key(Key::Char('d'), &mut p);
         assert!(render(&app, &p, 50, 21).contains("Delete empty group?"));
         app.key(Key::Enter, &mut p);
@@ -1690,7 +1632,7 @@ mod tests {
         app.key(Key::Delete, &mut p);
         app.key(Key::Char('y'), &mut p);
         assert!(p.groups().is_empty());
-        assert!(render(&app, &p, 50, 21).contains("No groups yet"));
+        assert!(render(&app, &p, 50, 21).contains("+ New group"));
     }
 
     #[test]
@@ -1700,10 +1642,10 @@ mod tests {
         let mut app = App::default();
         app.key(Key::Char('w'), &mut p);
         let menu = render(&app, &p, 50, 21);
-        for label in ["[a] Add", "[e] Edit", "[d] Delete", "No wallets yet"] {
-            assert!(menu.contains(label));
-        }
-        for key in [Key::Enter, Key::Char('e'), Key::Char('d'), Key::Char('a')] {
+        assert!(menu.contains("Wallet Management") && menu.contains("+ New group"));
+        app.key(Key::Enter, &mut p);
+        app.input(MAIN);
+        for key in [Key::Enter, Key::Down, Key::Enter] {
             app.key(key, &mut p);
         }
         assert_eq!(app.screen, Screen::Wallet);
@@ -1712,7 +1654,7 @@ mod tests {
         for key in [Key::Enter, Key::Down, Key::Down, Key::Enter] {
             assert!(matches!(app.key(key, &mut p), Action::Stay));
         }
-        assert!(render(&app, &p, 50, 21).contains("Main  /  Spare · Empty"));
+        assert!(render(&app, &p, 50, 21).contains("Spare"));
         app.key(Key::Enter, &mut p);
         assert_eq!(app.screen, Screen::Networks);
         app.key(Key::Esc, &mut p);
@@ -1735,7 +1677,7 @@ mod tests {
         app.key(Key::Delete, &mut p);
         app.key(Key::Char('y'), &mut p);
         assert_eq!(p.wallets().len(), 1);
-        assert_eq!(app.cursor, 0);
+        app.key(Key::Up, &mut p);
         app.key(Key::Char('e'), &mut p);
         app.input("s");
         app.key(Key::Enter, &mut p);
@@ -1786,21 +1728,23 @@ mod tests {
         assert!(!render(&app, &p, 50, 21).contains("[n]"));
         p.import_into(near, "other-fixture.near".into(), "Savings", "First")
             .unwrap();
-        app.key(Key::Char('g'), &mut p);
-        app.key(Key::Down, &mut p);
-        app.key(Key::Enter, &mut p);
         app.key(Key::Char('w'), &mut p);
-        app.key(Key::Up, &mut p);
+        for _ in 0..3 {
+            app.key(Key::Down, &mut p);
+        }
         app.key(Key::Char('a'), &mut p);
         assert_eq!(app.screen, Screen::Wallet);
         assert!(render(&app, &p, 50, 21).contains("Group · Savings"));
         app.key(Key::Esc, &mut p);
         assert_eq!(app.screen, Screen::Wallets);
-        assert_eq!(app.cursor, 0);
+        assert_eq!(
+            app.tree(&p)[app.cursor],
+            Entry::Wallet("Savings", "First", Some(1))
+        );
         app.key(Key::Char('a'), &mut p);
         app.input("Travel");
         app.key(Key::Enter, &mut p);
-        assert!(render(&app, &p, 50, 21).contains("Seed Phrase · BIP39"));
+        assert!(render(&app, &p, 50, 21).contains("Seed Phrase Wallet"));
         app.key(Key::Enter, &mut p);
         app.input("near");
         app.key(Key::Enter, &mut p);
@@ -1817,9 +1761,12 @@ mod tests {
         app.key(Key::Esc, &mut p);
         app.key(Key::Char('w'), &mut p);
         let picker = render(&app, &p, 50, 21);
-        assert!(picker.contains("Main  /  Watch Only") && picker.contains("Savings  /  Travel"));
-        app.key(Key::Up, &mut p);
-        app.key(Key::Up, &mut p);
+        assert!(
+            picker.contains("Watch Only") && picker.contains("Travel") && picker.contains("Active")
+        );
+        for _ in 0..4 {
+            app.key(Key::Up, &mut p);
+        }
         assert!(matches!(app.key(Key::Enter, &mut p), Action::FetchWallet(ids) if ids == [0]));
         assert_eq!(app.account, 0);
         assert!(render(&app, &p, 50, 21).contains("Account 1/1"));

@@ -143,7 +143,7 @@ fn heading(
 
 pub(super) fn monero(f: &mut Frame, plan: MoneroPlan, theme: &Theme) {
     let width = usize::from((f.area().width - 4).min(64));
-    let heading = heading("Monero scan", "BIP39 · EXPERIMENTAL", width, theme);
+    let heading = heading("Monero scan", super::SEED_WALLET, width, theme);
     let (title, description, action) = match plan {
         MoneroPlan::Resume => (
             "Resume scan".into(),

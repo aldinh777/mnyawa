@@ -8,29 +8,41 @@ The browser reads IndexedDB and loads the core in parallel. An empty profile sho
 
 On screens wider than 700 px, the browser header shows **Wallet Setup** until you choose **Create Seed Phrase Wallet**, **Import Seed Phrase Wallet** or **Add Watch Only Wallet**. In the portfolio it shows **Seed Phrase Wallet** with a lock or **Watch Only Wallet** with an eye. Renaming a wallet does not change its type.
 
-The browser offers **Create a new wallet**, **Import recovery phrase** and **Watch a public address**. The interactive terminal offers **Create wallet**. The terminal uses the current group without prompting. With no active wallet it uses **Main** if present, otherwise the first group in the Groups menu. If there are no groups, saving the wallet creates **Main** in the same write. Cancelling creates neither. The browser shows the current group below **Wallet name** and uses **Main** on first setup. To change groups, return to the portfolio. For a watch-only wallet, choose **Create empty wallet** to save without an address. Give the wallet a name unique within that group. The default source is **Watch Only**. The interactive terminal also offers [Seed Phrase](#terminal-bip39-import).
+The browser offers **Create a new wallet**, **Import recovery phrase** and **Watch a public address**. The interactive terminal offers **Create wallet**. The terminal uses the current group without prompting. With no active wallet it uses **Main** if present, otherwise the first group in Wallet Management. If there are no groups, saving the wallet creates **Main** in the same write. Cancelling creates neither. The browser shows the current group below **Wallet name** and uses **Main** on first setup. To change groups, return to the portfolio. For a watch-only wallet, choose **Create empty wallet** to save without an address. Give the wallet a name unique within that group. The default source is **Watch Only**. The interactive terminal also offers [Seed Phrase](#terminal-bip39-import).
 
-Press **g** for Groups or **w** for Wallets, even before creating a wallet. Use **↑/↓** to highlight an entry. **Shift+↑** and **Shift+↓** swap it with the previous or next visible entry. The highlight follows the move. The two menus save their order independently. Moving a wallet preserves its group and leaves the active wallet unchanged.
+The terminal header shows **Seed Phrase Wallet** or **Watch Only Wallet** for the active portfolio. In Wallet Management it follows the highlighted wallet. Group rows have no wallet type. **Private Key Wallet** is unavailable.
+
+Press **w** for **Wallet Management**, even before creating a wallet. Groups start expanded with the active wallet highlighted. Move with **↑/↓**. Press **←** on a wallet to highlight its group. On a group, **←** collapses it and **→** expands it.
+
+**Shift+↑** and **Shift+↓** move the highlighted group or wallet and save immediately. Groups move with their wallets. Moving the last wallet down places it first in the next group. Moving the first wallet up places it last in the previous group. The destination expands and the highlight follows the wallet. A duplicate wallet name blocks the move. Empty groups remain available.
 
 | Press **Enter** on | What happens |
 | --- | --- |
-| A group with no wallets or whose first wallet is empty | Opens Wallets filtered to that group |
-| The active group when its first wallet has accounts | Returns to the current portfolio |
-| Another group whose first wallet has accounts | Opens that group’s first wallet in saved menu order and refreshes its holdings |
+| **+ New group** | Starts group creation |
+| A group | Expands or collapses its wallets |
+| **+ New wallet** | Creates a wallet in that group |
 | A populated wallet | Opens the wallet and refreshes its holdings if you switched wallets |
 | An empty wallet | Opens network selection to add its first account |
 
 The terminal reopens the last active wallet on launch. Highlighting an entry, reordering it or cancelling a selection leaves that preference unchanged. If the saved wallet is empty or no preference exists, startup uses the first stored account and its [saved selection](STORAGE.md#current-terminal-profile).
 
-In either menu, press **a** to add, **e** to rename or **d** or **Delete** to remove an empty entry. **Ctrl+U** clears a name. **Enter** saves the name and **Esc** cancels. Confirm deletion with **y** or cancel with **Enter**. Group names must be unique, and wallet names must be unique within their group. Renaming a group updates its wallets. Deleting an empty wallet preserves its group and any encrypted vault.
+Press **a** to add a wallet in the highlighted group or to create a group on **+ New group**. Press **e** to rename or **d** or **Delete** to remove an empty entry. **Ctrl+U** clears a name. **Enter** saves the name and **Esc** cancels. Confirm deletion with **y** or cancel with **Enter**. Group names must be unique, and wallet names must be unique within their group. Renaming a group updates its wallets. Deleting an empty wallet preserves its group and any encrypted vault.
 
-Creating a wallet uses the current group, even when the highlight rests on a wallet from another group. A filtered Wallets menu uses its displayed group. Choose **Empty watch wallet** to save a name without importing an address.
+Choose **Empty watch wallet** to save a name without importing an address.
 
 The portfolio sorts accounts by descending USD value before rounding. EVM and NEAR groups use the sum of available values. Entries within each group also sort by value. Unpriced entries come last.
 
 On the portfolio screen, **i** adds an account to the current wallet. Watch wallets ask for a public address. For a seed wallet, select a supported network and enter the local password. Check the first unsaved receiving address, path and providers. **Esc** discards the preview. **y** saves even a zero-balance address and requests readings. Quick import on an empty profile uses **Main / Watch Only**. Piped prompts list each network entry separately and import into that default wallet.
 
-In the browser, **Help** lets you turn off single-key shortcuts for this tab. **g** and **w** focus the group and wallet menus. Select a group, then choose a wallet in that group. Open **•••** for **Rename group** (**e**) and **New wallet** (**n**). Use **Add account** (**i**) beside Holdings. Open search to filter by network or symbol. Press **Esc** to clear and close search. Open a holding to view or copy its public address, check reading times or choose **Refresh account** for that network. The network icon beside wallet refresh opens **Refresh providers**. **Refresh wallet** or **r** updates all holdings, including hidden group members. Expand EVM or NEAR accounts and select a member to remember it. Open an implicit NEAR holding and choose **Check linked names** to share the public key with FastNEAR and review verified funded names. Only **Save all** adds them. **Delete account** in holding details lists all networks affected before deletion. Cancel with **Close**. Monero price lookup is separate under **Help**.
+In the browser, **Help** lets you turn off single-key shortcuts for this tab. **g** and **w** focus the group and wallet menus. Select a group, then choose a wallet in that group. Choose **Manage** for **Wallet Management**. Use the top-right **×** or **Esc** to return to the portfolio.
+
+- Expand or collapse a group by its name. The count shows how many wallets it contains. **Active** marks the current wallet.
+- Choose **New group** above the list to create a group or **New wallet** inside a group to use it for setup. On the portfolio, **n** starts setup in the current group and **e** renames that group.
+- Drag a dotted handle to preview the new order. Drop a wallet between rows in another group, on an empty group or on a collapsed group to append it there. Press **Esc** or release outside the list to cancel. Tap a handle for move buttons and **Move to group**. With the handle focused, **↑/↓** reorders within its list.
+- Wallet names must be unique within the destination group. Rename a conflicting wallet before moving. The active wallet follows a move. Moving the first wallet into the selected empty group makes it active. Moves and renames do not request balances.
+- Use the pencil to rename a row. The trash button requires an empty wallet or group and asks for confirmation. Removing an inactive entry leaves the current portfolio unchanged.
+
+Use **Add account** (**i**) beside Holdings. Open search to filter by network or symbol. Press **Esc** to clear and close search. Open a holding to view or copy its public address, check reading times or choose **Refresh account** for that network. The network icon beside wallet refresh opens **Refresh providers**. **Refresh wallet** or **r** updates all holdings, including hidden group members. Expand EVM or NEAR accounts and select a member to remember it. Open an implicit NEAR holding and choose **Check linked names** to share the public key with FastNEAR and review verified funded names. Only **Save all** adds them. **Delete account** in holding details lists all networks affected before deletion. Cancel with **Close**. Monero price lookup is separate under **Help**.
 
 Grouped EVM and NEAR rows have a distinct background from the summary and detail panels. A stronger tint marks the group heading. Single accounts keep the default background. The selection highlight takes precedence.
 
@@ -152,13 +164,13 @@ After **Encrypt and save**, compare the Bitcoin, Ethereum and Solana previews. E
 
 The first seed wallet sets the profile password. Later sensitive actions require fresh authorization. Wallets start empty in the active group or **Main**. **Add account** derives a public receiving address offline. As in **Watch a public address**, open **Choose network** and search by name or ticker. Press Enter to select the first match. Select a contract for TON or Starknet. Review the path, address and providers before **Save and fetch**. No automatic account discovery occurs.
 
-In **•••**, **Reveal recovery phrase** displays the words after a warning and password check. Close the view or press **Esc** to clear it. Sensitive screens close after 120 seconds of inactivity. Remove all holdings before deleting a seed wallet. Confirm the offline backup and enter the password to delete its local vault.
+In **Wallet Management**, the key button beside a seed wallet opens **Reveal recovery phrase**, which displays the words after a warning and password check. Close the view or press **Esc** to clear it. Sensitive screens close after 120 seconds of inactivity. Remove all holdings before deleting a seed wallet. Confirm the offline backup and enter the password to delete its local vault.
 
 ## Terminal seed export
 
 A highlighted password field shows where to type. Four dots indicate input regardless of length. **Ctrl+U** clears the field.
 
-In **Wallets** highlight a seed wallet and press **x**. Verify the group and wallet name before entering its vault password. This works even if the selected wallet has no remaining holdings. The active portfolio stays unchanged.
+In **Wallet Management** highlight a seed wallet and press **x**. Verify the group and wallet name before entering its vault password. This works even if the selected wallet has no remaining holdings. The active portfolio stays unchanged.
 
 The grid numbers words from left to right. Press **u** to unmask or mask them. Press **c** to mask the grid and review the clipboard warning. **y** copies all words in order without numbers. **n** cancels copying. Use **Esc** to return to the wallet list. Resizing, reported focus loss or 120 seconds after unlock locks the export. Reopening requires the password again.
 
@@ -168,7 +180,7 @@ Copy uses `wl-copy` with sensitive and single-paste options on Wayland, `xclip` 
 
 Use disposable test phrases only. Keep your own offline backup. Redirected input remains watch-only.
 
-1. Choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase · BIP39**. A blank name defaults to **BIP39** for this source.
+1. Choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase Wallet**. A blank name defaults to **BIP39** for this source.
 2. Enter 12, 15, 18, 21 or 24 English words. Only an empty BIP39 passphrase is supported. The numbered grid masks every word. Red cells marked **!** flag invalid English BIP39 words. A partial word stays unmarked while it can still become a valid word. **Space** advances to the next slot. **Backspace** erases a character or returns to the preceding word from an empty slot. Pasting splits words on whitespace. Avoid clipboard history. Press **Enter** after the final word to check the checksum locally.
 3. For the first seed wallet, create and repeat a global vault password of 12–128 printable ASCII characters. Once saved, all further seed imports across groups require this password once per import. Cancelling before the first save leaves the password unset. Use a long, unique password. **Ctrl+U** clears the active field. **Esc** cancels.
 4. Compare the Bitcoin native SegWit, Ethereum and Solana addresses with your source wallet. New imports use index 0 on every path. **Tab** opens the full list of [paths](CHAINS.md#terminal-bip39-paths), addresses and providers. Move with **↑/↓**, **Page Up/Down** or **Home/End**. **Tab** returns to the preview. Press **y** only if you accept 51 base checks including two TON and three Starknet contracts and [NEAR name discovery](CHAINS.md#terminal-bip39-paths). FastNEAR receives your public key and can link up to eight additional named accounts. Only verified full-access names with positive native balances can be saved. Providers may link addresses across networks. A backup may receive the same address after a failed primary request. Up to four background workers fetch balances across networks, one request at a time per network, and report progress as each check finishes. Cancelling stops queued checks and discards results. Active requests may finish.

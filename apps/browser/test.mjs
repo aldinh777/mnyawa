@@ -467,6 +467,82 @@ test('migrate, edit, reopen and delete only empty wallets and groups', () => {
   assert.throws(() => edit('select', { group: 'Main', wallet: 'Missing' }));
 });
 
+test('management edits the named row without switching the active wallet', () => {
+  const seedId = 'ab'.repeat(16);
+  let data = core('profile', { accounts: [
+    { ...item, group: 'Home', wallet: 'Main' },
+    { ...item, group: 'Travel', wallet: 'Main' },
+  ] });
+  const apply = (action, fields) => (data = core('profile', { ...data, action, ...fields }));
+  apply('create', { group: 'Travel', wallet: 'Extra' });
+  apply('create', { group: 'Travel', wallet: 'Seed', seedId });
+  apply('select', { group: 'Home', wallet: 'Main' });
+  const subject = { group: 'Travel', wallet: 'Seed' };
+  const edit = (action, target, fields) => apply(action, { target, subject, ...fields });
+  edit('move', 'wallet', { to: 0 });
+  edit('move', 'group', { to: 0 });
+  assert.deepEqual(data.menu.groups[0].wallets, ['Seed', 'Main', 'Extra']);
+  for (const to of [-1, 3, 1.5]) assert.throws(() => edit('move', 'wallet', { to }));
+  assert.throws(() => edit('move', 'group', { to: 0, subject: { group: 'Missing' } }));
+  assert.throws(() => edit('rename', 'wallet', { name: 'Main' }), /duplicate/);
+  assert.throws(() => edit('delete', 'wallet'), /Unlock/);
+  assert.throws(() => edit('delete', 'group'), /wallets/);
+  edit('rename', 'group', { name: 'Trips' });
+  subject.group = 'Trips';
+  edit('rename', 'wallet', { name: 'Vault' });
+  subject.wallet = 'Vault';
+  assert.deepEqual(data.menu.seeds, [{ ...subject, id: seedId }]);
+  edit('delete', 'wallet', { removeSeed: seedId });
+  assert.deepEqual(data.menu.seeds, []);
+  subject.wallet = 'Main';
+  assert.throws(() => edit('delete', 'wallet'), /accounts/);
+  edit('rename', 'wallet', { name: 'Away' });
+  assert.deepEqual(data.accounts.map(({ group, wallet }) => [group, wallet]),
+    [['Home', 'Main'], ['Trips', 'Away']]);
+  assert.equal(data.menu.group, 'Home');
+  assert.equal(data.menu.wallet, 'Main');
+  assert.deepEqual(core('profile', data), data);
+});
+
+test('moving wallets preserves cached accounts, vault links and the active selection', () => {
+  const id = 'cd'.repeat(16);
+  const group = 'Main', wallet = 'Savings';
+  const accounts = ['base', 'eth'].map((network) => ({
+    ...item, network, group, wallet, balance: { units: '123', time: now },
+  }));
+  accounts.push({ ...item, group: 'Travel', wallet: 'Other' });
+  let data = core('profile', {
+    accounts, menu: {
+      group, wallet, seeds: [{ group, wallet, id }],
+      groups: [
+        { name: group, wallets: [wallet] },
+        { name: 'Travel', wallets: ['Other'] },
+        { name: 'Work', wallets: [wallet] },
+      ],
+    },
+  });
+  const move = (source, destination, to) => core('profile', {
+    ...data, action: 'move', target: 'wallet', subject: { group: source, wallet }, destination, to,
+  });
+  assert.throws(() => move(group, 'Work', 0), /already has/);
+  assert.throws(() => move(group, 'Missing', 0), /Unknown group/);
+  assert.throws(() => move(group, 'Travel', 2), /Invalid position/);
+  data = move(group, 'Travel', 0);
+  assert.deepEqual(data.menu.groups[0].wallets, []);
+  assert.deepEqual(data.menu.groups[1].wallets, [wallet, 'Other']);
+  assert.deepEqual(data.menu.seeds, [{ group: 'Travel', wallet, id }]);
+  assert.deepEqual(data.accounts, accounts.map((a) => ({ ...a, group: 'Travel' })));
+  assert.equal(data.menu.group, 'Travel');
+  assert.equal(data.menu.wallet, wallet);
+  data = move('Work', group, 0);
+  assert.equal(data.menu.group, 'Travel');
+  assert.equal(data.menu.wallet, wallet);
+  data = core('profile', { ...data, action: 'select', group: 'Work', wallet: '' });
+  data = move(group, 'Work', 0);
+  assert.equal(data.menu.wallet, wallet);
+  assert.deepEqual(core('profile', JSON.parse(JSON.stringify(data))), data);
+});
+
 test('wallet summary, grouped sorting, selection and separate NEAR removal', () => {
   const entry = (network, address, n, decimals = 18) => ({
     network,

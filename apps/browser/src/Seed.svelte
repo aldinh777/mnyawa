@@ -178,7 +178,7 @@
       } else if (action === 'delete') {
         await save(
           accounts,
-          { action: 'delete', target: 'wallet', removeSeed: id },
+          { action: 'delete', target: 'wallet', subject: { group, wallet }, removeSeed: id },
           { remove: id },
         );
         close(true);
