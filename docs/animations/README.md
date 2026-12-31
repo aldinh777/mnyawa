@@ -53,11 +53,13 @@ The desktop welcome screen uses a 5.2-second loop. Hover over the wallet to see 
 
 | Effect        | How to see it                                                                                                      | Source term      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------- |
-| Header glide  | Open setup and return. The logo and controls glide for 460 ms. The artwork switches instantly.                                | `moveHeaderPart` |
+| Setup slide | Choose Create, Import or Watch. The artwork and welcome content slide left as setup enters from the right over 460 ms. Close reverses the slide. | `onboarding-slide` |
+| Header glide | The logo and controls glide without stretching or fading. The theme and mode buttons keep their spacing as the wallet label changes. | `navigation-glide` |
+| Footer glide | The shield, warning and buttons move together for 460 ms without stretching or fading. | `navigation-glide` |
 | Theme reveal  | Change the theme or switch light and dark mode. A circle expands from the control over 600 ms.                     | `theme-reveal`   |
 
 
-Browsers without view transitions apply theme and mode changes instantly.
+Browsers without view transitions use only the header and footer glide for navigation and apply theme and mode changes instantly.
 
 ## Loading
 

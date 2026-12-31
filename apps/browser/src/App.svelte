@@ -100,6 +100,10 @@
     seedAction = action;
     navigate('seed');
   }
+  function cancelSeed() {
+    if (seedAction === 'create' || seedAction === 'import') navigate('welcome');
+    else home();
+  }
   function finishSeed(deleted = false) {
     home();
     if (deleted) refreshWallet();
@@ -198,7 +202,8 @@
     };
   });
   let welcomeLogo = $state(), headerLogo = $state(), headerTools = $state();
-  let headerAnimations = [];
+  let navigationAnimations = [], pageTransition;
+  let footer = $state();
   const navigationDuration = 460;
   function navigationMotion() {
     return !motionPaused && !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -206,33 +211,83 @@
   function visibleLogo() {
     return welcomeLogo?.offsetWidth ? welcomeLogo : headerLogo;
   }
-  function moveHeaderPart(node, from, edge) {
+  function navigationOffset(node, from, edge) {
     const to = node.getBoundingClientRect();
-    const x = from[edge] - to[edge];
-    const y = from.top - to.top;
+    if (edge === 'center') {
+      return [
+        from.left - to.left + (from.width - to.width) / 2,
+        from.top - to.top + (from.height - to.height) / 2,
+      ];
+    }
+    return [from[edge] - to[edge], from.top - to.top];
+  }
+  function moveNavigationPart(node, from, edge, part) {
+    const [x, y] = navigationOffset(node, from, edge);
+    if (part) {
+      document.documentElement.style.setProperty(`--${part}-offset`, `${x}px ${y}px`);
+      return;
+    }
     if (!x && !y) return;
-    headerAnimations.push(
+    navigationAnimations.push(
       node.animate(
         [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
         { duration: navigationDuration, easing: 'cubic-bezier(0.37, 0, 0.63, 1)' },
       ),
     );
   }
-  async function navigate(next) {
+  function clearSlide() {
+    pageTransition = undefined;
+    document.documentElement.classList.remove('onboarding-slide');
+    for (const part of ['logo', 'tools', 'footer']) {
+      document.documentElement.style.removeProperty(`--${part}-offset`);
+    }
+  }
+  function slideAnimations() {
+    return document.getAnimations().filter((a) => a.effect?.pseudoElement?.startsWith('::view-transition-'));
+  }
+  function navigate(next) {
+    let elapsed;
+    if (pageTransition) {
+      elapsed = slideAnimations().find((a) => a.animationName === 'setup-slide')?.currentTime;
+      pageTransition.skipTransition();
+      clearSlide();
+    }
+    const opening = stage === 'welcome' && (next === 'seed' || next === 'add');
+    const returning = next === 'welcome' && (stage === 'seed' || stage === 'add');
+    if (!(opening || returning) || !navigationMotion() || !document.startViewTransition) {
+      return changeStage(next);
+    }
+    document.documentElement.classList.add('onboarding-slide');
+    const transition = document.startViewTransition(() => {
+      if (pageTransition === transition) return changeStage(next, transition);
+    });
+    pageTransition = transition;
+    // Reverse from the current position if Close interrupts the slide.
+    transition.ready.then(() => {
+      if (pageTransition !== transition || elapsed == null) return;
+      for (const animation of slideAnimations()) animation.currentTime = navigationDuration - elapsed;
+    }, () => {});
+    transition.finished.finally(() => {
+      if (pageTransition === transition) clearSlide();
+    });
+  }
+  async function changeStage(next, transition) {
     const animate = stage !== next && navigationMotion();
     // Measure before cancelling so a quick return starts at the current position.
     const logo = animate && visibleLogo().getBoundingClientRect();
     const tools = animate && headerTools.getBoundingClientRect();
-    for (const animation of headerAnimations) animation.cancel();
-    headerAnimations = [];
+    const bottom = animate && footer.getBoundingClientRect();
+    for (const animation of navigationAnimations) animation.cancel();
+    navigationAnimations = [];
     stage = next;
     notice = '';
     await tick();
     if (stage !== next) return;
     heading?.focus();
-    if (animate) {
-      moveHeaderPart(visibleLogo(), logo, 'left');
-      moveHeaderPart(headerTools, tools, 'right');
+    if (animate && (!transition || transition === pageTransition)) {
+      moveNavigationPart(visibleLogo(), logo, 'left', transition && 'logo');
+      moveNavigationPart(headerTools, tools, 'right', transition && 'tools');
+      moveNavigationPart(footer, bottom, 'center', transition && 'footer');
     }
   }
   async function save(next, changes = {}, vaultChange) {
@@ -729,15 +784,25 @@
       <div class="wordmark" bind:this={headerLogo} role="img" aria-label="Mnyala Wallet">{@render wordmark()}</div>
       <div class="tools" bind:this={headerTools}>
         <span class="mode">
-          {#if stage === 'seed'}
-            Local vault
+          {#if stage === 'welcome'}
+            <Icon name="wallet" size={16} /> Wallet Setup
+          {:else if stage === 'seed' && seedAction === 'create'}
+            <Icon name="plus" size={16} /> Create Seed Phrase Wallet
+          {:else if stage === 'seed' && seedAction === 'import'}
+            <Icon name="import" size={16} /> Import Seed Phrase Wallet
+          {:else if creating && (stage === 'add' || stage === 'review')}
+            <Icon name="eye-plus" size={16} /> Add Watch Only Wallet
+          {:else if seed}
+            {#if stage === 'list'}
+              <span role="img" aria-label="Locked" title="Locked"><Icon name="lock" size={16} /></span>
+            {:else}
+              <Icon name="wallet" size={16} />
+            {/if}
+            Seed Phrase Wallet
+          {:else if wallet}
+            <Icon name="eye" size={16} /> Watch Only Wallet
           {:else}
-            <Icon name="eye" size={17} />
-            {loadVault
-              ? seed && stage === 'list'
-                ? 'Seed wallet · Locked'
-                : 'Test build'
-              : 'Watch only'}
+            <Icon name="wallet" size={16} /> Wallet Setup
           {/if}
         </span>
         <div class="theme-picker" bind:this={themePicker}>
@@ -837,7 +902,7 @@
         {#await loadVault()}
           <div class="row heading">
             <p role="status">Loading local vault…</p>
-            <CloseButton onclick={home} />
+            <CloseButton onclick={cancelSeed} />
           </div>
         {:then source}
           <Seed
@@ -853,6 +918,7 @@
             {save}
             {imported}
             close={finishSeed}
+            {cancelSeed}
             preview={previewSeed}
             validate={(name) =>
               core('profile', { accounts, menu, action: 'create', group, wallet: name })}
@@ -860,7 +926,7 @@
         {:catch}
           <div class="row heading">
             <p role="alert">Could not load the vault. Check your connection and try again.</p>
-            <CloseButton onclick={home} />
+            <CloseButton onclick={cancelSeed} />
           </div>
         {/await}
       {:else if stage === 'scan'}
@@ -1306,7 +1372,7 @@
           Offline · Connect to add or refresh.
         </div>{/if}
     </section>
-    <footer>
+    <footer bind:this={footer}>
       <Icon name="shield" size={16} /> Clearing site data erases local wallets.
       <button disabled={busy} onclick={() => help.showModal()}>Help</button>
       <button

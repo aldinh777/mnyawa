@@ -427,7 +427,7 @@ test('all interface icons are bundled locally without the catalog artwork', () =
   assert.ok(!sprite.includes('Interface icons · 24 px'));
   const app = readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8');
   for (const [, name] of app.matchAll(/<Icon\s+name="([^"]+)"/g)) assert.ok(names.has(name), name);
-  for (const name of ['eye', 'hidden', 'check', 'palette']) assert.ok(names.has(name));
+  for (const name of ['eye', 'hidden', 'check', 'palette', 'import', 'eye-plus', 'lock', 'key']) assert.ok(names.has(name));
 });
 
 test('migrate, edit, reopen and delete only empty wallets and groups', () => {

@@ -54,7 +54,7 @@ The [terminal palettes](../apps/tui/src/tui/theme.rs) define the [catalog](theme
 
 After changing the palettes or logo templates, run `node scripts/brand-themes.mjs` from the project root with `rsvg-convert` installed. Run `node scripts/brand-themes.mjs --check` to verify the generated sources and PNG dimensions without rebuilding.
 
-The [interface icon sheet](svg/ui-icons.svg) doubles as an SVG sprite. Open it to browse all 24 names. The browser build exports the symbols to `symbols.svg` alongside the wordmarks. Use the same symbol for the same action across screens.
+The [interface icon sheet](svg/ui-icons.svg) doubles as an SVG sprite. Open it to browse all 28 names. The browser build exports the symbols to `symbols.svg` alongside the wordmarks. Use the same symbol for the same action across screens.
 
 - Draw on a 24 × 24 grid with a 1.8-unit stroke, rounded caps and rounded joins. Use `currentColor` so themes control contrast.
 - Use 16 px beside labels and 20 px in buttons. Give icon-only buttons an accessible name and hide decorative SVGs from screen readers.

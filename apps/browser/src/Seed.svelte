@@ -17,6 +17,7 @@
     store,
     save,
     close,
+    cancelSeed,
     imported,
     preview,
     validate,
@@ -67,7 +68,7 @@
     wipe();
     clearAnswers();
     pending = null;
-    close();
+    cancelSeed();
   }
   function handleKey(event) {
     if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {

@@ -6,6 +6,8 @@
 
 The browser reads IndexedDB and loads the core in parallel. An empty profile shows onboarding immediately after the read. Wallet actions become available after the core validates the profile. A saved wallet shows the wordmark while validation finishes, then opens the portfolio before balances refresh.
 
+On screens wider than 700 px, the browser header shows **Wallet Setup** until you choose **Create Seed Phrase Wallet**, **Import Seed Phrase Wallet** or **Add Watch Only Wallet**. In the portfolio it shows **Seed Phrase Wallet** with a lock or **Watch Only Wallet** with an eye. Renaming a wallet does not change its type.
+
 The browser offers **Create a new wallet**, **Import recovery phrase** and **Watch a public address**. The interactive terminal offers **Create wallet**. The terminal uses the current group without prompting. With no active wallet it uses **Main** if present, otherwise the first group in the Groups menu. If there are no groups, saving the wallet creates **Main** in the same write. Cancelling creates neither. The browser lets you enter a group name. Give the wallet a name unique within that group. The default source is **Watch Only**. The interactive terminal also offers [Seed Phrase](#terminal-bip39-import).
 
 Press **g** for Groups or **w** for Wallets, even before creating a wallet. Use **↑/↓** to highlight an entry. **Shift+↑** and **Shift+↓** swap it with the previous or next visible entry. The highlight follows the move. The two menus save their order independently. Moving a wallet preserves its group and leaves the active wallet unchanged.

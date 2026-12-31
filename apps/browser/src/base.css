@@ -297,6 +297,82 @@ button svg {
   ::view-transition-new(root) {
     animation: theme-reveal 0.6s cubic-bezier(0.33, 0, 0.2, 1) both;
   }
+  .onboarding-slide .art-panel {
+    view-transition-name: welcome-art;
+  }
+  .onboarding-slide #content {
+    view-transition-name: welcome-content;
+  }
+  .onboarding-slide .workspace #content {
+    view-transition-name: setup-content;
+  }
+  .onboarding-slide .wordmark {
+    view-transition-name: setup-logo;
+  }
+  .onboarding-slide header .tools {
+    view-transition-name: setup-tools;
+  }
+  .onboarding-slide footer {
+    view-transition-name: setup-footer;
+  }
+  .onboarding-slide::view-transition-new(root) {
+    animation: none;
+  }
+  .onboarding-slide::view-transition-group(*) {
+    animation-duration: 460ms;
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  .onboarding-slide::view-transition-group(setup-logo) {
+    --glide-offset: var(--logo-offset);
+  }
+  .onboarding-slide::view-transition-group(setup-tools) {
+    --glide-offset: var(--tools-offset);
+  }
+  .onboarding-slide::view-transition-group(setup-footer) {
+    --glide-offset: var(--footer-offset);
+  }
+  .onboarding-slide::view-transition-group(setup-logo),
+  .onboarding-slide::view-transition-group(setup-tools),
+  .onboarding-slide::view-transition-group(setup-footer) {
+    z-index: 1;
+    animation-name: navigation-glide;
+  }
+  .onboarding-slide::view-transition-old(setup-logo),
+  .onboarding-slide::view-transition-old(setup-tools),
+  .onboarding-slide::view-transition-old(setup-footer) {
+    display: none;
+  }
+  .onboarding-slide::view-transition-new(setup-logo),
+  .onboarding-slide::view-transition-new(setup-tools),
+  .onboarding-slide::view-transition-new(setup-footer) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  .onboarding-slide::view-transition-old(welcome-art),
+  .onboarding-slide::view-transition-old(welcome-content),
+  .onboarding-slide::view-transition-new(welcome-art),
+  .onboarding-slide::view-transition-new(welcome-content) {
+    animation-name: welcome-slide;
+  }
+  .onboarding-slide::view-transition-old(setup-content),
+  .onboarding-slide::view-transition-new(setup-content) {
+    animation-name: setup-slide;
+  }
+  .onboarding-slide::view-transition-new(welcome-art),
+  .onboarding-slide::view-transition-new(welcome-content),
+  .onboarding-slide::view-transition-old(setup-content) {
+    animation-direction: reverse;
+  }
+}
+@keyframes navigation-glide {
+  from { translate: var(--glide-offset); }
+  to { translate: 0 0; }
+}
+@keyframes welcome-slide {
+  to { transform: translateX(-100vw); }
+}
+@keyframes setup-slide {
+  from { transform: translateX(100vw); }
 }
 @keyframes theme-reveal {
   from {

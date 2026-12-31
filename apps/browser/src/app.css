@@ -412,7 +412,11 @@ header .wordmark {
   color: var(--sub);
   gap: 7px;
 }
+.mode [role="img"] {
+  display: flex;
+}
 .mode {
+  white-space: nowrap;
   font-weight: 550;
   margin-right: 10px;
   padding: 4px 16px 4px 0;
@@ -1390,6 +1394,15 @@ dialog form .primary {
 .workspace p + .primary {
   margin-top: 16px;
 }
+@media (700px < width <= 780px) {
+  .workspace header {
+    margin-inline: -14px;
+  }
+  .mode {
+    margin-right: 0;
+    padding-right: 8px;
+  }
+}
 @media (max-width: 620px) {
   .workspace section {
     border: 0;
@@ -1466,6 +1479,9 @@ dialog form .primary {
   line-height: 1.45;
 }
 @media (max-width: 700px) {
+  .workspace section {
+    background: transparent;
+  }
   .holdings .search {
     width: 100%;
   }

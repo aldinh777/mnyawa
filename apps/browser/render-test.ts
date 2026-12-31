@@ -68,11 +68,29 @@ console.log('Svelte onboarding markup and network picker passed');
 const setup = { ...empty, loadVault: async () => {} };
 const { body: welcome } = render(App, { props: setup });
 assert.ok(welcome.includes('Welcome to Mnyala'));
+function checkHeader(screen, icon, label) {
+  const header = screen.split('<header>')[1].split('</header>')[0];
+  assert.ok(header.includes(`href="#mnyala-${icon}"`), icon);
+  assert.ok(header.includes(label), label);
+}
+checkHeader(welcome, 'wallet', 'Wallet Setup');
+assert.doesNotMatch(welcome, /Test build/);
+assert.ok(welcome.includes('Test wallets only. Never use real recovery words or funds.'));
+checkHeader(body, 'eye-plus', 'Add Watch Only Wallet');
 assert.ok(!welcome.includes('core-loading'));
 assert.ok(!welcome.includes('Browser storage is unavailable'));
 const profile = core('profile', { accounts: [], action: 'create', group: 'Main', wallet: 'Saved' });
 const { body: returning } = render(App, { props: { ...setup, profile } });
 assert.ok(returning.includes('Total Portfolio'));
+checkHeader(returning, 'eye', 'Watch Only Wallet');
+const seeded = core('profile', {
+  ...profile, action: 'create', group: 'Main', wallet: 'Watch Only', seedId: 'ab'.repeat(16),
+});
+const locked = render(App, { props: { ...setup, profile: seeded } }).body;
+checkHeader(locked, 'lock', 'Seed Phrase Wallet');
+assert.ok(locked.includes('aria-label="Locked"'));
+const switched = core('profile', { ...seeded, action: 'select', group: 'Main', wallet: 'Saved' });
+checkHeader(render(App, { props: { ...setup, profile: switched } }).body, 'eye', 'Watch Only Wallet');
 assert.ok(!returning.includes('Welcome to Mnyala') && !returning.includes('art-panel'));
 const { body: blocked } = render(App, { props: { core, loadVault: async () => {} } });
 assert.ok(blocked.includes('Browser storage is unavailable'));
