@@ -201,31 +201,12 @@ dd {
   color: var(--sub);
   overflow-wrap: anywhere;
 }
-article {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr 1fr 1fr auto;
-  align-items: center;
-  gap: 15px;
-  padding: 22px 0;
-  border-bottom: 1px solid var(--rule);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-article b {
-  font-weight: 600;
-}
-article small {
-  margin-top: 3px;
-}
 @media (max-width: 860px) {
   aside {
     --art-inset: 10%;
   }
   main {
     padding-inline: 7%;
-  }
-  article {
-    font-size: 14px;
   }
 }
 @media (max-width: 700px) {
@@ -246,10 +227,6 @@ article small {
   h1 {
     font-size: 35px;
   }
-  article {
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-  }
   dialog {
     padding: 20px;
   }
@@ -260,9 +237,6 @@ article small {
 }
 dialog code {
   user-select: all;
-}
-article > div {
-  min-width: 0;
 }
 @media (max-width: 700px) {
   h1 {

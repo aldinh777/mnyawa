@@ -33,9 +33,9 @@ just browser
 
 Open [Mnyala on localhost](http://127.0.0.1:4173). Choose **Watch a public address** and enter a wallet name or keep **Watch Only**. The wallet uses the current group, or **Main** on first setup. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help** in the footer.
 
-Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a group, **New wallet** to create a wallet or **Add account** to watch another address or network. Under **Manage groups and wallets**, rename or reorder entries and delete empty ones. **Total Portfolio** and 24-hour change cover the selected wallet. Choose a network or address within grouped EVM and NEAR holdings. Open a holding to see its address and exact balance.
+Switch groups and wallets above the total. Open **•••** to create a wallet, rename or reorder entries and delete empty ones. Use **Add account** to add a network or address. The USD total and 24-hour change cover the selected wallet. Expand EVM or NEAR accounts to switch members. Open a holding for its address, exact balance, unit price, reading times and account actions.
 
-**Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. See **Refresh providers** for destinations. Press **r** to refresh the wallet or refresh one row. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
+**Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. Use the network icon beside refresh to see **Refresh providers**. Press **r** to refresh the wallet or select **Refresh account** in holding details. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
 See the [browser animation guide](docs/animations/README.md) for effect names, triggers and motion controls.
 
@@ -80,6 +80,7 @@ The terminal defaults to Mnyala in dark mode. Each palette below adapts brand co
 | Mnyala | Orange, mango and banana on dark chocolate | Burnt orange and banana gold on white |
 | [Monero](https://www.getmonero.org/press-kit/) | Orange on graphite | Rust on silver |
 | [Binance](https://www.designpieces.com/palette/binance-color-palette-hex-and-rgb/) | Gold on carbon | Bronze on ivory |
+| [OKX Wallet](https://web3.okx.com/wallet/x-layer) | Electric lime on black | Leaf green on white |
 | [Jupiter](https://www.webdesignhot.com/design.md/jupiter/) | Lime on slate | Olive on pale lime |
 | [Near](https://near.com/) | Mint on ink | Ink on mint |
 | [Hyperliquid](https://brandfetch.com/hyperliquid.xyz) | Seafoam on deep teal | Teal on sea glass |
@@ -87,7 +88,6 @@ The terminal defaults to Mnyala in dark mode. Each palette below adapts brand co
 | [Meteor Wallet](https://brandfetch.com/meteorwallet.app) | Periwinkle on indigo | Indigo on mist |
 | [Phantom](https://phantom.com/learn/blog/introducing-phantom-s-new-brand-identity) | Lavender on plum | Violet on lilac |
 | [Uniswap](https://brandfetch.com/uniswap.org) | Hot pink on graphite | Raspberry on blush |
-| [OKX](https://www.okx.com/en-us/help/preferences-faq) | White on black | Black on white |
 
 ### Terminal shortcuts
 

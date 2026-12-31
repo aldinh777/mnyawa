@@ -36,6 +36,17 @@
     <circle cx="426" cy="35" r="15" fill="#ff6478"><title>loss #ff6478</title></circle>
   </g>
   <g transform="translate(16 288)">
+    <rect width="458" height="70" rx="10" fill="#000000"/>
+    <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="okx-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#b9ff2b"/><stop offset=".56" stop-color="#cdff65"/><stop offset="1" stop-color="#ecffb2"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#000000"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#okx-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#okx-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
+    <text x="64" y="30" font-size="19" font-weight="700" fill="#ffffff">OKX Wallet</text>
+    <text x="64" y="51" font-size="14" fill="#babdb8">Electric lime on black</text>
+    <circle cx="266" cy="35" r="15" fill="#b9ff2b"><title>accent #b9ff2b</title></circle>
+    <circle cx="306" cy="35" r="15" fill="#cdff65"><title>highlight #cdff65</title></circle>
+    <circle cx="346" cy="35" r="15" fill="#ecffb2"><title>token #ecffb2</title></circle>
+    <circle cx="386" cy="35" r="15" fill="#00d675"><title>gain #00d675</title></circle>
+    <circle cx="426" cy="35" r="15" fill="#ff6075"><title>loss #ff6075</title></circle>
+  </g>
+  <g transform="translate(16 364)">
     <rect width="458" height="70" rx="10" fill="#090d10"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="jupiter-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#8eb84f"/><stop offset=".56" stop-color="#c7f284"/><stop offset="1" stop-color="#7adbf8"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#090d10"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#jupiter-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#jupiter-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#e2e8f0">Jupiter</text>
@@ -46,7 +57,7 @@
     <circle cx="386" cy="35" r="15" fill="#3ce3ab"><title>gain #3ce3ab</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff6297"><title>loss #ff6297</title></circle>
   </g>
-  <g transform="translate(16 364)">
+  <g transform="translate(16 440)">
     <rect width="458" height="70" rx="10" fill="#101820"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="near-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#00b577"/><stop offset=".56" stop-color="#00ec97"/><stop offset="1" stop-color="#84caff"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#101820"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#near-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#near-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#ffffff">Near</text>
@@ -57,7 +68,7 @@
     <circle cx="386" cy="35" r="15" fill="#31f49c"><title>gain #31f49c</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff8195"><title>loss #ff8195</title></circle>
   </g>
-  <g transform="translate(16 440)">
+  <g transform="translate(16 516)">
     <rect width="458" height="70" rx="10" fill="#04060c"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="hyperliquid-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#50d2c1"/><stop offset=".56" stop-color="#97fce4"/><stop offset="1" stop-color="#80caff"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#04060c"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#hyperliquid-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#hyperliquid-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#f5fefd">Hyperliquid</text>
@@ -68,7 +79,7 @@
     <circle cx="386" cy="35" r="15" fill="#3fd68b"><title>gain #3fd68b</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff5470"><title>loss #ff5470</title></circle>
   </g>
-  <g transform="translate(16 516)">
+  <g transform="translate(16 592)">
     <rect width="458" height="70" rx="10" fill="#101323"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="gem-wallet-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#799bff"/><stop offset=".56" stop-color="#aec1ff"/><stop offset="1" stop-color="#70dfef"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#101323"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#gem-wallet-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#gem-wallet-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#f5f7ff">Gem Wallet</text>
@@ -79,7 +90,7 @@
     <circle cx="386" cy="35" r="15" fill="#6ee9a9"><title>gain #6ee9a9</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff879e"><title>loss #ff879e</title></circle>
   </g>
-  <g transform="translate(16 592)">
+  <g transform="translate(16 668)">
     <rect width="458" height="70" rx="10" fill="#100d21"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="meteor-wallet-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#9985ff"/><stop offset=".56" stop-color="#b6aaff"/><stop offset="1" stop-color="#75e4ff"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#100d21"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#meteor-wallet-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#meteor-wallet-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#f9f8ff">Meteor Wallet</text>
@@ -90,7 +101,7 @@
     <circle cx="386" cy="35" r="15" fill="#63edbd"><title>gain #63edbd</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff91ae"><title>loss #ff91ae</title></circle>
   </g>
-  <g transform="translate(16 668)">
+  <g transform="translate(16 744)">
     <rect width="458" height="70" rx="10" fill="#16131f"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="phantom-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#ab9ff2"/><stop offset=".56" stop-color="#cabbff"/><stop offset="1" stop-color="#b4a3ff"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#16131f"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#phantom-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#phantom-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#f5f2ff">Phantom</text>
@@ -101,7 +112,7 @@
     <circle cx="386" cy="35" r="15" fill="#89efac"><title>gain #89efac</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff8f9e"><title>loss #ff8f9e</title></circle>
   </g>
-  <g transform="translate(16 744)">
+  <g transform="translate(16 820)">
     <rect width="458" height="70" rx="10" fill="#131215"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="uniswap-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#ff59a5"/><stop offset=".56" stop-color="#ff9cca"/><stop offset="1" stop-color="#ff8bbc"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#131215"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#uniswap-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#uniswap-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#fff9fc">Uniswap</text>
@@ -111,17 +122,6 @@
     <circle cx="346" cy="35" r="15" fill="#ff8bbc"><title>token #ff8bbc</title></circle>
     <circle cx="386" cy="35" r="15" fill="#5ce5ac"><title>gain #5ce5ac</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ff897d"><title>loss #ff897d</title></circle>
-  </g>
-  <g transform="translate(16 820)">
-    <rect width="458" height="70" rx="10" fill="#000000"/>
-    <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="okx-dark" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#a0a0a0"/><stop offset=".56" stop-color="#d0d0d0"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#000000"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#okx-dark)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#okx-dark)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
-    <text x="64" y="30" font-size="19" font-weight="700" fill="#ffffff">OKX</text>
-    <text x="64" y="51" font-size="14" fill="#c8c8ca">White on black</text>
-    <circle cx="266" cy="35" r="15" fill="#ffffff"><title>accent #ffffff</title></circle>
-    <circle cx="306" cy="35" r="15" fill="#ffffff"><title>highlight #ffffff</title></circle>
-    <circle cx="346" cy="35" r="15" fill="#ffffff"><title>token #ffffff</title></circle>
-    <circle cx="386" cy="35" r="15" fill="#00d675"><title>gain #00d675</title></circle>
-    <circle cx="426" cy="35" r="15" fill="#ff5266"><title>loss #ff5266</title></circle>
   </g>
   <text x="502" y="41" font-size="21" font-weight="700" fill="#ffb529">Light</text>
   <g transform="translate(486 60)">
@@ -158,6 +158,17 @@
     <circle cx="426" cy="35" r="15" fill="#aa1636"><title>loss #aa1636</title></circle>
   </g>
   <g transform="translate(486 288)">
+    <rect width="458" height="70" rx="10" fill="#ffffff"/>
+    <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="okx-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#426900"/><stop offset=".56" stop-color="#7eb416"/><stop offset="1" stop-color="#b8e956"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#ffffff"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#okx-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#okx-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
+    <text x="64" y="30" font-size="19" font-weight="700" fill="#10110e">OKX Wallet</text>
+    <text x="64" y="51" font-size="14" fill="#50544b">Leaf green on white</text>
+    <circle cx="266" cy="35" r="15" fill="#426900"><title>accent #426900</title></circle>
+    <circle cx="306" cy="35" r="15" fill="#243b00"><title>highlight #243b00</title></circle>
+    <circle cx="346" cy="35" r="15" fill="#314d00"><title>token #314d00</title></circle>
+    <circle cx="386" cy="35" r="15" fill="#006639"><title>gain #006639</title></circle>
+    <circle cx="426" cy="35" r="15" fill="#b81835"><title>loss #b81835</title></circle>
+  </g>
+  <g transform="translate(486 364)">
     <rect width="458" height="70" rx="10" fill="#fafdea"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="jupiter-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#396000"/><stop offset=".56" stop-color="#80a942"/><stop offset="1" stop-color="#b2dc70"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#fafdea"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#jupiter-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#jupiter-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#1d2b15">Jupiter</text>
@@ -168,7 +179,7 @@
     <circle cx="386" cy="35" r="15" fill="#006348"><title>gain #006348</title></circle>
     <circle cx="426" cy="35" r="15" fill="#a61548"><title>loss #a61548</title></circle>
   </g>
-  <g transform="translate(486 364)">
+  <g transform="translate(486 440)">
     <rect width="458" height="70" rx="10" fill="#fafffc"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="near-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#006347"/><stop offset=".56" stop-color="#00a86f"/><stop offset="1" stop-color="#00d78b"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#fafffc"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#near-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#near-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#101820">Near</text>
@@ -179,7 +190,7 @@
     <circle cx="386" cy="35" r="15" fill="#00592a"><title>gain #00592a</title></circle>
     <circle cx="426" cy="35" r="15" fill="#9e1b37"><title>loss #9e1b37</title></circle>
   </g>
-  <g transform="translate(486 440)">
+  <g transform="translate(486 516)">
     <rect width="458" height="70" rx="10" fill="#f5fefd"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="hyperliquid-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#005d59"/><stop offset=".56" stop-color="#28988d"/><stop offset="1" stop-color="#80e4cf"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#f5fefd"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#hyperliquid-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#hyperliquid-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#0f3933">Hyperliquid</text>
@@ -190,7 +201,7 @@
     <circle cx="386" cy="35" r="15" fill="#006b45"><title>gain #006b45</title></circle>
     <circle cx="426" cy="35" r="15" fill="#b02145"><title>loss #b02145</title></circle>
   </g>
-  <g transform="translate(486 516)">
+  <g transform="translate(486 592)">
     <rect width="458" height="70" rx="10" fill="#ffffff"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="gem-wallet-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#2d5be6"/><stop offset=".56" stop-color="#537bf3"/><stop offset="1" stop-color="#9bb2fb"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#ffffff"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#gem-wallet-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#gem-wallet-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#24262a">Gem Wallet</text>
@@ -201,7 +212,7 @@
     <circle cx="386" cy="35" r="15" fill="#006137"><title>gain #006137</title></circle>
     <circle cx="426" cy="35" r="15" fill="#a42138"><title>loss #a42138</title></circle>
   </g>
-  <g transform="translate(486 592)">
+  <g transform="translate(486 668)">
     <rect width="458" height="70" rx="10" fill="#faf9ff"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="meteor-wallet-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#411edf"/><stop offset=".56" stop-color="#6d52ef"/><stop offset="1" stop-color="#a495fa"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#faf9ff"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#meteor-wallet-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#meteor-wallet-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#19113b">Meteor Wallet</text>
@@ -212,7 +223,7 @@
     <circle cx="386" cy="35" r="15" fill="#006341"><title>gain #006341</title></circle>
     <circle cx="426" cy="35" r="15" fill="#aa1541"><title>loss #aa1541</title></circle>
   </g>
-  <g transform="translate(486 668)">
+  <g transform="translate(486 744)">
     <rect width="458" height="70" rx="10" fill="#f5f2ff"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="phantom-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#5337ac"/><stop offset=".56" stop-color="#7f6bcf"/><stop offset="1" stop-color="#b8a7f3"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#f5f2ff"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#phantom-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#phantom-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#291d44">Phantom</text>
@@ -223,7 +234,7 @@
     <circle cx="386" cy="35" r="15" fill="#066332"><title>gain #066332</title></circle>
     <circle cx="426" cy="35" r="15" fill="#a32344"><title>loss #a32344</title></circle>
   </g>
-  <g transform="translate(486 744)">
+  <g transform="translate(486 820)">
     <rect width="458" height="70" rx="10" fill="#fffafd"/>
     <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="uniswap-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#c60060"/><stop offset=".56" stop-color="#e32d83"/><stop offset="1" stop-color="#f685ba"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#fffafd"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#uniswap-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#uniswap-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
     <text x="64" y="30" font-size="19" font-weight="700" fill="#27141f">Uniswap</text>
@@ -233,16 +244,5 @@
     <circle cx="346" cy="35" r="15" fill="#ae0053"><title>token #ae0053</title></circle>
     <circle cx="386" cy="35" r="15" fill="#00633e"><title>gain #00633e</title></circle>
     <circle cx="426" cy="35" r="15" fill="#ad2619"><title>loss #ad2619</title></circle>
-  </g>
-  <g transform="translate(486 820)">
-    <rect width="458" height="70" rx="10" fill="#ffffff"/>
-    <g transform="translate(4 7) scale(.4375)"><defs><linearGradient id="okx-light" x1=".16" y1="1" x2=".72" y2="0"><stop stop-color="#111111"/><stop offset=".56" stop-color="#888888"/><stop offset="1" stop-color="#b3b3b3"/></linearGradient></defs><rect x="0" y="0" width="128" height="128" rx="29" fill="#ffffff"/><g transform="translate(19 17) scale(0.9)"><path fill="url(#okx-light)" d="M29 95C8 88 1 69 9 48C13 38 21 29 22 18C29 22 34 30 35 39C47 30 53 16 50 2C70 10 79 30 73 49C81 45 86 38 87 31C102 54 98 83 72 95L75 59Q75 54 71 57L51 74Q50 75 49 74L30 56Q26 53 26 58Z"/><path fill="url(#okx-light)" d="M40 81L49 89Q50 90 51 89L60 81L59 97Q50 100 41 97Z"/></g></g>
-    <text x="64" y="30" font-size="19" font-weight="700" fill="#000000">OKX</text>
-    <text x="64" y="51" font-size="14" fill="#404044">Black on white</text>
-    <circle cx="266" cy="35" r="15" fill="#111111"><title>accent #111111</title></circle>
-    <circle cx="306" cy="35" r="15" fill="#000000"><title>highlight #000000</title></circle>
-    <circle cx="346" cy="35" r="15" fill="#080808"><title>token #080808</title></circle>
-    <circle cx="386" cy="35" r="15" fill="#007440"><title>gain #007440</title></circle>
-    <circle cx="426" cy="35" r="15" fill="#c21939"><title>loss #c21939</title></circle>
   </g>
 </svg>

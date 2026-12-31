@@ -166,12 +166,12 @@ fn status_color_on_row(ok: bool, selected: bool, theme: &Theme) -> Color {
 fn reading(
     value: String,
     width: u16,
-    status: LookupStatus,
+    status: Option<bool>,
     change: Option<(&str, Ordering)>,
     selected: bool,
     theme: &Theme,
 ) -> Text<'static> {
-    let mark_width = if status.success().is_some() { 2 } else { 0 };
+    let mark_width = if status.is_some() { 2 } else { 0 };
     let width = usize::from(width);
     let mut text = number(
         value,
@@ -193,7 +193,7 @@ fn reading(
                 .extend(extra.lines.into_iter().map(|line| line.fg(color)));
         }
     }
-    if let Some(ok) = status.success() {
+    if let Some(ok) = status {
         let mark = if ok { " ✓" } else { " ✗" };
         text.lines
             .last_mut()
@@ -397,7 +397,7 @@ fn theme_preview(f: &mut Frame, area: Rect, theme: &Theme) {
         let dollars = reading(
             value.into(),
             widths[4],
-            LookupStatus::default(),
+            None,
             (!delta.is_empty()).then_some((delta, direction)),
             active,
             theme,
@@ -555,7 +555,7 @@ fn portfolio(
                         cached_balance,
                     ),
                     balance,
-                    balance_status,
+                    balance_status.success(),
                     None,
                     active,
                     theme,
@@ -564,7 +564,7 @@ fn portfolio(
             let quote = reading(
                 label(unit_price.unwrap_or_else(|| "-".into()), cached_price),
                 price,
-                price_status,
+                price_status.success(),
                 change
                     .as_ref()
                     .map(|c| (c.percent.as_str(), c.direction))
@@ -580,7 +580,7 @@ fn portfolio(
             let mut value = reading(
                 usd_value.map_or_else(|| "-".into(), |v| label(v, cached_balance || cached_price)),
                 usd,
-                LookupStatus::default(),
+                None,
                 change
                     .as_ref()
                     .and_then(|c| Some((c.usd.as_deref()?, c.direction))),
@@ -631,7 +631,7 @@ fn portfolio(
                 };
                 amount.lines.resize(height, Line::default());
                 amount.lines.extend(
-                    number(quantity, balance.into())
+                    reading(quantity, balance, a.stake_status(), None, active, theme)
                         .lines
                         .into_iter()
                         .map(|line| line.fg(colors.staked)),
@@ -651,7 +651,7 @@ fn portfolio(
                 let stake_value = reading(
                     dollars,
                     usd,
-                    LookupStatus::default(),
+                    None,
                     stake_change
                         .as_ref()
                         .and_then(|c| Some((c.usd.as_deref()?, c.direction))),
@@ -2414,7 +2414,7 @@ mod tests {
                 );
                 assert_eq!(lines[0].spans[1].style.fg, Some(first));
                 assert_eq!(lines[0].spans[3].style.fg, Some(second));
-                let cell = reading("$12.50".into(), 9, status, None, false, theme);
+                let cell = reading("$12.50".into(), 9, status.success(), None, false, theme);
                 assert_eq!(
                     cell.lines[0].to_string().trim(),
                     format!("$12.50 {mark}").trim()
@@ -2426,16 +2426,12 @@ mod tests {
     #[test]
     fn selected_change_and_trailing_mark_inherit_the_row_background() {
         use ratatui::{buffer::Buffer, widgets::Widget};
-        let status = LookupStatus {
-            primary: Some(true),
-            backup: None,
-        };
         for theme in THEMES {
             for width in [10, 28] {
                 let text = reading(
                     "$48,380".into(),
                     width,
-                    status,
+                    Some(true),
                     Some(("-2.72%", Ordering::Less)),
                     true,
                     theme,

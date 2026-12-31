@@ -32,6 +32,9 @@ impl Account {
             v.time,
         ))
     }
+    pub fn stake_status(&self) -> Option<bool> {
+        self.stake.status
+    }
     pub fn stake_zero(&self) -> bool {
         self.stake.status == Some(true) && self.stake.balance.is_none()
     }
@@ -167,6 +170,7 @@ mod tests {
         assert_eq!(p.data.version, 14);
         assert_eq!(p.portfolio_usd(), (Some("$21.54".into()), 0));
         assert!(!p.accounts()[0].stake_cached());
+        assert_eq!(p.accounts()[0].stake_status(), Some(true));
         assert_eq!(
             p.accounts()[0].stake_change().unwrap().usd.as_deref(),
             Some("+$10.25")
@@ -178,6 +182,7 @@ mod tests {
         drop(p);
         let mut p = Profile::open(dir.path()).unwrap();
         assert!(p.accounts()[0].stake_cached());
+        assert_eq!(p.accounts()[0].stake_status(), None);
         assert!(p.accounts()[0].stake_change().is_none());
         assert!(
             !p.apply(&target, readings(Err("offline")))
@@ -185,6 +190,7 @@ mod tests {
                 .is_empty()
         );
         assert!(p.accounts()[0].stake_failed());
+        assert_eq!(p.accounts()[0].stake_status(), Some(false));
         assert!(p.accounts()[0].stake_change().is_none());
         assert_eq!(p.portfolio_usd().0.unwrap(), "$21.54");
         p.apply(&target, readings(Ok(AtomicAmount(0)))).unwrap();

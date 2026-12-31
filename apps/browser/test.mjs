@@ -412,6 +412,7 @@ test('legacy themes keep brightness and invalid preferences use Mnyala Dark', ()
   for (const key of ['light', 'paper']) {
     assert.deepEqual(savedTheme(key), { id: 'mnyala', mode: 'light' });
   }
+  assert.equal(themes.find(({ id }) => id === 'okx').name, 'OKX Wallet');
   assert.deepEqual(savedTheme('lagoon'), { id: 'hyperliquid', mode: 'dark' });
   assert.deepEqual(savedTheme('midnight'), { id: 'phantom', mode: 'dark' });
   for (const key of ['dark', 'ember', null, 'unknown', 'okx:invalid', 'unknown:light']) {
@@ -498,6 +499,35 @@ test('wallet summary, grouped sorting, selection and separate NEAR removal', () 
   assert.equal(core('remove', { accounts, index: 1 }).length, 4);
   accounts[0].price.previous.time = now;
   assert.equal(summary().change, null);
+});
+
+test('24h row changes distinguish flat, sub-cent and unavailable positions', () => {
+  const reading = (units, time = now) => ({ units, time });
+  const previous = reading('1000000000000', now - 86400);
+  const row = (units, balance, point = previous) => core('portfolio', {
+    accounts: [{ ...item, balance, price: { ...reading(units), previous: point } }],
+  }).rows[0];
+  const two = reading('2000000000000000000');
+  for (const [units, percent, usd] of [
+    ['1006100000000', '+0.61%', '+$0.01'],
+    ['750000000000', '-25.00%', '-$0.50'],
+    ['1000000000000', '0.00%', '$0.00'],
+    ['1000000000001', '+0.00%', '+<$0.01'],
+    ['999999999999', '-0.00%', '-<$0.01'],
+  ]) {
+    const result = row(units, two);
+    assert.equal(result.change, percent);
+    assert.equal(result.changeUsd, usd);
+  }
+  assert.equal(row('2000000000000', reading('0')).changeUsd, '$0.00');
+  const missing = row('2000000000000', null);
+  assert.equal(missing.change, '+100.00%');
+  assert.equal(missing.changeUsd, null);
+  for (const point of [null, reading('1'), reading('0', now - 86400)]) {
+    const result = row('2000000000000', two, point);
+    assert.equal(result.change, null);
+    assert.equal(result.changeUsd, null);
+  }
 });
 
 test('bounded refresh preserves cached balances and never reuses stale comparisons', async () => {

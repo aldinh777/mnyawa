@@ -164,10 +164,20 @@ fn dispatch(v: &Value) -> Result<Value> {
                         <= 1800
                 })
         });
-        let change = price
-            .zip(previous)
-            .and_then(|(q, p)| MarketChange::price(Quote(q), Quote(p)))
-            .map(|c| c.percent);
+        let change = price.zip(previous).and_then(|(q, p)| match units {
+            Some(b) if b > 0 => MarketChange::holdings(std::iter::once((
+                AtomicAmount(b),
+                n.decimals,
+                Quote(q),
+                Quote(p),
+            ))),
+            // A missing or empty position still has a market price change.
+            _ => MarketChange::price(Quote(q), Quote(p)),
+        });
+        let change_usd = change.as_ref().and_then(|c| match units {
+            Some(0) => Some("$0.00"),
+            _ => c.usd.as_deref(),
+        });
         let display_price = price.map(|q| Quote(q).unit_price());
         let value = units
             .zip(price)
@@ -196,7 +206,9 @@ fn dispatch(v: &Value) -> Result<Value> {
         rows.push(
             json!({"network":n.slug,"group":group,"wallet":wallet,"account":account,
             "compact":balance.as_deref().map(compact_balance), "balance":balance,
-            "implicit":n.slug=="near" && near::implicit(addr),"change":change,"price":display_price,"value":value}),
+            "implicit":n.slug=="near" && near::implicit(addr),
+            "change":change.as_ref().map(|c| &c.percent),"changeUsd":change_usd,
+            "price":display_price,"value":value}),
         );
         if matches!(op, "profile" | "load" | "rename" | "remove") {
             let mut record = a.clone();

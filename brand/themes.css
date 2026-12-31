@@ -92,6 +92,31 @@
   --flame-mid: light-dark(#b18406, #f0b90b);
   --flame-tip: light-dark(#dda909, #fce095);
 }
+[data-theme="okx"] {
+  --bg: light-dark(#ffffff, #000000);
+  --panel: light-dark(#f6f7f4, #141414);
+  --group-row: light-dark(#eaf0e1, #232423);
+  --group-header: light-dark(#c3cbb8, #393b38);
+  --ink: light-dark(#10110e, #ffffff);
+  --muted: light-dark(#50544b, #babdb8);
+  --accent: light-dark(#426900, #b9ff2b);
+  --highlight: light-dark(#243b00, #cdff65);
+  --staked: light-dark(#383838, #d4d4d4);
+  --token: light-dark(#314d00, #ecffb2);
+  --earn: light-dark(#5c3579, #bcaeee);
+  --spot: light-dark(#00515a, #9cd9e6);
+  --gain: light-dark(#006639, #00d675);
+  --loss: light-dark(#b81835, #ff6075);
+  --selected-staked: light-dark(#dedede, #384226);
+  --selected-token: light-dark(#ecffb2, #101509);
+  --selected-earn: light-dark(#d6caff, #584175);
+  --selected-spot: light-dark(#9cdcfe, #205361);
+  --selected-gain: light-dark(#48ef99, #006237);
+  --selected-loss: light-dark(#ff95a3, #ab1435);
+  --flame-base: light-dark(#426900, #b9ff2b);
+  --flame-mid: light-dark(#7eb416, #cdff65);
+  --flame-tip: light-dark(#b8e956, #ecffb2);
+}
 [data-theme="jupiter"] {
   --bg: light-dark(#fafdea, #090d10);
   --panel: light-dark(#edf6d7, #212a36);
@@ -266,29 +291,4 @@
   --flame-base: light-dark(#c60060, #ff59a5);
   --flame-mid: light-dark(#e32d83, #ff9cca);
   --flame-tip: light-dark(#f685ba, #ff8bbc);
-}
-[data-theme="okx"] {
-  --bg: light-dark(#ffffff, #000000);
-  --panel: light-dark(#f0f0f1, #17171a);
-  --group-row: light-dark(#e2e2e6, #29292c);
-  --group-header: light-dark(#c3c3c9, #404043);
-  --ink: light-dark(#000000, #ffffff);
-  --muted: light-dark(#404044, #c8c8ca);
-  --accent: light-dark(#111111, #ffffff);
-  --highlight: light-dark(#000000, #ffffff);
-  --staked: light-dark(#383838, #d4d4d4);
-  --token: light-dark(#080808, #ffffff);
-  --earn: light-dark(#5c3579, #bcaeee);
-  --spot: light-dark(#00515a, #9cd9e6);
-  --gain: light-dark(#007440, #00d675);
-  --loss: light-dark(#c21939, #ff5266);
-  --selected-staked: light-dark(#dedede, #484848);
-  --selected-token: light-dark(#ffffff, #0d0d0f);
-  --selected-earn: light-dark(#c2b1ff, #584175);
-  --selected-spot: light-dark(#9cdcfe, #205361);
-  --selected-gain: light-dark(#00d675, #008047);
-  --selected-loss: light-dark(#ff5266, #d91c3f);
-  --flame-base: light-dark(#111111, #a0a0a0);
-  --flame-mid: light-dark(#888888, #d0d0d0);
-  --flame-tip: light-dark(#b3b3b3, #ffffff);
 }

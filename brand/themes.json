@@ -18,6 +18,12 @@
     "light": "Bronze on ivory"
   },
   {
+    "id": "okx",
+    "name": "OKX Wallet",
+    "dark": "Electric lime on black",
+    "light": "Leaf green on white"
+  },
+  {
     "id": "jupiter",
     "name": "Jupiter",
     "dark": "Lime on slate",
@@ -58,11 +64,5 @@
     "name": "Uniswap",
     "dark": "Hot pink on graphite",
     "light": "Raspberry on blush"
-  },
-  {
-    "id": "okx",
-    "name": "OKX",
-    "dark": "White on black",
-    "light": "Black on white"
   }
 ]

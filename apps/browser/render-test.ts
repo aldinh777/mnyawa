@@ -89,8 +89,44 @@ assert.ok(!welcome.includes('core-loading'));
 assert.ok(!welcome.includes('Browser storage is unavailable'));
 const profile = core('profile', { accounts: [], action: 'create', group: 'Main', wallet: 'Saved' });
 const { body: returning } = render(App, { props: { ...setup, profile } });
-assert.ok(returning.includes('Total Portfolio'));
+assert.match(returning, /aria-label="Manage groups and wallets"[\s\S]*?aria-expanded="false"/);
+assert.ok(returning.includes('No readings yet'));
+assert.ok(!returning.includes('Move wallet up'));
+for (const [units, color, usd, percent] of [
+  ['2000000000000', 'gain', '+$1,500.00', '+100.00%'],
+  ['500000000000', 'loss', '-$750.00', '-50.00%'],
+]) {
+  const priced = core('profile', {
+    accounts: [{
+      network: 'base', address: '0x' + 'ab'.repeat(20),
+      balance: { units: '1500000000000000000000', time: 86401 },
+      price: { units, time: 86401, previous: { units: '1000000000000', time: 1 } },
+    }],
+  });
+  const screen = render(App, { props: { ...setup, profile: priced } }).body;
+  assert.equal(screen.split('class="movement ' + color + '"').length - 1, 3);
+  assert.ok(screen.includes(usd + ' (' + percent + ')</span> 24h'));
+  assert.ok(screen.includes('(' + usd + ')'));
+  assert.ok(screen.includes('(' + percent + ')'));
+}
 checkHeader(returning, 'eye', 'Watch Only Wallet');
+const portfolio = core('profile', {
+  accounts: ['base', 'eth', 'base'].map((network, i) => ({
+    address: '0x' + (i === 2 ? 'cd' : 'ab').repeat(20),
+    network,
+    ...(i ? {} : {
+      balance: { units: '1000000000000000000', time: 1 },
+      price: { units: '1000000000000', time: 1 },
+    }),
+  })),
+});
+const holdings = render(App, { props: { ...setup, profile: portfolio } }).body;
+assert.match(holdings, /Partial total[\s\S]*?1\/3 priced/);
+assert.match(holdings, /<details class="account-group">/);
+assert.equal(holdings.match(/class="holding"/g)?.length, 2);
+assert.match(holdings, /aria-label="Search assets"[^>]*aria-expanded="false"/);
+assert.doesNotMatch(holdings, /Filter holdings|Refresh account|Delete account/);
+assert.doesNotMatch(holdings, /class="movement|24h ·/);
 const seeded = core('profile', {
   ...profile, action: 'create', group: 'Main', wallet: 'Watch Only', seedId: 'ab'.repeat(16),
 });

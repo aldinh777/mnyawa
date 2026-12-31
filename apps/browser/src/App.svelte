@@ -69,6 +69,20 @@
     filter = $state(''),
     detailIndex = $state(-1),
     copied = $state(null);
+  let managing = $state(false),
+    searching = $state(false),
+    searchInput = $state(),
+    searchButton = $state(),
+    providers = $state();
+  async function toggleSearch() {
+    searching = !searching;
+    filter = '';
+    await tick();
+    (searching ? searchInput : searchButton)?.focus();
+  }
+  function failedReading(i) {
+    return Object.values(status[i] ?? {}).some((value) => value.startsWith('Failed'));
+  }
   let help,
     details,
     heading = $state();
@@ -120,6 +134,18 @@
   const walletsFor = (name) => menu?.groups.find((g) => g.name === name)?.wallets ?? [];
   let portfolio = $derived(core('portfolio', { accounts, group, wallet }));
   let walletRows = $derived(portfolio.sections.flat().map((i) => ({ ...portfolio.rows[i], i })));
+  const accountLabels = $derived.by(() => {
+    const byNetwork = new Map();
+    for (const { network, i } of walletRows) {
+      if (!byNetwork.has(network)) byNetwork.set(network, []);
+      byNetwork.get(network).push(i);
+    }
+    const labels = new Map();
+    for (const ids of byNetwork.values()) {
+      if (ids.length > 1) ids.sort((a, b) => a - b).forEach((id, j) => labels.set(id, j + 1));
+    }
+    return labels;
+  });
   let affected = $derived(
     index < 0 ? [] : walletRows.filter((r) => r.account === portfolio.rows[index]?.account),
   );
@@ -143,10 +169,14 @@
   );
   const money = (s) => {
     if (s == null) return 'Unavailable';
+    if (s.startsWith('+') || s.startsWith('-')) return s[0] + money(s.slice(1));
     if (s.startsWith('<')) return s;
     const [whole, fraction] = s.replace(/^\$/, '').split('.');
     return '$' + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + fraction;
   };
+  function changeColor(value) {
+    return value.startsWith('+') ? 'gain' : value.startsWith('-') ? 'loss' : '';
+  }
   function quantity(balance) {
     if (balance === null) return 'Unavailable';
     return balance.includes('.') ? balance.replace(/0+$/, '').replace(/\.$/, '') : balance;
@@ -492,6 +522,7 @@
     path = '';
     selected = null;
     index = -1;
+    managing = searching = false;
     address = filter = '';
     if (!groups.length) {
       draftWallet = 'Watch Only';
@@ -910,16 +941,152 @@
           close={home}
         />
       {:else if stage === 'list'}
-        <div class="row heading portfolio-title">
-          <h1 tabindex="-1" bind:this={heading}>Portfolio</h1>
+        <h1 class="portfolio-title" tabindex="-1" bind:this={heading}>Portfolio</h1>
+        <div class="selectors">
+          <Icon name="group" size={17} />
+          <select
+            aria-label="Group"
+            disabled={busy}
+            bind:this={groupMenu}
+            aria-keyshortcuts={shortcuts ? 'g' : undefined}
+            title="Switch group (g)"
+            value={group}
+            onchange={(e) =>
+              selectWallet(e.currentTarget.value, walletsFor(e.currentTarget.value)[0])}
+          >
+            {#each groups as g}<option value={g}>{g}</option>{/each}
+          </select>
+          <span aria-hidden="true">/</span>
+          <Icon name={seed ? 'lock' : 'wallet'} size={17} />
+          <select
+            aria-label="Wallet"
+            disabled={busy || !wallet}
+            bind:this={walletMenu}
+            aria-keyshortcuts={shortcuts ? 'w' : undefined}
+            title="Switch wallet (w)"
+            value={wallet}
+            onchange={(e) => selectWallet(group, e.currentTarget.value)}
+          >
+            {#if !wallet}<option value="">No wallets</option>{/if}
+            {#each walletsFor(group) as w}<option value={w}>{w}</option>{/each}
+          </select>
+          <button class="icon more" aria-label="Manage groups and wallets"
+            title="Manage groups and wallets" aria-expanded={managing}
+            onclick={() => (managing = !managing)}>•••</button>
+        </div>
+        {#if managing}
+          <div class="manage">
+            <div class="controls">
+              <button
+                class="link"
+                aria-keyshortcuts={shortcuts ? 'n' : undefined}
+                title="New wallet (n)"
+                disabled={busy}
+                onclick={() => startAdd(true)}><Icon name="wallet" size={18} />New wallet</button
+              >
+              <button class="link" disabled={busy} onclick={() => editName('group', 'group')}
+                >New group</button
+              >
+            </div>
+            {#each ['group', 'wallet'] as kind}
+              {@const list = kind === 'group' ? groups : walletsFor(group)}
+              {@const current = kind === 'group' ? group : wallet}
+              {#if current}
+                <div class="controls">
+                  <b>{kind === 'group' ? 'Group' : 'Wallet'} · {current}</b>
+                  <button disabled={busy} onclick={() => editName(kind)}
+                    aria-keyshortcuts={shortcuts && kind === 'group' ? 'e' : undefined}>Rename {kind}</button>
+                  {#each ['up', 'down'] as move}
+                    <button
+                      disabled={busy ||
+                        list.indexOf(current) === (move === 'up' ? 0 : list.length - 1)}
+                      onclick={() => manage({ action: move, target: kind })}
+                      >Move {kind} {move}</button
+                    >
+                  {/each}
+                  <button
+                    disabled={busy ||
+                      (kind === 'group'
+                        ? walletsFor(group).length > 0
+                        : walletRows.length > 0 || (seed && !loadVault))}
+                    onclick={() =>
+                      kind === 'wallet' && seed ? startSeed('delete') : editName(kind, 'delete')}
+                    >Delete {kind}</button
+                  >
+                </div>
+              {/if}
+            {/each}
+            <small>Delete empty wallets or groups only.</small>
+            {#if seed}
+              {#if loadVault}
+                <div class="controls locked-wallet">
+                  <b>Seed wallet · Password required</b>
+                  <button disabled={busy} onclick={() => startSeed('reveal')}
+                    >Reveal recovery phrase</button
+                  >
+                </div>
+              {:else}<p>Seed access is unavailable in this watch-only build.</p>{/if}
+            {/if}
+          </div>
+        {/if}
+        <div class="summary">
+          <div class="row heading summary-top">
+            <div class="row amount">
+              <strong>{hidden ? '••••••' : money(portfolio.total)}</strong>
+              <button
+                class="icon"
+                aria-label={hidden ? 'Show balances' : 'Hide balances'}
+                aria-pressed={hidden}
+                onclick={() => (hidden = !hidden)}
+              >
+                <Icon name={hidden ? 'hidden' : 'eye'} />
+              </button>
+            </div>
+            <div class="row refresh-tools">
+              <button
+                class="icon" class:updating={!!progress} aria-label="Refresh wallet" title="Refresh wallet (R)"
+                disabled={busy || !online || !walletRows.length}
+                onclick={refreshWallet}
+                aria-keyshortcuts={shortcuts ? 'r' : undefined}
+                ><Icon name="refresh" /></button
+              >
+              <button class="icon" title="Refresh providers" aria-label="Refresh providers"
+                onclick={() => providers.showModal()}><Icon name="network" /></button>
+            </div>
+          </div>
+          <div class="row heading readings">
+            {#if !hidden && portfolio.change}
+              <span>
+                <span class="movement {changeColor(portfolio.change.usd)}"
+                  >{money(portfolio.change.usd)} ({portfolio.change.percent})</span> 24h
+              </span>
+            {/if}
+            <span>
+              {portfolio.priced === 0 ? 'No readings yet' : portfolio.priced < walletRows.length ? 'Partial total' : 'Saved readings'}
+              · {portfolio.priced}/{walletRows.length} priced
+            </span>
+          </div>
+        </div>
+        <dialog bind:this={providers} aria-label="Refresh providers">
+          <div class="row heading">
+            <h2>Refresh providers</h2>
+            <CloseButton onclick={() => providers.close()} />
+          </div>
+          <p class="minor">
+            Opening or switching wallets refreshes all holdings. Balance providers receive addresses.
+            Price providers receive asset IDs. Backups may handle failed requests.
+          </p>
+          {#each [...new Set(walletRows.map((r) => r.network))] as slug}
+            <b>{chain(slug).name}</b>{@render sources(chain(slug))}
+          {/each}
+        </dialog>
+        <div class="row heading holdings">
+          <h2>Holdings <span>({walletRows.length})</span></h2>
           <div class="row actions">
-            <button
-              class="small outline"
-              aria-keyshortcuts={shortcuts ? 'n' : undefined}
-              title="New wallet (n)"
-              disabled={busy}
-              onclick={() => startAdd(true)}><Icon name="wallet" size={18} />New wallet</button
-            >
+            <button class="icon" aria-label="Search assets" title="Search assets"
+              aria-expanded={searching} bind:this={searchButton} onclick={toggleSearch}>
+              <Icon name={searching ? 'close' : 'search'} />
+            </button>
             <button
               class="primary small"
               aria-keyshortcuts={shortcuts ? 'i' : undefined}
@@ -931,245 +1098,80 @@
             </button>
           </div>
         </div>
-        <div class="summary">
-          <div class="row">
-            <span class="caption"
-              ><Icon name="chart" size={17} />Total Portfolio · USD · {wallet || group}</span
-            >
-            <button
-              class="icon mask"
-              aria-label={hidden ? 'Show balances' : 'Hide balances'}
-              aria-pressed={hidden}
-              onclick={() => (hidden = !hidden)}
-            >
-              <Icon name={hidden ? 'hidden' : 'eye'} />
-            </button>
-          </div>
-          <strong>{hidden ? '••••••' : money(portfolio.total)}</strong>
-          <span
-            >{portfolio.priced && portfolio.priced === walletRows.length
-              ? 'Saved readings'
-              : portfolio.priced
-                ? 'Partial total'
-                : 'No readings yet'} · {portfolio.priced}
-            of {walletRows.length} holdings priced</span
-          >
-          <div class="change">
-            24h change · {hidden
-              ? '••••••'
-              : portfolio.change
-                ? portfolio.change.usd + ' (' + portfolio.change.percent + ')'
-                : 'Unavailable'}
-          </div>
-          {#if walletRows.some((r) => status[r.i]?.price.startsWith('Failed') || status[r.i]?.balance.startsWith('Failed'))}
-            <small class="failure">Some updates failed. Check reading times.</small>
-          {/if}
-          <div class="selectors">
-            <label
-              ><span class="caption"><Icon name="group" size={16} />Group</span>
-              <select
-                disabled={busy}
-                bind:this={groupMenu}
-                aria-keyshortcuts={shortcuts ? 'g' : undefined}
-                title="Switch group (g)"
-                value={group}
-                onchange={(e) =>
-                  selectWallet(e.currentTarget.value, walletsFor(e.currentTarget.value)[0])}
-              >
-                {#each groups as g}<option value={g}>{g}</option>{/each}
-              </select>
-            </label>
-            <button
-              class="rename"
-              aria-keyshortcuts={shortcuts ? 'e' : undefined}
-              title="Edit group (e)"
-              disabled={busy}
-              onclick={() => editName('group')}><Icon name="edit" size={15} />Edit group</button
-            >
-            <label
-              ><span class="caption"><Icon name="wallet" size={16} />Wallet</span>
-              <select
-                disabled={busy || !wallet}
-                bind:this={walletMenu}
-                aria-keyshortcuts={shortcuts ? 'w' : undefined}
-                title="Switch wallet (w)"
-                value={wallet}
-                onchange={(e) => selectWallet(group, e.currentTarget.value)}
-              >
-                {#if !wallet}<option value="">No wallets</option>{/if}
-                {#each walletsFor(group) as w}<option value={w}>{w}</option>{/each}
-              </select>
-            </label>
-          </div>
-        </div>
-        {#if seed}
-          {#if loadVault}
-            <div class="controls locked-wallet">
-              <b>Seed wallet · Password required</b>
-              <button disabled={busy} onclick={() => startSeed('reveal')}
-                >Reveal recovery phrase</button
-              >
-            </div>
-          {:else}<p>Seed access is unavailable in this watch-only build.</p>{/if}
-        {/if}
-        <details class="providers manage">
-          <summary>Manage groups and wallets</summary>
-          <button class="link" disabled={busy} onclick={() => editName('group', 'group')}
-            >New group</button
-          >
-          {#each ['group', 'wallet'] as kind}
-            {@const list = kind === 'group' ? groups : walletsFor(group)}
-            {@const current = kind === 'group' ? group : wallet}
-            {#if current}
-              <div class="controls">
-                <b>{kind === 'group' ? 'Group' : 'Wallet'} · {current}</b>
-                <button disabled={busy} onclick={() => editName(kind)}>Rename {kind}</button>
-                {#each ['up', 'down'] as move}
-                  <button
-                    disabled={busy ||
-                      list.indexOf(current) === (move === 'up' ? 0 : list.length - 1)}
-                    onclick={() => manage({ action: move, target: kind })}
-                    >Move {kind} {move}</button
-                  >
-                {/each}
-                <button
-                  disabled={busy ||
-                    (kind === 'group'
-                      ? walletsFor(group).length > 0
-                      : walletRows.length > 0 || (seed && !loadVault))}
-                  onclick={() =>
-                    kind === 'wallet' && seed ? startSeed('delete') : editName(kind, 'delete')}
-                  >Delete {kind}</button
-                >
-              </div>
-            {/if}
-          {/each}
-          <small>Delete empty wallets or groups only.</small>
-        </details>
-        <div class="row heading holdings">
-          <h2>Holdings</h2>
-          <button
-            class="small outline"
-            disabled={busy || !online || !walletRows.length}
-            onclick={refreshWallet}
-            aria-keyshortcuts={shortcuts ? 'r' : undefined}
-            ><Icon name="refresh" size={16} />Refresh wallet</button
-          >
+        {#if searching}
           <div class="search">
-            <Icon name="search" size={18} /><input
-              aria-label="Filter holdings"
-              type="search"
-              bind:value={filter}
-              placeholder="Search assets"
-            />
+            <Icon name="search" size={18} />
+            <input aria-label="Filter holdings" type="search" bind:this={searchInput}
+              bind:value={filter} placeholder="Search assets"
+              onkeydown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  toggleSearch();
+                }
+              }} />
           </div>
-        </div>
-        <details class="providers">
-          <summary
-            ><span class="caption"><Icon name="network" size={16} />Refresh providers</span
-            ></summary
-          >
-          <p class="minor">
-            Opening or switching wallets refreshes all holdings. Balance providers receive addresses.
-            Price providers receive asset IDs. Backups may handle failed requests.
-          </p>
-          {#each [...new Set(walletRows.map((r) => r.network))] as slug}
-            <b>{chain(slug).name}</b>{@render sources(chain(slug))}
-          {/each}
-        </details>
+        {/if}
         {#if progress}<p role="status">{progress}</p>{/if}
-        {#each sections as section, position}
+        {#each sections as section (section.ids.join(','))}
           {@const i = section.i}
           {@const row = portfolio.rows[i]}
           {@const n = chain(row.network)}
           {#if section.ids.length > 1}
-            <div class="controls members">
-              <b
-                >{row.network === 'near' ? 'NEAR accounts' : 'EVM accounts'}{hidden
-                  ? ''
-                  : ' · ' + money(section.total)}</b
-              >
-              {#each section.visible as id}
-                {@const a = accounts[id]}
-                <button
-                  aria-pressed={id === i}
-                  disabled={busy}
-                  onclick={() => selectMember(section.ids, id)}
-                >
-                  {a.network !== 'near'
-                    ? chain(a.network).name
-                    : hidden
-                      ? 'Account ' + (id + 1)
-                      : a.address.length > 20
-                        ? a.address.slice(0, 8) + '…' + a.address.slice(-6)
-                        : a.address}
-                  {#if !hidden}
-                    · {money(portfolio.rows[id].value)}{/if}
-                </button>
-              {/each}
-            </div>
+            <details class="account-group">
+              <summary>
+                {row.network === 'near' ? 'NEAR' : 'EVM'} accounts ({section.ids.length})
+                {#if !hidden} · {money(section.total)}{/if}
+                {#if section.ids.some(failedReading)}<span class="failure"> · Update failed</span>{/if}
+              </summary>
+              <div class="controls members">
+                {#each section.visible as id}
+                  {@const a = accounts[id]}
+                  <button
+                    aria-pressed={id === i}
+                    disabled={busy}
+                    onclick={() => selectMember(section.ids, id)}
+                  >
+                    {a.network !== 'near'
+                      ? chain(a.network).name
+                      : hidden
+                        ? 'Account ' + (id + 1)
+                        : a.address.length > 20
+                          ? a.address.slice(0, 8) + '…' + a.address.slice(-6)
+                          : a.address}
+                    {#if !hidden}
+                      · {money(portfolio.rows[id].value)}{/if}
+                    {#if failedReading(id)}<span class="failure">Update failed</span>{/if}
+                  </button>
+                {/each}
+              </div>
+            </details>
           {/if}
-          <article aria-label={n.name + ' account ' + (position + 1)}>
-            <button
-              class="identity"
-              disabled={busy}
-              title="View details"
-              onclick={() => showDetails(i)}
-            >
-              <Coin {n} /><span>
-                <b>{n.name}</b><small>
-                  Account {position + 1} · {n.kind}
-                </small>
+          <button class="holding" disabled={busy} title="View details" onclick={() => showDetails(i)}>
+            <Coin {n} />
+            <span class="asset">
+              <b>{n.name}{accountLabels.has(i) ? ' · ' + accountLabels.get(i) : ''}</b>
+              {#if section.ids.length === 1 && failedReading(i)}<small class="failure">Update failed</small>{/if}
+            </span>
+            <span class="balance">
+              {hidden ? '••••••' : row.balance === null ? 'Unavailable' : row.compact + ' ' + n.symbol}
+            </span>
+            <span class="usd">
+              <span class="valuation">
+                <b>{hidden ? '••••••' : money(row.value)}</b>
+                {#if !hidden && row.changeUsd}
+                  <span class="movement {changeColor(row.changeUsd)}">({money(row.changeUsd)})</span>
+                {/if}
               </span>
-            </button>
-            <div>
-              <b>
-                {hidden
-                  ? '••••••'
-                  : row.balance === null
-                    ? 'Unavailable'
-                    : row.compact + ' ' + n.symbol}
-              </b><small
-                >Balance · {stamp(accounts[i].balance?.time)} {@render readingStatus(status[i]?.balance)}</small
-              >
-            </div>
-            <div>
-              <b>{row.price ?? 'Unavailable'}</b><small
-                >Unit price · {stamp(accounts[i].price?.time)} {@render readingStatus(status[i]?.price)}</small
-              >
-            </div>
-            <div class="usd">
-              <b>{hidden ? '••••••' : money(row.value)}</b><small
-                >24h · {row.change ?? 'Unavailable'}</small
-              >
-            </div>
-            <div class="row">
-              <button
-                class="icon"
-                aria-label={'Refresh ' + n.name}
-                title={'Refresh now · Address to ' +
-                  n.balanceHosts +
-                  ' · Price via ' +
-                  n.priceHosts}
-                disabled={busy || !online}
-                class:updating={busy && index === i}
-                onclick={() => edit(i, 'refresh')}
-              >
-                <Icon name="refresh" />
-              </button>
-              <button
-                class="icon"
-                aria-label={'Delete account for ' + n.name}
-                title="Delete account"
-                disabled={busy}
-                onclick={() => edit(i, 'remove')}
-              >
-                <Icon name="trash" />
-              </button>
-            </div>
-          </article>
+              <small class="unit-price">
+                <span>{row.price ?? 'Unavailable'}</span>
+                {#if row.change}
+                  <span class="movement {changeColor(row.change)}">({row.change})</span>
+                {/if}
+              </small>
+            </span>
+          </button>
         {:else}
-          {#if !wallet}<p>Create a wallet in this group.</p>
+          {#if !wallet}<p>Create a wallet in this group. <button class="link" disabled={busy} onclick={() => startAdd(true)}>New wallet</button></p>
           {:else if !walletRows.length}<p>
               {seed
                 ? 'Add an account for a receiving address.'
@@ -1354,13 +1356,13 @@
       <div class="row heading">
         <div class="identity">
           <Coin {n} />
-          <h2>{n.name}</h2>
+          <h2>{n.name}{accountLabels.has(detailIndex) ? ' · ' + accountLabels.get(detailIndex) : ''}</h2>
         </div>
         <button class="icon" aria-label="Close details" onclick={() => details.close()}>
           <Icon name="close" />
         </button>
       </div>
-      <p>{n.scope}</p>
+      <p>{n.kind} · {n.scope}</p>
       {@render sources(n)}
       {#if row.implicit && !hidden}
         <p>
@@ -1373,9 +1375,9 @@
       {/if}
       <dl>
         <dt>Balance</dt>
-        <dd>{hidden ? '••••••' : quantity(row.balance)} {n.symbol} · {stamp(a.balance?.time)}</dd>
+        <dd>{hidden ? '••••••' : quantity(row.balance)} {n.symbol} · {stamp(a.balance?.time)} {@render readingStatus(status[detailIndex]?.balance)}</dd>
         <dt>USD price</dt>
-        <dd>{row.price ?? 'Unavailable'} · {stamp(a.price?.time)}</dd>
+        <dd>{row.price ?? 'Unavailable'} · {stamp(a.price?.time)} {@render readingStatus(status[detailIndex]?.price)}</dd>
         <dt>Estimated value</dt>
         <dd>{hidden ? '••••••' : money(row.value)}</dd>
         {#if a.path}<dt>Receiving path</dt>
@@ -1392,6 +1394,16 @@
         <div aria-live="polite" class:success={copied === true} class:failure={copied === false}>
           {#if copied}Address copied{:else if copied === false}Select and copy the address above.{/if}
         </div>{/if}
+      <div class="controls">
+        <button disabled={busy || !online} onclick={() => {
+          details.close();
+          edit(detailIndex, 'refresh');
+        }}><Icon name="refresh" size={16} /> Refresh account</button>
+        <button disabled={busy} onclick={() => {
+          details.close();
+          edit(detailIndex, 'remove');
+        }}><Icon name="trash" size={16} /> Delete account</button>
+      </div>
     {/if}
   </dialog>
   <dialog bind:this={namesDialog} aria-label="Linked NEAR names">

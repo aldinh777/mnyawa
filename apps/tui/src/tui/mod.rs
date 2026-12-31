@@ -1028,6 +1028,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let i = rows.iter().position(|s| s.contains("~0.52")).unwrap();
             assert!(rows[i + 1].contains("└─ Staked") && rows[i + 1].contains("~10.25"));
+            assert!(!rows[i + 1].contains(['✓', '✗']));
         }
         let n = NETWORKS.iter().find(|n| n.slug == "eth").unwrap();
         app.account = p
@@ -1210,6 +1211,8 @@ mod tests {
         for (saved, name, mode) in [
             ("Ember", "Mnyala", "Dark"),
             ("Ember\nLight", "Mnyala", "Light"),
+            ("OKX", "OKX Wallet", "Dark"),
+            ("OKX\nLight", "OKX Wallet", "Light"),
             ("Phantom", "Phantom", "Dark"),
             ("Gem Wallet", "Gem Wallet", "Light"),
             ("near.com", "Near", "Dark"),

@@ -184,6 +184,26 @@ pub(super) const PAIRS: &[[Theme; 2]] = &[
     ],
     [
         inspired(
+            "OKX Wallet",
+            "Electric lime on black",
+            Mode::Dark,
+            [0x000000, 0x141414, 0x232423, 0x393b38],
+            [0xffffff, 0xbabdb8, 0xb9ff2b, 0xcdff65],
+            [0xd4d4d4, 0xecffb2, 0xbcaeee, 0x9cd9e6, 0x00d675, 0xff6075],
+            [0x384226, 0x101509, 0x584175, 0x205361, 0x006237, 0xab1435],
+        ),
+        inspired(
+            "OKX Wallet",
+            "Leaf green on white",
+            Mode::Light,
+            [0xffffff, 0xf6f7f4, 0xeaf0e1, 0xc3cbb8],
+            [0x10110e, 0x50544b, 0x426900, 0x243b00],
+            [0x383838, 0x314d00, 0x5c3579, 0x00515a, 0x006639, 0xb81835],
+            [0xdedede, 0xecffb2, 0xd6caff, 0x9cdcfe, 0x48ef99, 0xff95a3],
+        ),
+    ],
+    [
+        inspired(
             "Jupiter",
             "Lime on slate",
             Mode::Dark,
@@ -322,26 +342,6 @@ pub(super) const PAIRS: &[[Theme; 2]] = &[
             [0xe4c2ff, 0xffc4df, 0xffda96, 0xaddaff, 0x85ffc2, 0xffbfab],
         ),
     ],
-    [
-        inspired(
-            "OKX",
-            "White on black",
-            Mode::Dark,
-            [0x000000, 0x17171a, 0x29292c, 0x404043],
-            [0xffffff, 0xc8c8ca, 0xffffff, 0xffffff],
-            [0xd4d4d4, 0xffffff, 0xbcaeee, 0x9cd9e6, 0x00d675, 0xff5266],
-            [0x484848, 0x0d0d0f, 0x584175, 0x205361, 0x008047, 0xd91c3f],
-        ),
-        inspired(
-            "OKX",
-            "Black on white",
-            Mode::Light,
-            [0xffffff, 0xf0f0f1, 0xe2e2e6, 0xc3c3c9],
-            [0x000000, 0x404044, 0x111111, 0x000000],
-            [0x383838, 0x080808, 0x5c3579, 0x00515a, 0x007440, 0xc21939],
-            [0xdedede, 0xffffff, 0xc2b1ff, 0x9cdcfe, 0x00d675, 0xff5266],
-        ),
-    ],
 ];
 
 pub(super) const THEMES: &[Theme] = PAIRS.as_flattened();
@@ -363,6 +363,7 @@ pub(super) fn load(dir: &Path) -> usize {
     let Some(name) = lines.next() else { return 0 };
     let name = match name {
         "Ember" => "Mnyala",
+        "OKX" => "OKX Wallet",
         "NEAR Protocol" | "near.com" => "Near",
         other => other,
     };
