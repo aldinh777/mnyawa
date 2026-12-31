@@ -1,5 +1,5 @@
 <script>
-  let { name, id, store, size = 32 } = $props();
+  let { name, id, store, size = 32, backdrop = false } = $props();
   let canvas = $state();
   let loaded = $state(false);
   const initials = $derived(name.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase());
@@ -30,7 +30,8 @@
   });
 </script>
 
-<span class="wallet-avatar" aria-hidden="true" style:--size={size + 'px'} style:--hue={hue}>
-  {#if !loaded}{initials}{/if}
+<span class={backdrop ? 'summary-art' : 'wallet-avatar'} aria-hidden="true"
+  style:--size={size + 'px'} style:--hue={hue}>
+  {#if !backdrop && !loaded}{initials}{/if}
   {#if id}<canvas bind:this={canvas} hidden={!loaded} width="256" height="256"></canvas>{/if}
 </span>

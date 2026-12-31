@@ -126,7 +126,8 @@ fn dispatch(v: &Value) -> Result<Value> {
     if op == "networks" {
         return Ok(Value::Array(NETWORKS.iter().map(|n|json!({
             "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":n.scope(),"watch":n.enabled(),"kind":n.account_type(),
-            "market":n.market_id(),"balanceHosts":n.balance_hosts(),"priceHosts":n.price_host()
+            "market":n.market_id(),"balanceHosts":n.balance_hosts(),"priceHosts":n.price_host(),
+            "balanceProviders":n.balance_providers(),"priceProviders":n.price_providers()
         })).collect()));
     }
     if matches!(op, "price" | "balance" | "previous" | "names") {

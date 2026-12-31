@@ -58,6 +58,16 @@ assert.match(body, /aria-label="Dark mode" aria-pressed="true"[^>]*>[\s\S]*?#mny
 assert.ok(body.indexOf('aria-label="Dark mode"') > body.indexOf('id="theme-options"'));
 assert.ok(!body.includes('#mnyala-help'));
 assert.ok(body.includes('class="close-button" aria-label="Close help"'));
+const helpPanel = (html) => html.match(/<dialog class="help-dialog"[^]*?<\/dialog>/)[0];
+const watchHelp = helpPanel(body);
+assert.match(watchHelp, /Watch only/);
+assert.doesNotMatch(watchHelp, /Seeds encrypted/);
+assert.match(watchHelp, /30 networks/);
+assert.match(watchHelp, /No signing or sending/);
+assert.match(watchHelp, /Addresses and balances are unencrypted/);
+assert.match(watchHelp, /type="checkbox" role="switch" checked/);
+assert.deepEqual([...watchHelp.matchAll(/<kbd>(.)<\/kbd>/g)].map((m) => m[1]), [...'GWENIRT']);
+assert.match(watchHelp, /coins.llama.fi[^]*api.kraken.com/);
 assert.match(body, /<footer>[\s\S]*?>Help<\/button>/);
 assert.ok(!body.includes('theme-modes'));
 assert.ok(!body.includes('Apply theme'));
@@ -87,10 +97,12 @@ assert.ok(welcome.includes('Test wallets only. Never use real recovery words or 
 checkHeader(body, 'eye-plus', 'Add Watch Only Wallet');
 assert.ok(!welcome.includes('core-loading'));
 assert.ok(!welcome.includes('Browser storage is unavailable'));
+assert.match(helpPanel(welcome), /Experimental[^]*Seeds encrypted locally[^]*offline backup/);
 const profile = core('profile', { accounts: [], action: 'create', group: 'Main', wallet: 'Saved' });
 const { body: returning } = render(App, { props: { ...setup, profile } });
 assert.match(returning, /aria-label="Wallet Management"/);
 assert.ok(returning.includes('No readings yet'));
+assert.ok(returning.includes('No networks yet'));
 assert.doesNotMatch(returning, /<select\b/);
 for (const [label, key] of [['Group', 'g'], ['Wallet', 'w']]) {
   const trigger = returning.match(new RegExp('<button[^>]*role="combobox"[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
@@ -100,6 +112,14 @@ for (const [label, key] of [['Group', 'g'], ['Wallet', 'w']]) {
   assert.ok(returning.includes('id="' + id + '" class="switch-options" role="listbox" aria-label="' + label + '" hidden'));
 }
 assert.doesNotMatch(returning, /class="wallet-group"|Reveal recovery phrase/);
+assert.doesNotMatch(returning, /class="summary-art"/);
+const illustrated = core('profile', {
+  ...profile, action: 'avatar', group: 'Main', wallet: 'Saved', avatarId: 'ac'.repeat(16),
+});
+const illustratedScreen = render(App, { props: { ...setup, profile: illustrated } }).body;
+assert.match(illustratedScreen, /class="summary">[^]*?class="summary-art" aria-hidden="true"/);
+const other = core('profile', { ...illustrated, action: 'create', group: 'Main', wallet: 'Other' });
+assert.doesNotMatch(render(App, { props: { ...setup, profile: other } }).body, /class="summary-art"/);
 const { default: WalletManagement } = await import('./src/WalletManagement.svelte');
 const management = (data, vaultAvailable = true) =>
   render(WalletManagement, { props: { ...data, vaultAvailable, busy: false } }).body;
@@ -149,6 +169,24 @@ const portfolio = core('profile', {
   })),
 });
 const holdings = render(App, { props: { ...setup, profile: portfolio } }).body;
+const { default: RefreshProviders } = await import('./src/RefreshProviders.svelte');
+for (const n of core('networks')) {
+  const { body: card } = render(RefreshProviders, { props: { networks: [n] } });
+  assert.equal(card.includes('Public address'), n.watch);
+  assert.ok(card.includes(n.symbol + ' only'));
+  const hosts = [...(n.watch ? [n.balanceProviders] : []), n.priceProviders];
+  assert.equal(card.match(/<dt>Backup<\/dt>/g)?.length ?? 0, hosts.filter(([, backup]) => backup).length);
+  for (const host of hosts.flat().filter(Boolean)) assert.ok(card.includes(host));
+}
+const providers = holdings.match(/<dialog class="provider-dialog"[^]*?<\/dialog>/)[0];
+assert.equal(providers.match(/class="provider-card"/g)?.length, 2);
+assert.match(providers, /class="provider-card" open/);
+for (const slug of ['base', 'eth']) {
+  assert.ok(providers.includes('#network-' + slug));
+  const n = core('networks').find((network) => network.slug === slug);
+  for (const host of [...n.balanceProviders, ...n.priceProviders]) assert.ok(providers.includes(host));
+}
+assert.doesNotMatch(providers, /0x[0-9a-f]{40}/);
 assert.match(holdings, /Partial total[\s\S]*?1\/3 priced/);
 assert.match(holdings, /<details class="account-group">/);
 assert.equal(holdings.match(/class="holding"/g)?.length, 2);

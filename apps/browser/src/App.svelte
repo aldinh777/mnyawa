@@ -4,7 +4,10 @@
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
+  import Avatar from './Avatar.svelte';
   import AvatarEditor from './AvatarEditor.svelte';
+  import WalletHelp from './WalletHelp.svelte';
+  import RefreshProviders from './RefreshProviders.svelte';
   import Switcher from './Switcher.svelte';
   import WalletManagement from './WalletManagement.svelte';
   import Coin from './Coin.svelte';
@@ -1041,7 +1044,11 @@
             <Icon name="group" size={18} /> Manage
           </button>
         </div>
+        {@const artwork = avatarId(group, wallet)}
         <div class="summary">
+          {#if artwork}
+            <Avatar backdrop name={wallet} id={artwork} {store} />
+          {/if}
           <div class="row heading summary-top">
             <div class="row amount">
               <strong>{hidden ? '••••••' : money(portfolio.total)}</strong>
@@ -1079,19 +1086,8 @@
             </span>
           </div>
         </div>
-        <dialog bind:this={providers} aria-label="Refresh providers">
-          <div class="row heading">
-            <h2>Refresh providers</h2>
-            <CloseButton onclick={() => providers.close()} />
-          </div>
-          <p class="minor">
-            Opening or switching wallets refreshes all holdings. Balance providers receive addresses.
-            Price providers receive asset IDs. Backups may handle failed requests.
-          </p>
-          {#each [...new Set(walletRows.map((r) => r.network))] as slug}
-            <b>{chain(slug).name}</b>{@render sources(chain(slug))}
-          {/each}
-        </dialog>
+        <RefreshProviders bind:this={providers}
+          networks={[...new Set(walletRows.map((r) => r.network))].map(chain)} />
         <div class="row heading holdings">
           <h2>Holdings <span>({walletRows.length})</span></h2>
           <div class="row actions">
@@ -1432,36 +1428,6 @@
       >{/if}
     <button class="secondary" onclick={() => namesDialog.close()}>Close</button>
   </dialog>
-  <dialog bind:this={help} aria-label="Wallet help">
-    <div class="row heading">
-      <h2>{loadVault ? 'Experimental access' : 'Watch-only access'}</h2>
-      <CloseButton label="Close help" onclick={() => help.close()} />
-    </div>
-    <p>
-      30 networks · Native balances only. No signing or sending.
-    </p>
-    <p>
-      Addresses and balances stay unencrypted in this browser, separate from the terminal.
-      Private browsing or clearing site data can erase them.
-    </p>
-    <p>
-      Opening or switching wallets shares addresses with balance providers and asset IDs with
-      price providers. See Refresh providers. Some providers block browser requests.
-    </p>
-    <label class="shortcut-switch"
-      ><input type="checkbox" bind:checked={shortcuts} />Single-key shortcuts</label
-    >
-    <p>
-      T theme · G group · W wallet · E rename group · N new wallet · I add account · R refresh
-    </p>
-    {#if loadVault}<p>
-        Seeds are encrypted locally. Losing both backup and site data means losing access.
-      </p>{/if}
-    <h2 class="quote-title">{#if monero}<Coin n={monero} size={24} />{/if}Monero price</h2>
-    <p>USD price only. Public addresses hide Monero balances.</p>
-    {#if monero}{@render sources(monero)}{/if}
-    <button class="secondary" disabled={!monero || busy || !online} onclick={priceOnly}>Fetch XMR price</button
-    >
-    <p aria-live="polite">{quote}</p>
-  </dialog>
+  <WalletHelp bind:this={help} networks={watchNetworks} {monero} vault={!!loadVault}
+    bind:shortcuts {online} {busy} {priceOnly} {quote} />
 </div>
