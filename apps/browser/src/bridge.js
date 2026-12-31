@@ -77,13 +77,13 @@ export async function lookup(core, op, { network, address, time, backup }, send 
 }
 
 // Two workers can each run a balance and a price request concurrently.
-export async function refreshRows(core, accounts, indices, progress, send, priceMarket) {
+export async function refreshRows(core, accounts, indices, progress, send, priceMarket, signal) {
   const next = accounts.slice();
   const pending = indices.values();
   const quotes = new Map();
   async function read(key, item) {
     try {
-      const reading = await lookup(core, key, item, send);
+      const reading = await lookup(core, key, item, send, signal);
       let status = reading.backup ? 'Primary failed · Backup OK' : 'Primary OK';
       if (key === 'price') {
         try {
@@ -92,18 +92,22 @@ export async function refreshRows(core, accounts, indices, progress, send, price
             'previous',
             { network: item.network, ...reading },
             send,
+            signal,
           );
         } catch {
+          signal?.throwIfAborted();
           status += ' · 24h unavailable';
         }
       }
       return { reading, status };
     } catch {
+      signal?.throwIfAborted();
       return { status: 'Failed' };
     }
   }
   async function worker() {
     for (const i of pending) {
+      signal?.throwIfAborted();
       const item = { ...accounts[i] };
       const status = {};
       // A scan already checked balances. Share one quote per market after saving.
@@ -118,10 +122,24 @@ export async function refreshRows(core, accounts, indices, progress, send, price
           status[key] = result.status + (!result.reading && item[key] ? ' · Saved' : '');
         }),
       );
+      signal?.throwIfAborted();
       next[i] = item;
       progress(i, status);
     }
   }
   await Promise.all([worker(), worker()]);
   return next;
+}
+
+// A pending request must never roll back wallet edits or revive removed accounts.
+export function mergeReadings(current, refreshed, indices, signal) {
+  signal.throwIfAborted();
+  const merged = current.slice();
+  for (const i of indices) {
+    const { network, address, balance, price } = refreshed[i];
+    if (current[i]?.network !== network || current[i].address !== address)
+      throw new Error('Accounts changed. Refresh again.');
+    merged[i] = { ...current[i], balance, price };
+  }
+  return merged;
 }

@@ -164,7 +164,6 @@
       } else if (newWallet) {
         const add = pending ?? result.record;
         await save(
-          accounts,
           { action: 'create', group, wallet: name.trim(), seedId: recordId(add) },
           { add },
         );
@@ -177,7 +176,6 @@
         await show(result);
       } else if (action === 'delete') {
         await save(
-          accounts,
           { action: 'delete', target: 'wallet', subject: { group, wallet }, removeSeed: id },
           { remove: id },
         );

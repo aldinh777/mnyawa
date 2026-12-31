@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { savedTheme, themes } from './src/themes.js';
 import { loadWasm, vaultLoader } from './src/wasm.js';
-import { bridge, lookup, refreshRows } from './src/bridge.js';
+import { bridge, lookup, mergeReadings, refreshRows } from './src/bridge.js';
 import { scanBalances, newAccounts } from './src/scan.js';
 
 const asset = (file) => readFileSync(new URL('./dist/' + file, import.meta.url));
@@ -649,6 +649,45 @@ test('bounded refresh preserves cached balances and never reuses stale compariso
   );
   assert.equal(failed[0].price.previous, undefined);
   assert.equal(failed[0].price.units, '3000000000000');
+});
+
+test('leaving a wallet stops queued refreshes, retries and progress', async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const pending = [];
+  const accounts = ['base', 'eth', 'arb'].map((network) => ({ ...item, network }));
+  let progress = 0;
+  const request = refreshRows(
+    core, accounts, [0, 1, 2], () => progress++,
+    (_, received) => new Promise((resolve) => pending.push({ resolve, received })),
+    undefined, signal,
+  );
+  assert.equal(pending.length, 4);
+  controller.abort();
+  for (const { resolve, received } of pending) {
+    assert.equal(received, signal);
+    resolve(0);
+  }
+  await assert.rejects(request, { name: 'AbortError' });
+  assert.equal(progress, 0);
+  assert.equal(pending.length, 4);
+});
+
+test('background readings preserve edits and reject stale account targets', () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const price = { units: '2000000000000', time: now };
+  const balance = { units: '100', time: now };
+  const refreshed = [{ ...item, group: 'Old', wallet: 'Old', selected: false, price, balance }];
+  const edited = { ...item, group: 'New', wallet: 'Daily', selected: true };
+  const extra = { ...item, network: 'eth' };
+  assert.deepEqual(mergeReadings([edited, extra], refreshed, [0], signal),
+    [{ ...edited, price, balance }, extra]);
+  for (const rows of [[], [extra], [{ ...item, address: '0x' + 'cd'.repeat(20) }]]) {
+    assert.throws(() => mergeReadings(rows, refreshed, [0], signal), /Accounts changed/);
+  }
+  controller.abort();
+  assert.throws(() => mergeReadings([edited], refreshed, [0], signal), { name: 'AbortError' });
 });
 
 test('explicit NEAR lookup returns only funded names with verified full access', async () => {

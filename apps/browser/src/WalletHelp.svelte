@@ -3,7 +3,7 @@
   import Coin from './Coin.svelte';
   import Icon from './Icon.svelte';
 
-  let { networks, monero, vault, shortcuts = $bindable(), online, busy, priceOnly, quote } = $props();
+  let { networks, monero, vault, shortcuts = $bindable(), online, fetchingQuote, priceOnly, quote } = $props();
   let dialog;
   const featured = $derived(networks.filter((n) => ['btc', 'eth', 'sol', 'near', 'sui'].includes(n.slug)));
   const keys = [
@@ -93,8 +93,8 @@
             <dt>Backup</dt><dd>{monero.priceProviders[1]}</dd>
           </dl>
         {/if}
-        <button class="secondary" disabled={!monero || busy || !online} onclick={priceOnly}>
-          <Icon name="chart" size={18} /> Fetch XMR price
+        <button class="secondary" aria-busy={fetchingQuote} disabled={!monero || fetchingQuote || !online} onclick={priceOnly}>
+          <Icon name="chart" size={18} /> {fetchingQuote ? 'Fetching XMR price…' : 'Fetch XMR price'}
         </button>
         <output aria-live="polite">{quote}</output>
       </div>

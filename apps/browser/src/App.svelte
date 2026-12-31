@@ -1,6 +1,6 @@
 <script>
   import { onMount, tick, untrack } from 'svelte';
-  import { lookup, refreshRows } from './bridge.js';
+  import { lookup, mergeReadings, refreshRows } from './bridge.js';
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
@@ -28,20 +28,9 @@
     navigate('scan');
   }
   async function saveScanned(additions) {
-    await save([...accounts, ...additions]);
+    await save({}, { editRows: (rows) => [...rows, ...additions] });
     home();
-    if (!online) return;
-    busy = true;
-    try {
-      await updateRows(
-        walletRows.map((r) => r.i),
-        true,
-      );
-    } catch (e) {
-      notice = e.message;
-    } finally {
-      busy = false;
-    }
+    if (online) updateRows(walletRows.map((r) => r.i), true);
   }
   let seedAction = $state(''),
     path = $state('');
@@ -67,6 +56,7 @@
     index = $state(-1);
   let busy = $state(false),
     notice = $state(''),
+    fetchingQuote = $state(false),
     quote = $state('');
   let theme = $state(untrack(() => initialTheme)),
     themePicker = $state(),
@@ -107,6 +97,8 @@
     action = $state('rename'),
     status = $state({}),
     progress = $state(''),
+    refreshNotice = $state(''),
+    checkingNames = $state(false),
     namesDialog,
     found = $state.raw([]),
     incomplete = $state(false);
@@ -230,6 +222,7 @@
     const timer = setInterval(() => (clock = Date.now()), 30000);
     if (online) refreshWallet();
     return () => {
+      cancelRefresh();
       clearInterval(timer);
       window.removeEventListener('online', connectivity);
       window.removeEventListener('offline', connectivity);
@@ -337,16 +330,28 @@
       const id = blob
         ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
         : null;
-      await save(accounts, { action: 'avatar', group, wallet, avatarId: id },
+      await save({ action: 'avatar', group, wallet, avatarId: id },
         blob ? { avatar: { id, blob } } : undefined);
     } finally {
       busy = false;
     }
   }
-  async function save(next, changes = {}, storageChange) {
-    const profile = core('profile', { accounts: next, menu, ...changes });
-    await store(profile.accounts, profile.menu, storageChange);
-    updated = profile;
+  // Only serialize local commits. Each edit sees the latest profile, even if a
+  // refresh finished while the previous IndexedDB transaction was in flight.
+  let writes = Promise.resolve();
+  function save(changes = {}, { editRows = (rows) => rows, ...storageChange } = {}) {
+    if (['select', 'create', 'group'].includes(changes.action) ||
+        (changes.action === 'delete' && changes.subject?.group === menu.group &&
+          (changes.target === 'group' || changes.subject.wallet === menu.wallet))) {
+      cancelRefresh();
+    }
+    const write = writes.then(async () => {
+      const profile = core('profile', { accounts: editRows(accounts), menu, ...changes });
+      await store(profile.accounts, profile.menu, storageChange);
+      updated = profile;
+    });
+    writes = write.catch(() => {});
+    return write;
   }
   async function manage(changes, dialog) {
     if (busy || !ready) return;
@@ -355,11 +360,11 @@
     try {
       const active = changes.subject?.group === group &&
         (changes.target === 'group' || changes.subject.wallet === wallet);
-      await save(accounts, changes);
+      await save(changes);
       dialog?.close();
       if (stage !== 'management' || !groups.length) home();
       if (online && (changes.action === 'select' || (changes.action === 'delete' && active)))
-        await updateRows(walletRows.map((r) => r.i));
+        updateRows(walletRows.map((r) => r.i));
     } catch (e) {
       if (dialog?.open) renameError = e.message;
       else notice = e.message;
@@ -371,7 +376,7 @@
     if (busy || !ready) return;
     busy = true;
     try {
-      await save(accounts, { target, subject, action: 'move', to, destination });
+      await save({ target, subject, action: 'move', to, destination });
     } finally {
       busy = false;
     }
@@ -383,7 +388,9 @@
     if (busy) return;
     busy = true;
     try {
-      await save(accounts.map((a, j) => (ids.includes(j) ? { ...a, selected: j === i } : a)));
+      await save({}, {
+        editRows: (rows) => rows.map((a, j) => (ids.includes(j) ? { ...a, selected: j === i } : a)),
+      });
     } catch (e) {
       notice = e.message;
     } finally {
@@ -622,24 +629,35 @@
       notice = e.message;
     }
   }
-  function edit(i, action) {
+  function reviewRemoval(i) {
     if (busy) return;
     index = i;
     path = '';
     selected = chain(accounts[i].network);
     address = accounts[i].address;
-    if (action === 'refresh') refresh();
-    else navigate(action);
+    navigate('remove');
+  }
+
+  let refreshController;
+  function cancelRefresh() {
+    refreshController?.abort();
+    refreshController = undefined;
+    progress = refreshNotice = '';
   }
   async function updateRows(indices, pricesOnly = false) {
-    if (!indices.length) return;
+    if (refreshController || !indices.length || !online) return;
+    const controller = new AbortController();
+    refreshController = controller;
+    const { signal } = controller;
+    const snapshot = accounts;
     let done = 0;
+    refreshNotice = '';
     progress = 'Updating 0 / ' + indices.length;
     const results = {};
     try {
       const next = await refreshRows(
         core,
-        accounts,
+        snapshot,
         indices,
         (i, state) => {
           results[i] = state;
@@ -647,59 +665,48 @@
         },
         undefined,
         pricesOnly ? (n) => chain(n).market : undefined,
+        signal,
       );
-      if (
-        indices.some(
-          (i) => next[i].balance !== accounts[i].balance || next[i].price !== accounts[i].price,
-        )
-      ) {
-        await save(next);
+      signal.throwIfAborted();
+      if (indices.some((i) => next[i].balance !== snapshot[i].balance || next[i].price !== snapshot[i].price)) {
+        await save({}, { editRows: (rows) => mergeReadings(rows, next, indices, signal) });
       }
+      signal.throwIfAborted();
       status = { ...status, ...results };
       const failed = Object.values(results).filter((row) =>
         Object.values(row).some((s) => s.startsWith('Failed')),
       ).length;
-      notice = failed
-        ? `Could not fully update ${failed} ${failed === 1 ? 'holding' : 'holdings'}. Any saved readings were kept.`
-        : '';
-    } finally {
-      progress = '';
-    }
-  }
-  async function refreshWallet() {
-    if (busy || !ready || !online || !walletRows.length) return;
-    busy = true;
-    notice = '';
-    try {
-      await updateRows(walletRows.map((r) => r.i));
+      if (failed) refreshNotice =
+        `Could not fully update ${failed} ${failed === 1 ? 'holding' : 'holdings'}. Any saved readings were kept.`;
     } catch (e) {
-      notice = e.message;
+      if (!signal.aborted) refreshNotice = e.message;
     } finally {
-      busy = false;
+      if (refreshController === controller) {
+        refreshController = undefined;
+        progress = '';
+      }
     }
   }
-  async function refresh() {
+  function refreshWallet() {
+    if (busy || !ready) return;
+    updateRows(walletRows.map((r) => r.i));
+  }
+  async function saveAndFetch() {
     if (busy || !ready || !online) return;
     busy = true;
     notice = '';
     try {
-      let i = index;
-      if (i === -1) {
-        const item = reviewedAccount();
-        if (path) item.path = path;
-        i = accounts.length;
-        await save([...accounts, item], {
-          action: 'select',
-          group: item.group,
-          wallet: item.wallet,
-        });
-        home();
-      }
-      await updateRows([i]);
+      const item = reviewedAccount();
+      if (path) item.path = path;
+      await save(
+        { action: 'select', group: item.group, wallet: item.wallet },
+        { editRows: (rows) => [...rows, item] },
+      );
+      home();
+      updateRows([accounts.length - 1]);
     } catch (e) {
       notice = e.message;
     } finally {
-      index = -1;
       busy = false;
     }
   }
@@ -710,7 +717,7 @@
     const item = accounts[detailIndex];
     details.close();
     try {
-      progress = 'Checking linked NEAR names…';
+      checkingNames = true;
       const result = await lookup(core, 'names', item);
       incomplete = result.incomplete;
       found = result.matches.filter(
@@ -721,7 +728,7 @@
     } catch {
       notice = 'Could not verify linked names. Try again later.';
     } finally {
-      progress = '';
+      checkingNames = false;
       busy = false;
     }
   }
@@ -730,18 +737,18 @@
     busy = true;
     namesDialog.close();
     try {
-      const next = accounts.slice();
+      const additions = [];
       for (const match of found) {
         const a = core('review', {
-          accounts: next,
+          accounts: [...accounts, ...additions],
           group,
           wallet,
           network: 'near',
           address: match.address,
         });
-        next.push({ ...a, balance: match.balance });
+        additions.push({ ...a, balance: match.balance });
       }
-      await save(next);
+      await save({}, { editRows: (rows) => [...rows, ...additions] });
     } catch (e) {
       notice = e.message;
     } finally {
@@ -751,7 +758,8 @@
   async function remove() {
     busy = true;
     try {
-      await save(core('remove', { accounts, index }));
+      cancelRefresh();
+      await save({}, { editRows: (rows) => core('remove', { accounts: rows, index }) });
       status = {};
       home();
     } catch (e) {
@@ -761,15 +769,15 @@
     }
   }
   async function priceOnly() {
-    busy = true;
-    notice = '';
+    if (fetchingQuote || !online || !monero) return;
+    fetchingQuote = true;
     quote = '';
     try {
       quote = money((await lookup(core, 'price', { network: monero.slug })).display);
     } catch {
       quote = 'Price unavailable. The provider may be offline or blocking browser requests.';
     } finally {
-      busy = false;
+      fetchingQuote = false;
     }
   }
 </script>
@@ -1064,7 +1072,7 @@
             <div class="row refresh-tools">
               <button
                 class="icon" class:updating={!!progress} aria-label="Refresh wallet" title="Refresh wallet (R)"
-                disabled={busy || !online || !walletRows.length}
+                disabled={busy || !!progress || !online || !walletRows.length}
                 onclick={refreshWallet}
                 aria-keyshortcuts={shortcuts ? 'r' : undefined}
                 ><Icon name="refresh" /></button
@@ -1080,9 +1088,13 @@
                   >{money(portfolio.change.usd)} ({portfolio.change.percent})</span> 24h
               </span>
             {/if}
-            <span>
-              {portfolio.priced === 0 ? 'No readings yet' : portfolio.priced < walletRows.length ? 'Partial total' : 'Saved readings'}
-              · {portfolio.priced}/{walletRows.length} priced
+            <span role="status">
+              {#if progress}
+                {progress}
+              {:else}
+                {portfolio.priced === 0 ? 'No readings yet' : portfolio.priced < walletRows.length ? 'Partial total' : 'Saved readings'}
+                · {portfolio.priced}/{walletRows.length} priced
+              {/if}
             </span>
           </div>
         </div>
@@ -1119,7 +1131,7 @@
               }} />
           </div>
         {/if}
-        {#if progress}<p role="status">{progress}</p>{/if}
+        {#if checkingNames}<p role="status">Checking linked NEAR names…</p>{/if}
         {#each sections as section (section.ids.join(','))}
           {@const i = section.i}
           {@const row = portfolio.rows[i]}
@@ -1288,8 +1300,8 @@
             Opening or switching wallets refreshes balances and prices, never history.
             Failed requests may use backup providers.
           </p>
-          <button class="primary" disabled={busy || !online} onclick={refresh}>
-            {busy ? 'Updating…' : 'Save and fetch'}
+          <button class="primary" disabled={busy || !online} onclick={saveAndFetch}>
+            {busy ? 'Saving…' : 'Save and fetch'}
             <Icon name="arrow" />
           </button>
         {/if}
@@ -1300,7 +1312,8 @@
         </div>
       {/if}
 
-      {#if notice}<div class="notice failure" role="alert">{notice}</div>{/if}
+      {#if notice}<div class="notice failure" role="alert">{notice}</div>
+      {:else if stage === 'list' && refreshNotice}<div class="notice failure" role="alert">{refreshNotice}</div>{/if}
       {#if !online && stage !== 'seed' && stage !== 'welcome'}<div class="notice">
           Offline · Connect to add or refresh.
         </div>{/if}
@@ -1407,13 +1420,13 @@
           {#if copied}Address copied{:else if copied === false}Select and copy the address above.{/if}
         </div>{/if}
       <div class="controls">
-        <button disabled={busy || !online} onclick={() => {
+        <button disabled={busy || !!progress || !online} onclick={() => {
+          updateRows([detailIndex]);
           details.close();
-          edit(detailIndex, 'refresh');
         }}><Icon name="refresh" size={16} /> Refresh account</button>
         <button disabled={busy} onclick={() => {
           details.close();
-          edit(detailIndex, 'remove');
+          reviewRemoval(detailIndex);
         }}><Icon name="trash" size={16} /> Delete account</button>
       </div>
     {/if}
@@ -1429,5 +1442,5 @@
     <button class="secondary" onclick={() => namesDialog.close()}>Close</button>
   </dialog>
   <WalletHelp bind:this={help} networks={watchNetworks} {monero} vault={!!loadVault}
-    bind:shortcuts {online} {busy} {priceOnly} {quote} />
+    bind:shortcuts {online} {fetchingQuote} {priceOnly} {quote} />
 </div>
