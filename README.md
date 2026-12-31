@@ -37,6 +37,8 @@ Switch groups and wallets in the portfolio panel. Use **Edit group** to rename a
 
 **Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. See **Refresh providers** for destinations. Press **r** to refresh the wallet or refresh one row. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
+See the [browser animation guide](docs/animations/README.md) for effect names, triggers and motion controls.
+
 Click the palette button or press **t** outside a form field to open the [theme dropdown](brand/Themes.svg). Click a theme to select it. Use the separate sun or moon button to toggle light and dark mode. With the list focused, **↑/↓** changes themes and **←/→** selects dark or light mode. Changes save immediately and spread outward from the button you pressed. With reduced motion enabled, the colors switch instantly. Press **Esc** or click outside to close the dropdown.
 
 Serve the whole `apps/browser/dist/` directory. The page loads `core.wasm` at startup and preloads `vault.wasm` in the background as soon as the core is ready. The first load of each module needs the local server. Browsers can evict cached modules.

@@ -5,6 +5,16 @@
   let { sparks = true } = $props();
   let trail;
   const capacity = 48;
+  const emberSpacing = 48;
+  const embers = $state(Array(24).fill(null));
+
+  function scatter(node, angle) {
+    if (angle === undefined) return;
+    node.style.rotate = angle + 'rad';
+    node.style.setProperty('--travel', -(40 + Math.random() * 80) + 'px');
+    node.style.setProperty('--bend', Math.random() * 70 - 35 + 'deg');
+    node.style.animationDuration = 1.6 + Math.random() * 0.8 + 's';
+  }
 
   onMount(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -13,12 +23,16 @@
     const bursts = new Set();
     let blaze;
     let index = 0;
+    let emberIndex = 0;
+    let untilEmber = emberSpacing / 2;
 
     function reset() {
       last = undefined;
       for (const animation of animations) animation.cancel();
       animations.length = 0;
       index = 0;
+      embers.fill(null);
+      untilEmber = emberSpacing / 2;
       for (const burst of bursts) burst.remove();
       bursts.clear();
       blaze?.remove();
@@ -105,6 +119,18 @@
 
       // Interpolate fast movements, keeping only the last stretch behind the pointer.
       const count = Math.min(24, Math.ceil(distance / 5));
+      // Space embers by distance so pointer event frequency doesn't change the density.
+      const stretch = Math.min(distance, count * 5);
+      for (; untilEmber <= stretch; untilEmber += emberSpacing) {
+        const t = (stretch - untilEmber) / distance;
+        embers[emberIndex] = {
+          x: x - dx * t,
+          y: y - dy * t,
+          angle: Math.random() * 2 * Math.PI,
+        };
+        emberIndex = (emberIndex + 1) % embers.length;
+      }
+      untilEmber -= stretch;
       const angle = Math.atan2(dy, dx);
       for (let i = count - 1; i >= 0; i--) {
         const t = i * 5 / distance;
@@ -161,5 +187,15 @@
 <div class="cursor-trail" aria-hidden="true" bind:this={trail}>
   {#each Array(capacity) as _}
     <i class="trail-flame"></i>
+  {/each}
+  {#each embers as ember}
+    {#key ember}
+      <i
+        class:ember={!!ember}
+        style:left={ember && ember.x + 'px'}
+        style:top={ember && ember.y + 'px'}
+        use:scatter={ember?.angle}
+      ></i>
+    {/key}
   {/each}
 </div>

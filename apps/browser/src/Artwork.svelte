@@ -173,12 +173,3 @@
     </g>
   {/each}
 </svg>
-<button
-  class="art-motion"
-  aria-label={paused ? 'Resume wallet animation' : 'Pause wallet animation'}
-  onclick={() => (paused = !paused)}
->
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d={paused ? 'M6 4L20 12 6 20Z' : 'M6 5h4v14H6zM14 5h4v14h-4z'} />
-  </svg>
-</button>

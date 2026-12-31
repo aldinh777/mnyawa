@@ -1,6 +1,5 @@
 <script>
   import { onMount, tick, untrack } from 'svelte';
-  import { fly } from 'svelte/transition';
   import { lookup, refreshRows } from './bridge.js';
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
@@ -200,13 +199,9 @@
   });
   let welcomeLogo = $state(), headerLogo = $state(), headerTools = $state();
   let headerAnimations = [];
-  const navigationDuration = 380;
+  const navigationDuration = 460;
   function navigationMotion() {
     return !motionPaused && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
-  function slideArtwork(node) {
-    const duration = ready && navigationMotion() && node.offsetWidth ? navigationDuration : 0;
-    return fly(node, { x: '-100%', opacity: 1, duration });
   }
   function visibleLogo() {
     return welcomeLogo?.offsetWidth ? welcomeLogo : headerLogo;
@@ -219,7 +214,7 @@
     headerAnimations.push(
       node.animate(
         [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
-        { duration: navigationDuration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        { duration: navigationDuration, easing: 'cubic-bezier(0.37, 0, 0.63, 1)' },
       ),
     );
   }
@@ -703,6 +698,18 @@
   class:overview={stage === 'list'}
   class:workspace={stage !== 'list' && stage !== 'welcome'}
 >
+  <div class="atmosphere" class:paused={motionPaused} aria-hidden="true">
+    {#each Array(24) as _, i}
+      <i
+        class="ember"
+        style:left={((i * 75.4878 + 5) % 100) + '%'}
+        style:top={((i * 63.821 + 8) % 112) + '%'}
+        style:--drift={((i * 31) % 79) - 39 + 'px'}
+        style:animation-duration={6 + (i % 7) + 's'}
+        style:animation-delay={-(i * 2.73) + 's'}
+      ></i>
+    {/each}
+  </div>
   <WordmarkGradient />
   <a class="skip" href="#content">Skip to content</a>
   {#if !motionPaused && (stage !== 'seed' || seedAction === 'create' || seedAction === 'import')}
@@ -711,7 +718,7 @@
   {#if stage === 'welcome'}
     <aside>
       <div class="wordmark" bind:this={welcomeLogo} role="img" aria-label="Mnyala Wallet">{@render wordmark()}</div>
-      <div class="art-panel" transition:slideArtwork>
+      <div class="art-panel">
         <Artwork bind:paused={motionPaused} />
         <div class="motto">Your keys.<br /><span>Your devices.</span></div>
       </div>
@@ -1302,6 +1309,15 @@
     <footer>
       <Icon name="shield" size={16} /> Clearing site data erases local wallets.
       <button disabled={busy} onclick={() => help.showModal()}>Help</button>
+      <button
+        class="art-motion"
+        aria-label={motionPaused ? 'Resume animations' : 'Pause animations'}
+        onclick={() => (motionPaused = !motionPaused)}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d={motionPaused ? 'M6 4L20 12 6 20Z' : 'M6 5h4v14H6zM14 5h4v14h-4z'} />
+        </svg>
+      </button>
     </footer>
   </main>
   <dialog

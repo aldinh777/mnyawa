@@ -78,10 +78,12 @@ const { body: blocked } = render(App, { props: { core, loadVault: async () => {}
 assert.ok(blocked.includes('Browser storage is unavailable'));
 assert.match(blocked, /aria-label="Create a new wallet"[^>]*disabled/);
 assert.ok(welcome.includes('class="cursor-trail" aria-hidden="true"'));
-assert.ok(welcome.includes('aria-label="Pause wallet animation"'));
 assert.ok(welcome.includes('class="wallet-body"') && welcome.includes('href="#wallet-mark"'));
 assert.ok(!returning.includes('class="wallet-body"'));
-assert.ok(!body.includes('Pause wallet animation'));
+for (const screen of [welcome, body, returning]) {
+  assert.match(screen, /class="atmosphere" aria-hidden="true"/);
+  assert.match(screen, /<footer>[\s\S]*?aria-label="Pause animations"/);
+}
 for (const stop of ['base', 'mid', 'tip']) {
   assert.ok(welcome.includes('stop-color="var(--flame-' + stop + ')"'), 'missing themed ' + stop);
 }
