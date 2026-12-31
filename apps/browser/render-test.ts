@@ -91,11 +91,22 @@ const profile = core('profile', { accounts: [], action: 'create', group: 'Main',
 const { body: returning } = render(App, { props: { ...setup, profile } });
 assert.match(returning, /aria-label="Wallet Management"/);
 assert.ok(returning.includes('No readings yet'));
+assert.doesNotMatch(returning, /<select\b/);
+for (const [label, key] of [['Group', 'g'], ['Wallet', 'w']]) {
+  const trigger = returning.match(new RegExp('<button[^>]*role="combobox"[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
+  assert.ok(trigger?.includes('aria-keyshortcuts="' + key + '"'));
+  assert.ok(trigger.includes('aria-expanded="false"'));
+  const id = trigger.match(/aria-controls="([^"]+)"/)[1];
+  assert.ok(returning.includes('id="' + id + '" class="switch-options" role="listbox" aria-label="' + label + '" hidden'));
+}
 assert.doesNotMatch(returning, /class="wallet-group"|Reveal recovery phrase/);
 const { default: WalletManagement } = await import('./src/WalletManagement.svelte');
 const management = (data, vaultAvailable = true) =>
   render(WalletManagement, { props: { ...data, vaultAvailable, busy: false } }).body;
 const emptyGroup = core('profile', { ...profile, action: 'group', group: 'Empty' });
+const emptyScreen = render(App, { props: { ...setup, profile: emptyGroup } }).body;
+assert.match(emptyScreen, /role="combobox"[^>]*aria-label="Wallet"[^>]* disabled/);
+assert.ok(emptyScreen.includes('No wallets'));
 const tree = management(emptyGroup);
 assert.match(tree, /class="new-group"[^>]*>[\s\S]*?New group[\s\S]*?class="wallet-group"/);
 assert.equal(tree.match(/class="wallet-group"/g)?.length, 2);
@@ -104,6 +115,9 @@ assert.doesNotMatch(tree, /aria-label="Reorder wallet Saved"[^>]*disabled/);
 assert.match(management(profile), /aria-label="Reorder wallet Saved"[^>]*disabled/);
 assert.match(tree, /disabled[^>]*aria-label="Delete group Main/);
 assert.match(tree, /aria-label="Delete group Empty"/);
+assert.match(tree, /aria-label="Edit avatar for Saved"/);
+assert.match(returning, /class="wallet-avatar"/);
+assert.doesNotMatch(returning, /type="file"/);
 assert.doesNotMatch(tree, /disabled[^>]*aria-label="Delete group Empty/);
 assert.doesNotMatch(tree, /Reveal recovery phrase/);
 for (const [units, color, usd, percent] of [

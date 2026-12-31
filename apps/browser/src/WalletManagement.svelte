@@ -1,8 +1,9 @@
 <script>
   import { onDestroy, tick } from 'svelte';
+  import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
-  let { menu, accounts, busy, vaultAvailable, editName, newWallet, startSeed, reorder } = $props();
+  let { menu, accounts, store, editAvatar, busy, vaultAvailable, editName, newWallet, startSeed, reorder } = $props();
   let collapsed = $state([]);
   let moving = $state(null);
   let list = $state();
@@ -291,6 +292,11 @@
             <div class="wallet-entry" data-index={j} data-name={wallet} class:drop-target={placed}>
               <div class="manager-row" class:active-wallet={active}>
                 {@render grip(row)}
+                <button class="avatar-edit" title="Edit wallet avatar" aria-label={'Edit avatar for ' + wallet}
+                  disabled={busy} onclick={() => { moving = null; editAvatar(row.subject); }}>
+                  <Avatar name={wallet} id={menu.avatars?.find(matches)?.id} {store} />
+                  <Icon name="edit" size={13} />
+                </button>
                 <div class="wallet-name">
                   <b>{wallet}</b>
                   <small>{seed ? 'Seed phrase' : 'Watch only'}{#if active} · <strong>Active</strong>{/if}</small>

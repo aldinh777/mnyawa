@@ -4,13 +4,14 @@ export function recordId(record) {
   return Array.from(record.subarray(1, 17), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Profile and vault edits share a revision and commit together across tabs.
+// Profile, avatar and vault edits share a revision and commit together across tabs.
 export async function storage() {
   const db = await new Promise((resolve, reject) => {
-    const open = indexedDB.open('mnyawa-watch', 2);
+    const open = indexedDB.open('mnyawa-watch', 3);
     open.onupgradeneeded = (event) => {
       if (event.oldVersion === 0) open.result.createObjectStore('profiles');
-      open.result.createObjectStore('vaults');
+      if (event.oldVersion < 2) open.result.createObjectStore('vaults');
+      open.result.createObjectStore('avatars');
     };
     open.onerror = open.onblocked = reject;
     open.onsuccess = () => resolve(open.result);
@@ -19,7 +20,7 @@ export async function storage() {
   let revision = 0;
   function transaction(accounts, menu, change) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['profiles', 'vaults'], 'readwrite');
+      const tx = db.transaction(['profiles', 'vaults', 'avatars'], 'readwrite');
       const table = tx.objectStore('profiles');
       const vaults = tx.objectStore('vaults');
       const read = table.get('watch');
@@ -57,6 +58,17 @@ export async function storage() {
             };
           }
           if (change?.remove) vaults.delete(change.remove);
+          const avatars = tx.objectStore('avatars');
+          const next = new Set(menu?.avatars?.map((a) => a.id));
+          const previous = new Set(value.menu?.avatars?.map((a) => a.id));
+          for (const id of previous) {
+            if (!next.has(id)) avatars.delete(id);
+          }
+          for (const id of next) {
+            if (previous.has(id)) continue;
+            if (id !== change?.avatar?.id || !(change.avatar.blob instanceof Blob)) return tx.abort();
+            avatars.add(change.avatar.blob, id);
+          }
           value = { revision: revision + 1, accounts, menu };
           table.put(value, 'watch');
         }
@@ -73,6 +85,12 @@ export async function storage() {
       };
     });
   }
+  transaction.readAvatar = (id) =>
+    new Promise((resolve, reject) => {
+      const read = db.transaction('avatars').objectStore('avatars').get(id);
+      read.onerror = () => reject(new Error('Cannot read this avatar.'));
+      read.onsuccess = () => resolve(read.result);
+    });
   transaction.readVault = (id) =>
     new Promise((resolve, reject) => {
       const read = db.transaction('vaults').objectStore('vaults').get(id);

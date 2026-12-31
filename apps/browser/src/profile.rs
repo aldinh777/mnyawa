@@ -9,7 +9,7 @@ struct Group {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Seed {
+struct WalletRef {
     group: String,
     wallet: String,
     id: String,
@@ -18,7 +18,9 @@ struct Seed {
 #[derive(Default, Serialize, Deserialize)]
 struct Menu {
     #[serde(default)]
-    seeds: Vec<Seed>,
+    seeds: Vec<WalletRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    avatars: Vec<WalletRef>,
     groups: Vec<Group>,
     group: String,
     wallet: String,
@@ -47,29 +49,34 @@ impl Menu {
             g.wallets.push(wallet.into());
         }
     }
+    fn validate_refs(&self, items: &[WalletRef], error: &'static str) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        let mut locations = BTreeSet::new();
+        for item in items {
+            if item.id.len() != 32
+                || !item
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !ids.insert(&item.id)
+                || !locations.insert((&item.group, &item.wallet))
+                || !self
+                    .groups
+                    .iter()
+                    .any(|g| g.name == item.group && g.wallets.contains(&item.wallet))
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
     fn validate(&self) -> Result<()> {
         unique(self.groups.iter().map(|g| &g.name))?;
         for g in &self.groups {
             unique(g.wallets.iter())?;
         }
-        let mut ids = BTreeSet::new();
-        let mut locations = BTreeSet::new();
-        for seed in &self.seeds {
-            if seed.id.len() != 32
-                || !seed
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                || !ids.insert(&seed.id)
-                || !locations.insert((&seed.group, &seed.wallet))
-                || !self
-                    .groups
-                    .iter()
-                    .any(|g| g.name == seed.group && g.wallets.contains(&seed.wallet))
-            {
-                return Err("Invalid seed wallet reference.");
-            }
-        }
+        self.validate_refs(&self.seeds, "Invalid seed wallet reference.")?;
+        self.validate_refs(&self.avatars, "Invalid wallet avatar reference.")?;
         match self.groups.iter().find(|g| g.name == self.group) {
             Some(g)
                 if g.wallets.contains(&self.wallet)
@@ -135,7 +142,7 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
                 if action == "create"
                     && let Some(id) = v["seedId"].as_str()
                 {
-                    m.seeds.push(Seed {
+                    m.seeds.push(WalletRef {
                         group: g.into(),
                         wallet: w.into(),
                         id: id.into(),
@@ -144,6 +151,27 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
             }
             m.group = g.into();
             m.wallet = w.into();
+        }
+        "avatar" => {
+            let group = name(&v["group"])?;
+            let wallet = name(&v["wallet"])?;
+            if !m
+                .groups
+                .iter()
+                .any(|g| g.name == group && g.wallets.iter().any(|w| w == wallet))
+            {
+                return Err("Unknown wallet.");
+            }
+            m.avatars.retain(|a| a.group != group || a.wallet != wallet);
+            match v.get("avatarId") {
+                Some(Value::Null) => {}
+                Some(Value::String(id)) => m.avatars.push(WalletRef {
+                    group: group.into(),
+                    wallet: wallet.into(),
+                    id: id.clone(),
+                }),
+                _ => return Err("Invalid wallet avatar reference."),
+            }
         }
         "rename" | "delete" | "up" | "down" | "move" => {
             let group = v["target"] == "group";
@@ -171,12 +199,12 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
             match action {
                 "rename" => {
                     let new = name(&v["name"])?;
-                    for seed in &mut m.seeds {
-                        if seed.group == group_name {
+                    for item in m.seeds.iter_mut().chain(&mut m.avatars) {
+                        if item.group == group_name {
                             if group {
-                                seed.group = new.into();
-                            } else if seed.wallet == wallet_name {
-                                seed.wallet = new.into();
+                                item.group = new.into();
+                            } else if item.wallet == wallet_name {
+                                item.wallet = new.into();
                             }
                         }
                     }
@@ -229,6 +257,8 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
                         }
                         m.seeds.remove(k);
                     }
+                    m.avatars
+                        .retain(|a| a.group != group_name || a.wallet != wallet_name);
                     wallets.remove(j);
                     if active {
                         m.wallet = wallets.first().cloned().unwrap_or_default();
@@ -262,9 +292,9 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
                             );
                         }
                         target.wallets.insert(k, source);
-                        for seed in &mut m.seeds {
-                            if seed.group == group_name && seed.wallet == wallet_name {
-                                seed.group = destination.into();
+                        for item in m.seeds.iter_mut().chain(&mut m.avatars) {
+                            if item.group == group_name && item.wallet == wallet_name {
+                                item.group = destination.into();
                             }
                         }
                         for account in &mut accounts {

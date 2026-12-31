@@ -4,6 +4,8 @@
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
+  import AvatarEditor from './AvatarEditor.svelte';
+  import Switcher from './Switcher.svelte';
   import WalletManagement from './WalletManagement.svelte';
   import Coin from './Coin.svelte';
   import NetworkPicker from './NetworkPicker.svelte';
@@ -320,9 +322,27 @@
       if (moveFooter) moveNavigationPart(footer, bottom, 'center', transition && 'footer');
     }
   }
-  async function save(next, changes = {}, vaultChange) {
+  let avatarTarget = $state(null);
+  const avatarId = (g, w) => menu?.avatars?.find((a) => a.group === g && a.wallet === w)?.id;
+  function editAvatar({ group, wallet }) {
+    avatarTarget = { group, wallet, id: avatarId(group, wallet) };
+  }
+  async function saveAvatar({ group, wallet }, blob) {
+    if (busy || !ready) throw new Error('Please try again when the wallet is ready.');
+    busy = true;
+    try {
+      const id = blob
+        ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+        : null;
+      await save(accounts, { action: 'avatar', group, wallet, avatarId: id },
+        blob ? { avatar: { id, blob } } : undefined);
+    } finally {
+      busy = false;
+    }
+  }
+  async function save(next, changes = {}, storageChange) {
     const profile = core('profile', { accounts: next, menu, ...changes });
-    await store(profile.accounts, profile.menu, vaultChange);
+    await store(profile.accounts, profile.menu, storageChange);
     updated = profile;
   }
   async function manage(changes, dialog) {
@@ -338,10 +358,6 @@
       if (online && (changes.action === 'select' || (changes.action === 'delete' && active)))
         await updateRows(walletRows.map((r) => r.i));
     } catch (e) {
-      if (changes.action === 'select') {
-        groupMenu.value = group;
-        walletMenu.value = wallet;
-      }
       if (dialog?.open) renameError = e.message;
       else notice = e.message;
     } finally {
@@ -483,10 +499,10 @@
     if (stage !== 'list') return;
     switch (event.key) {
       case 'g':
-        groupMenu.focus();
+        groupMenu.open();
         break;
       case 'w':
-        walletMenu.focus();
+        walletMenu.open();
         break;
       case 'e':
         editName('group');
@@ -989,39 +1005,37 @@
             <h1 tabindex="-1" bind:this={heading}>Wallet Management</h1>
             <CloseButton label="Close wallet management" disabled={busy} onclick={() => navigate('list')} />
           </div>
-          <WalletManagement {menu} {accounts} vaultAvailable={!!loadVault} {busy}
+          <WalletManagement {menu} {accounts} {store} {editAvatar} vaultAvailable={!!loadVault} {busy}
             newWallet={newWalletIn} {editName} {startSeed} {reorder} />
         </div>
       {:else if stage === 'list'}
         <h1 class="sr-only" tabindex="-1" bind:this={heading}>Portfolio</h1>
         <div class="selectors">
-          <Icon name="group" size={17} />
-          <select
-            aria-label="Group"
-            disabled={busy}
+          <Switcher
             bind:this={groupMenu}
-            aria-keyshortcuts={shortcuts ? 'g' : undefined}
-            title="Switch group (g)"
+            label="Group"
             value={group}
-            onchange={(e) =>
-              selectWallet(e.currentTarget.value, walletsFor(e.currentTarget.value)[0])}
-          >
-            {#each groups as g}<option value={g}>{g}</option>{/each}
-          </select>
+            options={menu.groups.map(({ name, wallets }) => ({
+              name, icon: 'group', detail: wallets.length + (wallets.length === 1 ? ' wallet' : ' wallets'),
+            }))}
+            shortcut={shortcuts ? 'g' : undefined}
+            {busy}
+            onselect={(name) => selectWallet(name, walletsFor(name)[0])}
+          />
           <span aria-hidden="true">/</span>
-          <Icon name={seed ? 'lock' : 'wallet'} size={17} />
-          <select
-            aria-label="Wallet"
-            disabled={busy || !wallet}
+          <Switcher
             bind:this={walletMenu}
-            aria-keyshortcuts={shortcuts ? 'w' : undefined}
-            title="Switch wallet (w)"
+            label="Wallet"
+            {store}
             value={wallet}
-            onchange={(e) => selectWallet(group, e.currentTarget.value)}
-          >
-            {#if !wallet}<option value="">No wallets</option>{/if}
-            {#each walletsFor(group) as w}<option value={w}>{w}</option>{/each}
-          </select>
+            options={walletsFor(group).map((name) => {
+              const locked = menu.seeds.some((s) => s.group === group && s.wallet === name);
+              return { name, avatar: avatarId(group, name), icon: locked ? 'lock' : 'eye', detail: locked ? 'Seed phrase' : 'Watch only' };
+            })}
+            shortcut={shortcuts ? 'w' : undefined}
+            {busy}
+            onselect={(name) => selectWallet(group, name)}
+          />
           <button class="manage-link" title="Wallet Management" aria-label="Wallet Management"
             disabled={busy} onclick={() => navigate('management')}>
             <Icon name="group" size={18} /> Manage
@@ -1309,6 +1323,9 @@
       </button>
     </footer>
   </main>
+  {#if avatarTarget}
+    <AvatarEditor target={avatarTarget} {store} save={saveAvatar} close={() => avatarTarget = null} />
+  {/if}
   <dialog
     bind:this={renameDialog}
     aria-labelledby="manage-heading"

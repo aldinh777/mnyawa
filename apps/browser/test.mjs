@@ -696,10 +696,11 @@ test('browser build includes custody worker and preserves linked seed wallets', 
   assert.equal(state.menu.seeds.length, 0);
 });
 
-test('IndexedDB v1 upgrade adds only the vault store and keeps existing public data', async () => {
+test('IndexedDB upgrades v1 and v2 without recreating existing stores', async () => {
   const { storage } = await import('./src/store.js');
   const original = globalThis.indexedDB;
   const created = [];
+  let oldVersion = 1;
   const legacy = { revision: 4, accounts: [item] };
   const db = {
     createObjectStore(name) {
@@ -741,10 +742,10 @@ test('IndexedDB v1 upgrade adds only the vault store and keeps existing public d
   globalThis.indexedDB = {
     open(name, version) {
       assert.equal(name, 'mnyawa-watch');
-      assert.equal(version, 2);
+      assert.equal(version, 3);
       const request = { result: db };
       queueMicrotask(() => {
-        request.onupgradeneeded({ oldVersion: 1 });
+        request.onupgradeneeded({ oldVersion });
         request.onsuccess();
       });
       return request;
@@ -752,7 +753,11 @@ test('IndexedDB v1 upgrade adds only the vault store and keeps existing public d
   };
   try {
     const read = await storage();
-    assert.deepEqual(created, ['vaults']);
+    assert.deepEqual(created, ['vaults', 'avatars']);
+    created.length = 0;
+    oldVersion = 2;
+    await storage();
+    assert.deepEqual(created, ['avatars']);
     const profile = core('profile', { accounts: await read() });
     assert.equal(profile.accounts[0].address, item.address);
     assert.deepEqual(profile.menu.seeds, []);
@@ -833,4 +838,36 @@ test('cancelling an import scan stops queued paths and backup requests', async (
     { name: 'AbortError' },
   );
   assert.equal(calls, 1);
+});
+
+test('avatar references follow inactive wallets independently of account and vault data', () => {
+  const id = 'ab'.repeat(16), seedId = 'cd'.repeat(16);
+  let state = core('profile', { accounts: [item] });
+  const apply = (action, fields) => {
+    state = core('profile', { ...state, action, ...fields });
+  };
+  const wallet = 'Travel';
+  apply('create', { group: 'Work', wallet, seedId });
+  apply('select', { group: 'Main', wallet: 'Watch Only' });
+  assert.throws(() => apply('avatar', { group: 'Work', wallet, avatarId: 'invalid' }));
+  assert.throws(() => apply('avatar', { group: 'Work', wallet: 'Missing', avatarId: id }));
+  const accounts = state.accounts;
+  apply('avatar', { group: 'Work', wallet, avatarId: id });
+  assert.equal(state.menu.group, 'Main');
+  assert.throws(() => apply('avatar', { group: 'Main', wallet: 'Watch Only', avatarId: id }));
+  apply('rename', { target: 'group', subject: { group: 'Work' }, name: 'Away' });
+  apply('rename', { target: 'wallet', subject: { group: 'Away', wallet }, name: 'Daily' });
+  apply('move', { target: 'wallet', subject: { group: 'Away', wallet: 'Daily' }, destination: 'Main', to: 0 });
+  const subject = { group: 'Main', wallet: 'Daily' };
+  assert.deepEqual(state.menu.avatars, [{ ...subject, id }]);
+  assert.deepEqual(state.menu.seeds, [{ ...subject, id: seedId }]);
+  assert.deepEqual(state.accounts, accounts);
+  assert.equal(state.menu.wallet, 'Watch Only');
+  apply('avatar', { ...subject, avatarId: null });
+  assert.equal(state.menu.avatars, undefined);
+  assert.deepEqual(state.menu.seeds, [{ ...subject, id: seedId }]);
+  apply('avatar', { ...subject, avatarId: id });
+  assert.throws(() => apply('delete', { target: 'wallet', subject }));
+  apply('delete', { target: 'wallet', subject, removeSeed: seedId });
+  assert.equal(state.menu.avatars, undefined);
 });
