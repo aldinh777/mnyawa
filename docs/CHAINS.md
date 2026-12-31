@@ -8,6 +8,8 @@
 
 **Browser watch-only status.** The WASM build exposes the same 30 balance targets and 31 price targets. [Synthetic browser checks](../apps/browser/test.mjs) cover the registry, Bitcoin fallback, EVM chain checks, grouped EVM and NEAR accounts, explicit FastNEAR name verification, 24-hour quotes and XMR quote scope. The browser account picker lists 30 watchable networks. Monero price lookup lives in **Help**. Live browser compatibility remains unverified. Native availability does not establish cross-origin access. A blocked request can use only a listed backup, with no proxy.
 
+The browser bundles [logos for all 31 networks](../brand/svg/network-icons.svg) by network ID. The [bundle checks](../apps/browser/test.mjs) compare the icon set to the registry. Monero appears in the price-only Help section.
+
 The [network registry](../crates/chains/src/lib.rs) records the provider, asset, precision and price identifier for each target. The [lookup implementation](../crates/chains/src/provider.rs) defines request methods and response checks.
 
 - [Monero](https://www.getmonero.org/resources/user-guides/view_only.html) requires additional private information for a view-only wallet. Never enter it here. [Zcash](https://zecblock.com/docs) supports transparent t-addresses only.

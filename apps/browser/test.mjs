@@ -419,6 +419,19 @@ test('legacy themes keep brightness and invalid preferences use Mnyala Dark', ()
   }
 });
 
+test('the local sprite covers every registered network without external references', () => {
+  const logos = [...sprite.matchAll(/<symbol id="network-([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g)];
+  assert.deepEqual(logos.map((m) => m[1]).sort(), networks.map((n) => n.slug).sort());
+  const ids = [...sprite.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [, slug, body] of logos) {
+    assert.match(body, /<path /, slug);
+    assert.doesNotMatch(body, /<(?!(?:path|circle|g|defs|linearGradient|stop)\b|\/)|href=|\son\w+=|url\((?!#)/i, slug);
+    for (const [, id] of body.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids.includes(id), slug);
+  }
+  assert.match(asset('licenses.txt').toString(), /@web3icons\/core/);
+});
+
 test('all interface icons are bundled locally without the catalog artwork', () => {
   const symbols = [...sprite.matchAll(/<symbol id="mnyala-([a-z-]+)"/g)].map((m) => m[1]);
   const names = new Set(symbols);

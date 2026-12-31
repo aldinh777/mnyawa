@@ -34,6 +34,12 @@ const hosts = new Set(
 const iconSheet = await readFile('../../brand/svg/ui-icons.svg', 'utf8');
 const icons = iconSheet.match(/<defs>[\s\S]+?<\/defs>/)?.[0];
 if (!icons) throw new Error('Missing interface icons');
+const networkSheet = await readFile('../../brand/svg/network-icons.svg', 'utf8');
+const networkIcons = networkSheet.match(/<symbol id="network-[a-z0-9-]+"[^>]*>[\s\S]*?<\/symbol>/g) ?? [];
+const networkIds = new Set(networkIcons.map((icon) => icon.split('"')[1]));
+for (const { slug } of networks) {
+  if (!networkIds.has('network-' + slug)) throw new Error('Missing network icon: ' + slug);
+}
 async function wordmark(name: string) {
   const template = await readFile(`../../brand/svg/${name}-dark.svg`, 'utf8');
   const viewBox = template.match(/viewBox="([^"]+)"/)?.[1];
@@ -51,7 +57,7 @@ const logos = (full + compact).replaceAll(
   /<path transform="([^"]+)" d="([^"]+)"\/>/g,
   (path, transform, d) => d === letters ? `<use href="#brand-type" transform="${transform}"/>` : path,
 );
-const sprite = `<svg xmlns="http://www.w3.org/2000/svg">${icons}<defs><path id="brand-type" d="${letters}"/></defs>${logos}</svg>`;
+const sprite = `<svg xmlns="http://www.w3.org/2000/svg">${icons}${networkIcons.join('')}<defs><path id="brand-type" d="${letters}"/></defs>${logos}</svg>`;
 const symbols = minify ? sprite.replace(/>\s+</g, '><') : sprite;
 const mark = await readFile('../../brand/svg/mark-cream.svg', 'utf8');
 const bootIcon = await readFile('../../brand/svg/app-icon.svg', 'utf8');
@@ -109,6 +115,7 @@ const links = await Promise.all([
   stylesheet('themes.css', themes),
   stylesheet('app.css', colors + base + (await readFile('./src/app.css', 'utf8'))),
 ]);
+notices.push(await readFile('../../brand/network-icons-LICENSE.txt', 'utf8'));
 notices.push('Dosis\n' + (await readFile(fontDir + '/LICENSE', 'utf8')));
 const html = [
   `<!doctype html>`,

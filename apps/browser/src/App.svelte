@@ -4,6 +4,8 @@
   import { themes, savedTheme } from './themes.js';
   import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
+  import Coin from './Coin.svelte';
+  import NetworkPicker from './NetworkPicker.svelte';
   import WordmarkGradient from './WordmarkGradient.svelte';
   import Artwork from './Artwork.svelte';
   import { fieldFlames, flare } from './flames.js';
@@ -53,7 +55,6 @@
     selected = $state.raw(null);
   let addressField = $state();
   let address = $state(''),
-    query = $state(''),
     index = $state(-1);
   let busy = $state(false),
     notice = $state(''),
@@ -68,13 +69,10 @@
     filter = $state(''),
     detailIndex = $state(-1),
     copied = $state(null);
-  let dialog = $state(),
-    help,
-    search = $state(),
+  let help,
     details,
     heading = $state();
   let creating = $state(true),
-    draftGroup = $state('Main'),
     draftWallet = $state('Watch Only');
   let newGroup = $state(''),
     renameDialog,
@@ -110,7 +108,6 @@
   }
   function previewSeed(slug, candidate) {
     selected = chain(slug);
-    draftGroup = group;
     draftWallet = wallet;
     creating = false;
     index = -1;
@@ -144,11 +141,6 @@
       })
       .filter((s) => s.visible.length),
   );
-  let matches = $derived(
-    watchNetworks.filter((n) =>
-      [n.name, n.symbol, n.slug].some((s) => s.toLowerCase().includes(query.trim().toLowerCase())),
-    ),
-  );
   const money = (s) => {
     if (s == null) return 'Unavailable';
     if (s.startsWith('<')) return s;
@@ -173,16 +165,6 @@
       copied = false;
     }
   }
-  const colors = {
-    btc: '#e57904',
-    eth: '#5367ce',
-    xbt: '#b25300',
-    sol: '#4635a8',
-    trx: '#c23434',
-    ada: '#1c48b8',
-    sui: '#3781bf',
-    pol: '#753cce',
-  };
   const stamp = (t) => {
     if (!t) return 'No reading';
     const min = Math.floor((clock / 1000 - t) / 60);
@@ -470,7 +452,6 @@
     }
     path = '';
     creating = create || !wallet;
-    draftGroup = group;
     draftWallet = creating
       ? walletsFor(group).includes('Watch Only')
         ? ''
@@ -482,14 +463,14 @@
     navigate('add');
   }
   function reviewedAccount() {
-    if (creating && walletsFor(draftGroup.trim()).includes(draftWallet.trim()))
+    if (creating && walletsFor(group).includes(draftWallet.trim()))
       throw new Error('Wallet already exists. Add an account from that wallet instead.');
     return core('review', {
       network: selected.slug,
       address,
       accounts,
       creating,
-      group: draftGroup.trim(),
+      group,
       wallet: draftWallet.trim(),
     });
   }
@@ -513,7 +494,6 @@
     index = -1;
     address = filter = '';
     if (!groups.length) {
-      draftGroup = 'Main';
       draftWallet = 'Watch Only';
       creating = true;
     }
@@ -522,13 +502,6 @@
   function choose(n) {
     selected = n;
     notice = '';
-    dialog.close();
-  }
-  async function picker() {
-    query = '';
-    dialog.showModal();
-    await tick();
-    search.focus();
   }
   async function paste() {
     const field = addressField;
@@ -717,11 +690,6 @@
   onfocusin={dismissThemePicker}
 />
 
-{#snippet coin(n)}
-  <span class="coin" style:background={colors[n.slug] || '#363439'} aria-hidden="true">
-    {#if n.slug === 'eth'}♦{:else if n.slug === 'btc'}₿{:else}{n.symbol.slice(0, 2)}{/if}
-  </span>
-{/snippet}
 {#snippet readingStatus(value)}
   {#if value}
     {#each value.split(' · ') as part, i}
@@ -1148,7 +1116,7 @@
               title="View details"
               onclick={() => showDetails(i)}
             >
-              {@render coin(n)}<span>
+              <Coin {n} /><span>
                 <b>{n.name}</b><small>
                   Account {position + 1} · {n.kind}
                 </small>
@@ -1226,73 +1194,20 @@
           {/if}
         </div>
         {#if !creating}<p>{group} / {wallet}</p>{/if}
-        <form
-          onsubmit={review}
-          oninvalidcapture={(e) => {
-            const parent = e.target.closest('details');
-            if (parent) parent.open = true;
-          }}
-        >
+        <form onsubmit={review}>
           {#if creating}
-            <details class="providers" open={groups.length > 0}>
-              <summary>Wallet settings · {draftGroup} / {draftWallet}</summary>
-              <div class="names">
-                <label
-                  >Group name<input
-                    required
-                    maxlength="18"
-                    autocomplete="off"
-                    bind:value={draftGroup}
-                    list="groups"
-                  /></label
-                >
-                <datalist id="groups"
-                  >{#each groups as g}<option value={g}></option>{/each}</datalist
-                >
-                <label
-                  >Wallet name<input
-                    required
-                    maxlength="18"
-                    autocomplete="off"
-                    placeholder="Wallet name"
-                    bind:value={draftWallet}
-                  /></label
-                >
-              </div>
-              <small>Choose or name a group.</small>
-              <button
-                type="button"
-                class="link"
-                disabled={!ready || busy || !!address.trim()}
-                onclick={() =>
-                  manage({
-                    action: 'create',
-                    group: draftGroup.trim(),
-                    wallet: draftWallet.trim(),
-                  })}>Create empty wallet</button
-              >
-              {#if !groups.length}<button
-                  type="button"
-                  class="link"
-                  disabled={!ready || busy || !!address.trim()}
-                  onclick={() => manage({ action: 'group', group: draftGroup.trim() })}
-                  >Create empty group</button
-                >{/if}
-            </details>{/if}
-          <span class="label" id="net-label">Network</span>
-          <button
-            type="button"
-            class="select"
-            disabled={busy}
-            aria-haspopup="dialog"
-            aria-labelledby="net-label choice"
-            onclick={picker}
-          >
-            {#if selected}{@render coin(selected)}<b id="choice">{selected.name}</b><span
-                >{selected.symbol}</span
-              >
-            {:else}<b id="choice">Choose network</b>{/if}<Icon name="down" />
-          </button>
+            <label>
+              Wallet name<input
+                required
+                maxlength="18"
+                autocomplete="off"
+                bind:value={draftWallet}
+                disabled={busy}
+              />
+            </label>
+            <small>Group · {group}</small>
+          {/if}
+          <NetworkPicker networks={watchNetworks} {selected} disabled={busy} onchoose={choose} />
           <label for="address">Public address</label>
           <div class="entry">
             <textarea
@@ -1322,6 +1237,14 @@
           <button class="primary" disabled={!ready || busy}>
             Review address <Icon name="arrow" />
           </button>
+          {#if creating}
+            <button
+              type="button"
+              class="secondary"
+              disabled={!ready || busy || !draftWallet.trim() || !!address.trim()}
+              onclick={() => manage({ action: 'create', group, wallet: draftWallet.trim() })}
+            >Create empty wallet</button>
+          {/if}
         </form>
       {:else}
         <div class="row heading">
@@ -1334,10 +1257,10 @@
           />
         </div>
         <p>
-          {stage === 'remove' ? group : draftGroup} / {stage === 'remove' ? wallet : draftWallet}
+          {group} / {stage === 'remove' ? wallet : draftWallet}
         </p>
         <div class="identity review">
-          {@render coin(selected)}
+          <Coin n={selected} />
           <div><b>{selected.name} · {selected.symbol}</b><small>{selected.scope}</small></div>
         </div>
         <code>{address}</code>
@@ -1423,36 +1346,6 @@
       >
     </form>
   </dialog>
-  {#if stage === 'add'}
-    <dialog bind:this={dialog} aria-label="Choose a network">
-      <div class="row heading">
-        <h2>Choose network</h2>
-        <button class="icon" aria-label="Close" onclick={() => dialog.close()}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <div class="search">
-        <Icon name="search" /><input
-          aria-label="Search networks"
-          bind:this={search}
-          bind:value={query}
-          placeholder="Search by network or ticker"
-          onkeydown={(e) => {
-            if (e.key === 'Enter' && matches.length) choose(matches[0]);
-          }}
-        />
-      </div>
-      <div class="options">
-        {#each matches as n (n.slug)}
-          <button class="option" class:active={n.slug === selected?.slug} onclick={() => choose(n)}>
-            {@render coin(n)}<span>{n.name}</span><small>
-              {n.symbol}
-            </small>
-          </button>
-        {:else}<p>No matching network</p>{/each}
-      </div>
-    </dialog>
-  {/if}
   <dialog bind:this={details} aria-label="Holding details" onclose={() => (detailIndex = -1)}>
     {#if detailIndex >= 0 && accounts[detailIndex]}
       {@const a = accounts[detailIndex]}
@@ -1460,7 +1353,7 @@
       {@const row = portfolio.rows[detailIndex]}
       <div class="row heading">
         <div class="identity">
-          {@render coin(n)}
+          <Coin {n} />
           <h2>{n.name}</h2>
         </div>
         <button class="icon" aria-label="Close details" onclick={() => details.close()}>
@@ -1536,7 +1429,7 @@
     {#if loadVault}<p>
         Seeds are encrypted locally. Losing both backup and site data means losing access.
       </p>{/if}
-    <h2 class="quote-title">Monero price</h2>
+    <h2 class="quote-title">{#if monero}<Coin n={monero} size={24} />{/if}Monero price</h2>
     <p>USD price only. Public addresses hide Monero balances.</p>
     {#if monero}{@render sources(monero)}{/if}
     <button class="secondary" disabled={!monero || busy || !online} onclick={priceOnly}>Fetch XMR price</button

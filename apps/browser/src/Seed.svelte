@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { backupPositions, vaultOperation } from './seed.js';
   import CloseButton from './CloseButton.svelte';
+  import NetworkPicker from './NetworkPicker.svelte';
   import SeedGrid from './SeedGrid.svelte';
   import { recordId } from './store.js';
 
@@ -105,10 +106,10 @@
       bytes.fill(0);
     }
   }
-  async function choose() {
+  async function choose(n) {
+    network = n.slug;
     contract = '';
     contracts = [];
-    if (!network) return;
     busy = true;
     message = '';
     try {
@@ -120,9 +121,11 @@
       busy = false;
     }
   }
+  const needsNetwork = $derived(action === 'derive' && (!network || (contracts.length > 0 && !contract)));
+
   async function submit(event) {
     event.preventDefault();
-    if (busy || signal.aborted) return;
+    if (busy || signal.aborted || needsNetwork) return;
     message = '';
     busy = true;
     try {
@@ -245,12 +248,12 @@
       <p>{group} / {newWallet ? name : wallet}</p>
     {/if}
     {#if action === 'derive'}
-      <label
-        >Network<select required bind:value={network} onchange={choose} disabled={busy}>
-          <option value="">Choose network</option>
-          {#each networks as n}<option value={n.slug}>{n.name} · {n.symbol}</option>{/each}
-        </select></label
-      >
+      <NetworkPicker
+        {networks}
+        selected={networks.find((n) => n.slug === network)}
+        disabled={busy}
+        onchoose={choose}
+      />
       {#if contracts.length}
         <label
           >Contract<select required bind:value={contract} disabled={busy}>
@@ -309,7 +312,7 @@
     {#if message}<p class="notice failure" role="alert">{message}</p>{/if}
     <button
       class="primary"
-      disabled={busy || (action === 'derive' && (!network || (contracts.length && !contract)))}
+      disabled={busy || needsNetwork}
     >
       {busy
         ? 'Working…'

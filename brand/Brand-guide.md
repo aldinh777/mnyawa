@@ -54,6 +54,8 @@ The [terminal palettes](../apps/tui/src/tui/theme.rs) define the [catalog](theme
 
 After changing the palettes or logo templates, run `node scripts/brand-themes.mjs` from the project root with `rsvg-convert` installed. Run `node scripts/brand-themes.mjs --check` to verify the generated sources and PNG dimensions without rebuilding.
 
+The [network icon sheet](svg/network-icons.svg) pairs each network ID with its logo. Keep the network name visible alongside the logo. Several networks share a ticker or mark. See [source credits](../THIRD_PARTY.md#network-logos).
+
 The [interface icon sheet](svg/ui-icons.svg) doubles as an SVG sprite. Open it to browse all 28 names. The browser build exports the symbols to `symbols.svg` alongside the wordmarks. Use the same symbol for the same action across screens.
 
 - Draw on a 24 × 24 grid with a 1.8-unit stroke, rounded caps and rounded joins. Use `currentColor` so themes control contrast.

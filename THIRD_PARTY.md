@@ -28,6 +28,12 @@ The brand wordmarks and identity board use outlines from Dosis. The browser serv
 
 The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The same file includes the MIT notices for Svelte, clsx, esm-env and devalue. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The watch-only browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation. The separate test worker uses the existing Rust vault and derivation dependencies listed above, including bitcoin and bip39. It excludes reqwest and the Monero scanner.
 
+### Network logos
+
+The [network icon sheet](brand/svg/network-icons.svg) uses [Web3Icons core 4.1.1](https://www.npmjs.com/package/@web3icons/core/v/4.1.1) (MIT). The logos use the background network variants except for Solana and Internet Computer (branded), and Monero, Zcash and Kaspa (token backgrounds). Hyperliquid and HyperEVM share the HyperEVM mark with contrasting colors. The sheet uses circular backgrounds and local gradient IDs.
+
+Ethereum and Dogecoin come from [Cryptocurrency Icons](https://github.com/spothq/cryptocurrency-icons) (CC0). Bitcoin Blake2b uses its [project icon](https://bitcoin-blake2b.org/media/logo.svg). Bittensor uses the [project header mark](https://bittensor.com/). The browser bundles the [notices and source credits](brand/network-icons-LICENSE.txt) in `licenses.txt`. Network marks identify their respective projects.
+
 ## Terminal QR codes
 
 [qrcode 0.14.1](https://github.com/kennytm/qrcode-rust) uses the following MIT license. Include it with distributions.

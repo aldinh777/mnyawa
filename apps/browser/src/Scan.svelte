@@ -1,5 +1,6 @@
 <script>
   import { onDestroy, onMount, tick } from 'svelte';
+  import Coin from './Coin.svelte';
   import { scanBalances, newAccounts } from './scan.js';
   let { core, candidates, chain, accounts, group, wallet, online, accept, close } = $props();
   const markers = {
@@ -81,13 +82,13 @@
   </p>
   <div class="scan-list">
     {#each samples as t}
-      <div><b>{chain(t.network).name}</b><small>{t.path}</small><code>{t.address}</code></div>
+      <div><b><Coin n={chain(t.network)} size={20} />{chain(t.network).name}</b><small>{t.path}</small><code>{t.address}</code></div>
     {/each}
   </div>
   <details class="providers">
     <summary>{candidates.length} addresses, paths and providers</summary>
     {#each candidates as t}
-      <p><b>{chain(t.network).name}</b> · {t.path}</p>
+      <p><b><Coin n={chain(t.network)} size={20} />{chain(t.network).name}</b> · {t.path}</p>
       <code>{t.address}</code>
       <small>Balance · {chain(t.network).balanceHosts}</small>
       <small>Price after saving · {chain(t.network).priceHosts}</small>
@@ -120,7 +121,7 @@
       <div class="scan-list">
         {#each additions as t, i}
           <div>
-            <b>{chain(t.network).name} · {balances[i].balance} {chain(t.network).symbol}</b>
+            <b><Coin n={chain(t.network)} size={20} />{chain(t.network).name} · {balances[i].balance} {chain(t.network).symbol}</b>
             <small>{t.path ?? 'Verified NEAR name'}</small><code>{t.address}</code>
           </div>
         {/each}
@@ -143,7 +144,7 @@
     {#each networks as n}
       {@const state = results[n]?.state ?? 'Queued'}
       <li data-state={state}>
-        <b>{chain(n).name}</b>
+        <b><Coin n={chain(n)} size={20} />{chain(n).name}</b>
         <small><span aria-hidden="true">{markers[state]}</span>{state}</small>
       </li>
     {/each}

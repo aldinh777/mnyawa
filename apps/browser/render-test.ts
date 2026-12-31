@@ -39,7 +39,8 @@ for (const text of [
   'Switch to light mode',
   ...themes.flatMap((theme) => [theme.name, theme.dark]),
   'Watch a public address',
-  'Group name',
+  'Group · Main',
+  'Create empty wallet',
   'Wallet name',
   'Review address',
   'Choose network',
@@ -50,6 +51,8 @@ for (const text of [
 ]) {
   assert.ok(body.includes(text), 'missing ' + text);
 }
+assert.doesNotMatch(body, /Group name|Wallet settings|Create empty group|list="groups"/);
+assert.match(body, /Wallet name<input[^>]*value="Watch Only"/);
 assert.ok(!body.includes('font-picker'));
 assert.match(body, /aria-label="Dark mode" aria-pressed="true"[^>]*>[\s\S]*?#mnyala-sun/);
 assert.ok(body.indexOf('aria-label="Dark mode"') > body.indexOf('id="theme-options"'));
@@ -62,6 +65,11 @@ assert.ok(body.includes('aria-controls="theme-options"'));
 assert.ok(body.includes('role="radiogroup"'));
 assert.ok(!body.includes('<dialog class="appearance"'));
 const picker = body.split('aria-label="Choose a network"')[1].split('</dialog>')[0];
+for (const n of core('networks')) {
+  const icon = `href="#network-${n.slug}"`;
+  assert.equal(picker.includes(icon), n.watch, n.slug);
+  assert.ok(body.includes(icon), n.slug);
+}
 assert.ok(!picker.includes('Monero') && !picker.includes('XMR'));
 assert.ok(!body.includes('https://'));
 console.log('Svelte onboarding markup and network picker passed');
@@ -120,7 +128,15 @@ assert.ok(!body.includes('Import recovery phrase'));
 assert.ok(!body.includes('>Cancel<'));
 const { default: Seed } = await import('./src/Seed.svelte');
 for (const action of ['create', 'import', 'derive', 'reveal', 'delete']) {
-  const { body: screen } = render(Seed, { props: { action, networks: [] } });
+  const networks = core('networks').filter((n) => n.watch);
+  const { body: screen } = render(Seed, { props: { action, networks } });
+  if (action === 'derive') {
+    assert.equal(screen.split('aria-label="Choose a network"')[1].split('</dialog>')[0], picker);
+    assert.match(screen, /aria-label="Search networks"/);
+    assert.doesNotMatch(screen, /<select/);
+  } else {
+    assert.doesNotMatch(screen, /aria-label="Choose a network"/);
+  }
   assert.match(screen, /class="row heading">\s*<h1[\s\S]*<\/h1>[\s\S]*aria-label="Close"[\s\S]*#mnyala-close/);
   assert.ok(!screen.includes('Cancel'));
 }

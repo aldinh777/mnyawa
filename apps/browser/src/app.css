@@ -464,22 +464,25 @@ header .wordmark {
   font-weight: 450;
   color: var(--muted);
 }
-.select svg,
+.select svg:not(.coin),
 .paste,
 .option small {
   margin-left: auto;
 }
 .coin {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
+  vertical-align: middle;
   border-radius: 50%;
-  color: #fff;
-  width: 32px;
-  height: 32px;
-  font-size: 13px;
-  font-weight: 700;
+  outline: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.missing-symbols .coin {
+  display: none;
+}
+.quote-title .coin,
+.scan-list .coin,
+.network-grid .coin,
+.providers .coin {
+  margin-right: 7px;
 }
 .select:hover {
   border-color: var(--action);
@@ -745,13 +748,11 @@ button.identity small {
     justify-self: end;
   }
 }
-.names,
 .selectors {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-.names label,
 .selectors label {
   margin: 0;
 }
@@ -767,8 +768,9 @@ button.identity small {
   padding: 11px 12px;
   font-weight: 500;
 }
-.names + small {
-  margin: 9px 0 22px;
+.workspace small + .label,
+.seed-form p + .label {
+  margin-top: 23px;
 }
 dialog form .primary {
   margin-top: 16px;
@@ -1412,9 +1414,6 @@ dialog form .primary {
   .start-choices button {
     padding: 14px;
     gap: 10px;
-  }
-  .names {
-    grid-template-columns: minmax(0, 1fr);
   }
   .portfolio-title {
     align-items: flex-start;
