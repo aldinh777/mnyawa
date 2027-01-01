@@ -316,5 +316,16 @@ pub fn update(v: &Value, mut accounts: Vec<Value>) -> Result<Value> {
         _ => return Err("Unknown menu action."),
     }
     m.validate()?;
+    let mut scans = BTreeSet::new();
+    for account in accounts.iter().filter(|a| a["network"] == "xmr") {
+        let seed = m
+            .seeds
+            .iter()
+            .find(|s| account["group"] == s.group && account["wallet"] == s.wallet)
+            .ok_or("Monero needs a saved seed wallet.")?;
+        if account["scanId"] != seed.id || !scans.insert(&seed.id) {
+            return Err("Invalid Monero wallet link.");
+        }
+    }
     Ok(json!({"menu":m,"accounts":accounts}))
 }

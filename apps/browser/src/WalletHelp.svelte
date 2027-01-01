@@ -86,7 +86,7 @@
         <Icon name="down" size={16} />
       </summary>
       <div class="provider-route">
-        <small>Price only. A public address cannot show a Monero balance.</small>
+        <small>A public address cannot show a Monero balance. {#if vault}In a saved seed wallet, choose Add account → Monero to scan locally.{/if}</small>
         {#if monero}
           <dl>
             <dt>Primary</dt><dd>{monero.priceProviders[0]}</dd>

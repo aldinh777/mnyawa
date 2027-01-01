@@ -1,5 +1,7 @@
 //! Watch-only native assets and manually selected tokens. Never infer network identity from a ticker.
 mod address;
+pub const MONERO_NODE: &str = "https://xmr-node.cakewallet.com:18081";
+pub const MONERO_PATH: &str = "m/44'/128'/0'/0/0";
 const FASTNEAR_API: &str = "api.fastnear.com";
 pub const FASTNEAR_RPC: &str = "free.rpc.fastnear.com";
 mod market;
@@ -386,7 +388,7 @@ thread_local! {
     pub static BROWSER_TIME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "browser-derivation"))]
 pub mod monero;
 #[cfg(any(not(target_arch = "wasm32"), feature = "browser-derivation"))]
 pub mod recovery;

@@ -210,7 +210,8 @@ fn dispatch(v: &Value) -> Result<Value> {
     let op = v["op"].as_str().ok_or("Missing action")?;
     if op == "networks" {
         return Ok(Value::Array(NETWORKS.iter().map(|n|json!({
-            "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":if n.slug=="hypercore" {"Spot HYPE, Spot tokens and Earn supplies"} else {n.scope()},"watch":n.enabled(),"kind":n.account_type(),
+            "scanNode":(n.slug=="xmr").then_some(mnyawa_chains::MONERO_NODE),
+            "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":if n.slug=="xmr" {"Manual scan · Cake Wallet BIP39 primary address"} else if n.slug=="hypercore" {"Spot HYPE, Spot tokens and Earn supplies"} else {n.scope()},"watch":n.enabled(),"kind":n.account_type(),
             "staking":staking::providers(n),"stakeLink":n.stake_link().map(|(label,_)|label),
             "tokens":n.supports_tokens(),"tokenProviders":n.token_hosts(),
             "market":n.market_id(),"balanceHosts":n.balance_hosts(),"priceHosts":n.price_host(),
@@ -241,7 +242,21 @@ fn dispatch(v: &Value) -> Result<Value> {
     let mut records = Vec::new();
     for (i, a) in accounts.iter().enumerate() {
         let n = network(a)?;
-        let addr = address(n, a)?;
+        let addr = if n.slug == "xmr" {
+            use monero_address::{AddressType, MoneroAddress, Network as Chain};
+            let raw = a["address"].as_str().ok_or("Missing Monero address")?;
+            if raw.len() != 95
+                || a["path"] != mnyawa_chains::MONERO_PATH
+                || !MoneroAddress::from_str(Chain::Mainnet, raw)
+                    .is_ok_and(|m| matches!(m.kind(), AddressType::Legacy) && m.to_string() == raw)
+                || snapshot(&a["balance"])?.is_some_and(|v| v > u128::from(u64::MAX))
+            {
+                return Err("Invalid saved Monero account.");
+            }
+            raw
+        } else {
+            address(n, a)?
+        };
         let (group, wallet) = location(a)?;
         let account = if n.is_evm() {
             *evm.entry((group, wallet, addr.to_ascii_lowercase()))

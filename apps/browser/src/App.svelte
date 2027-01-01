@@ -19,6 +19,7 @@
   import CursorTrail from './CursorTrail.svelte';
 
   import Scan from './Scan.svelte';
+  import MoneroScan from './MoneroScan.svelte';
   import Seed from './Seed.svelte';
 
   let { core, store, profile, loadVault, initialTheme = savedTheme(null) } = $props();
@@ -104,6 +105,30 @@
     found = $state.raw([]),
     incomplete = $state(false);
   const seed = $derived(menu?.seeds.find((s) => s.group === group && s.wallet === wallet));
+  let xmrDialog = $state(), activeScan = $state(''), scanState = $state('');
+  const xmrAccount = $derived(accounts.find((a) => a.network === 'xmr' && a.scanId === seed?.id));
+  async function openMonero() {
+    if (details?.open) details.close();
+    if (stage === 'seed') home();
+    await tick();
+    xmrDialog.open();
+  }
+  async function saveScan(id, data, initial) {
+    await save({}, {
+      scan: { id, bytes: data.bytes },
+      editRows: (rows) => {
+        const link = menu.seeds.find((s) => s.id === id);
+        const old = rows.find((a) => a.network === 'xmr' && a.scanId === id);
+        if (!link || (initial ? old : !old || old.address !== data.address))
+          throw new Error('Monero wallet changed. Reopen the account.');
+        const item = old ? { ...old } : { network: 'xmr', address: data.address,
+          path: data.path, scanId: id, group: link.group, wallet: link.wallet };
+        if (data.balance !== null) item.balance = { units: data.balance, time: Math.floor(Date.now() / 1000) };
+        return old ? rows.map((a) => a === old ? item : a) : [...rows, item];
+      },
+    });
+    if (initial && id === seed?.id) updateRows([accounts.findIndex((a) => a.network === 'xmr' && a.scanId === id)]);
+  }
   function startSeed(action, row = null) {
     if (!loadVault || busy || !ready) return;
     notice = '';
@@ -1028,7 +1053,8 @@
             {group}
             {wallet}
             {seed}
-            networks={watchNetworks}
+            networks={seedAction === 'derive' && seed && !xmrAccount && !activeScan ? networks : watchNetworks}
+            {openMonero}
             {accounts}
             {store}
             {save}
@@ -1202,6 +1228,7 @@
                 <Coin {n} />
                 <span class="asset">
                   <b>{name}</b>
+                  {#if n.slug === 'xmr' && scanState}<small>{scanState}</small>{/if}
                   {#if failedReading(i)}<small class="failure">Update failed</small>{/if}
                   {#if tokens.length}
                     <button class="token-toggle" aria-expanded={expanded} disabled={!!query}
@@ -1473,6 +1500,11 @@
         </button>
       </div>
       <p>{n.kind} · {n.scope}</p>
+      {#if n.slug === 'xmr'}
+        <p>Last completed balance includes locked outputs. Pending transactions are excluded. Refresh updates the price only.</p>
+        <button class="primary" disabled={!loadVault || !seed || (!!activeScan && activeScan !== seed.id)}
+          onclick={openMonero}>{activeScan ? 'View scan' : 'Resume or restart scan'}</button>
+      {/if}
       {@render sources(n)}
       {#if n.slug === 'hypercore'}
         {#if status[detailIndex]?.spot}<p class="failure">Spot update failed.</p>{/if}
@@ -1530,14 +1562,14 @@
         <button disabled={busy || !!progress || !online} onclick={() => {
           updateRows([detailIndex]);
           details.close();
-        }}><Icon name="refresh" size={16} /> Refresh account</button>
+        }}><Icon name="refresh" size={16} /> {n.slug === 'xmr' ? 'Refresh price' : 'Refresh account'}</button>
         {#if n.tokens && !hidden}
           <button disabled={busy || !!progress || !online} onclick={() => {
             tokenDialog.open(detailIndex);
             details.close();
           }}><Icon name="plus" size={16} /> Add token</button>
         {/if}
-        <button disabled={busy} onclick={() => {
+        <button disabled={busy || (n.slug === 'xmr' && !!activeScan)} onclick={() => {
           details.close();
           reviewRemoval(detailIndex);
         }}><Icon name="trash" size={16} /> Delete account</button>
@@ -1554,6 +1586,10 @@
       >{/if}
     <button class="secondary" onclick={() => namesDialog.close()}>Close</button>
   </dialog>
+  {#if loadVault && monero}
+    <MoneroScan bind:this={xmrDialog} network={monero} {seed} account={xmrAccount} {loadVault} {store}
+      {online} commit={saveScan} bind:active={activeScan} bind:scanState />
+  {/if}
   <WalletHelp bind:this={help} networks={watchNetworks} {monero} vault={!!loadVault}
     bind:shortcuts {online} {fetchingQuote} {priceOnly} {quote} />
 </div>

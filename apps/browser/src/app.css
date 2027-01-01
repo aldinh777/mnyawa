@@ -2285,3 +2285,16 @@ dialog form .primary {
   .stake-line .balance { grid-row: 2; }
   .stake-line .usd { grid-column: 2; }
 }
+
+.xmr-dialog { overflow-wrap: anywhere; }
+.xmr-dialog .secondary { width: 100%; margin-top: 12px; }
+.xmr-progress {
+  font-variant-numeric: tabular-nums;
+  background: var(--field);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding: 16px;
+  margin-top: 16px;
+}
+.xmr-progress progress { width: 100%; accent-color: var(--accent); margin-block: 10px; }
+.xmr-progress .heading { flex-wrap: wrap; }

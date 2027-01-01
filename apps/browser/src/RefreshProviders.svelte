@@ -55,6 +55,9 @@
           {#if n.watch}
             {@render providers('wallet', 'Balance', n.slug === 'hypercore' ? 'Public address for Spot and Earn' : 'Public address', n.balanceProviders)}
           {/if}
+          {#if n.scanNode}
+            <p class="minor">Manual scans request public blocks from {n.scanNode}. Refresh updates the price only.</p>
+          {/if}
           {#if n.slug === 'sol'}
             <p class="minor">MoltNode may forward requests to QuickNode, PublicNode or Solana.</p>
           {/if}

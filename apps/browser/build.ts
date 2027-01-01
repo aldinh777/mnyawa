@@ -31,6 +31,7 @@ const hosts = new Set(
     .map((h) => new URL('https://' + h).origin),
 );
 
+for (const n of networks) if (n.scanNode) hosts.add(new URL(n.scanNode).origin);
 const iconSheet = await readFile('../../brand/svg/ui-icons.svg', 'utf8');
 const icons = iconSheet.match(/<defs>[\s\S]+?<\/defs>/)?.[0];
 if (!icons) throw new Error('Missing interface icons');
@@ -116,6 +117,7 @@ const links = await Promise.all([
   stylesheet('app.css', colors + base + (await readFile('./src/app.css', 'utf8'))),
 ]);
 notices.push(await readFile('../../brand/network-icons-LICENSE.txt', 'utf8'));
+notices.push(await readFile('./monero-LICENSE.txt', 'utf8'));
 notices.push('Dosis\n' + (await readFile(fontDir + '/LICENSE', 'utf8')));
 const html = [
   `<!doctype html>`,

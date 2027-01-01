@@ -119,8 +119,8 @@ export async function refreshRows(core, accounts, indices, progress, send, price
       const item = { ...accounts[i] };
       const status = {};
       // A scan already checked balances. Share one quote per market after saving.
-      if (priceMarket) status.balance = item.balance.backup ? 'Backup OK' : 'Primary OK';
-      const keys = priceMarket ? ['price'] : ['balance', 'price'];
+      if (priceMarket && item.network !== 'xmr') status.balance = item.balance.backup ? 'Backup OK' : 'Primary OK';
+      const keys = priceMarket || item.network === 'xmr' ? ['price'] : ['balance', 'price'];
       await Promise.all(
         keys.map(async (key) => {
           if (key === 'balance') {
@@ -192,7 +192,8 @@ export function mergeReadings(current, refreshed, indices, signal) {
     const { network, address, balance, price } = refreshed[i];
     if (current[i]?.network !== network || current[i].address !== address)
       throw new Error('Accounts changed. Refresh again.');
-    merged[i] = { ...current[i], balance, price };
+    // A quote started before a scan finished must never overwrite its balance.
+    merged[i] = network === 'xmr' ? { ...current[i], price } : { ...current[i], balance, price };
     if (refreshed[i].stake && (current[i].stake?.id ?? '') === refreshed[i].stake.id)
       merged[i].stake = refreshed[i].stake;
     if (network === 'hypercore') {

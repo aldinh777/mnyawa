@@ -1331,3 +1331,25 @@ test('SOL and filtered staking independently fall back from MoltNode to Pocket',
   assert.equal(result.balance.units, '123');
   assert.equal(result.stake.balance.units, '1250000000');
 });
+
+test('XMR refresh requests quotes only and preserves a concurrent scan result', async () => {
+  const account = { network: 'xmr', path: "m/44'/128'/0'/0/0",
+    address: '47Q531YDyPhLzMGmpwpEqqe2pU1LWG5Vs8kEMpS8Z1Zi5Nwi9vmKySKRQDPbKVwYsycXS9Egd9unaRkGEMbSesJeH5txUMM' };
+  const calls = [];
+  const refreshed = await refreshRows(core, [account], [0], () => {}, async ({ url, body }) => {
+    calls.push(url);
+    assert.equal(body, null);
+    const previous = url.includes('historical');
+    return JSON.stringify({ coins: { 'coingecko:monero': {
+      price: previous ? 100 : 120, timestamp: previous ? now - 86400 : now,
+    } } });
+  });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((url) => url.startsWith('https://coins.llama.fi/') && !url.includes(account.address)));
+  const balance = { units: '1250000000001', time: now };
+  const accounts = mergeReadings([{ ...account, balance }], refreshed, [0], new AbortController().signal);
+  const portfolio = core('portfolio', { accounts });
+  assert.equal(portfolio.rows[0].balance, '1.250000000001');
+  assert.equal(portfolio.total, '$150.00');
+  assert.equal(portfolio.change.usd, '+$25.00');
+});

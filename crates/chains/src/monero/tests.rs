@@ -575,3 +575,49 @@ fn full_worker_batch_returns_every_block_in_order() {
         17
     );
 }
+
+#[test]
+fn browser_scan_only_publishes_verified_tip_and_rewinds_after_fork() {
+    let key = keys();
+    let first = block(10, [0; 32], payment(&key.pair, 5, 123).0, vec![]);
+    let alternate = block(10, [0; 32], payment(&key.pair, 7, 42).0, vec![]);
+    let info = |hash| {
+        serde_json::to_vec(&serde_json::json!({
+            "mainnet":true,"synchronized":true,"status":"OK","height":11,
+            "top_block_hash":hex::encode(hash)
+        }))
+        .unwrap()
+    };
+    let batch = |b: &ScannableBlock| {
+        let mut bytes = monero_epee::HEADER.to_vec();
+        bytes.extend([1, 16]);
+        bytes.extend(b"\x06status\x0a\x08OK\x0ecurrent_height\x05");
+        bytes.extend(11u64.to_le_bytes());
+        bytes.extend(b"\x0cstart_height\x05");
+        bytes.extend(10u64.to_le_bytes());
+        bytes.extend(b"\x06blocks\x8c\x04\x04\x05block\x0a");
+        let blob = b.block.serialize();
+        bytes.extend(((blob.len() as u16) * 4 + 1).to_le_bytes());
+        bytes.extend(blob);
+        bytes
+    };
+    let mut scan = BrowserScan::new(key, State::new(10)).unwrap();
+    assert!(scan.request(1).is_err());
+    let tip = info(first.block.hash());
+    assert_eq!(scan.sync(&tip), Ok(None));
+    assert_eq!(scan.request(120).unwrap(), wire::request(10, 1));
+    scan.accept(&batch(&first)).unwrap();
+    assert_eq!(scan.pending(), 1);
+    assert_eq!(scan.state.next_block(), 10);
+    scan.step().unwrap();
+    assert_eq!(scan.sync(&tip), Ok(Some(123)));
+    let mut resumed = BrowserScan::new(keys(), scan.state).unwrap();
+    let fork = info(alternate.block.hash());
+    assert_eq!(resumed.sync(&fork), Ok(None));
+    assert_eq!(resumed.state.next_block(), 10);
+    resumed.request(1).unwrap();
+    resumed.accept(&batch(&alternate)).unwrap();
+    resumed.step().unwrap();
+    assert_eq!(resumed.sync(&fork), Ok(Some(42)));
+    assert!(resumed.sync(&tip).is_err());
+}

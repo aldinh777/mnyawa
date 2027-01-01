@@ -58,6 +58,16 @@ export async function storage() {
             };
           }
           if (change?.remove) vaults.delete(change.remove);
+          // Keep ciphertext out of the portfolio bridge. Commit it with the row and revision.
+          const scans = new Set(accounts.filter((a) => a.network === 'xmr').map((a) => a.scanId));
+          const before = new Set(value.accounts.filter((a) => a.network === 'xmr').map((a) => a.scanId));
+          for (const id of before) if (!scans.has(id)) table.delete('xmr:' + id);
+          for (const id of scans) if (!before.has(id) && change?.scan?.id !== id) return tx.abort();
+          if (change?.scan) {
+            const { id, bytes } = change.scan;
+            if (!scans.has(id) || !(bytes instanceof Uint8Array) || bytes.length < 40) return tx.abort();
+            table.put(bytes, 'xmr:' + id);
+          }
           const avatars = tx.objectStore('avatars');
           const next = new Set(menu?.avatars?.map((a) => a.id));
           const previous = new Set(value.menu?.avatars?.map((a) => a.id));
@@ -85,6 +95,14 @@ export async function storage() {
       };
     });
   }
+  transaction.readScan = (id) => new Promise((resolve, reject) => {
+    const read = db.transaction('profiles').objectStore('profiles').get('xmr:' + id);
+    read.onerror = () => reject(new Error('Cannot read Monero progress.'));
+    read.onsuccess = () => {
+      if (read.result instanceof Uint8Array && read.result.length >= 40) resolve(read.result);
+      else reject(new Error('Missing Monero progress. Restart from a restore height.'));
+    };
+  });
   transaction.readAvatar = (id) =>
     new Promise((resolve, reject) => {
       const read = db.transaction('avatars').objectStore('avatars').get(id);

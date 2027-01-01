@@ -12,13 +12,13 @@ The Rust workspace resolves dependencies through [Cargo.lock](Cargo.lock). The i
 | curve25519-dalek, ed25519-dalek, schnorrkel | BSD-3-Clause |
 | substrate-bip39 | Apache-2.0 |
 | blake2, bs58, crc32fast, dirs, hex, num-bigint, reqwest, serde, serde_json, sha3 | MIT or Apache-2.0 |
-| bech32, crossterm, data-encoding, monero-epee, monero-wallet, ratatui | MIT |
+| bech32, crossterm, data-encoding, monero-address, monero-epee, monero-wallet, ratatui | MIT |
 | tempfile | MIT or Apache-2.0 |
 | qrcode 0.14.1 | MIT or Apache-2.0 |
 
 Before distributing binaries, bundle applicable copyright notices and license texts for the complete target-specific dependency graph. Include ring’s bundled ISC and Apache notices, Unicode data notices, the BSD notice for subtle and the MITNFA notice for hex_lit. Keep the MPL-2.0 source for option-ext available to recipients. Check platform-specific dependencies separately. This inventory describes the source workspace and is not a binary distribution notice bundle.
 
-The native Monero dependencies use the MIT license. Copyright (c) 2022–2025 Luke Parker and (c) 2025–2026 monero-oxide Developers. Include the [Monero Oxide license](https://github.com/monero-oxide/monero-oxide/blob/main/LICENSE) and the [curve25519-dalek BSD terms](https://github.com/dalek-cryptography/curve25519-dalek/blob/main/curve25519-dalek/LICENSE) in distributions.
+The Monero dependencies use the MIT license. Copyright (c) 2022–2025 Luke Parker and (c) 2025–2026 monero-oxide Developers. Include the [Monero Oxide license](https://github.com/monero-oxide/monero-oxide/blob/main/LICENSE) and the [curve25519-dalek BSD terms](https://github.com/dalek-cryptography/curve25519-dalek/blob/main/curve25519-dalek/LICENSE) in distributions.
 
 The native contract adapter uses [starknet-crypto](https://github.com/xJonathanLEI/starknet-rs), [starknet-types-core](https://github.com/starknet-io/types-rs) and [crypto-bigint](https://github.com/RustCrypto/crypto-bigint). Include the types-core MIT copyright and license and applicable Apache-2.0 licenses and notices for Starknet and Lambdaworks dependencies. TON code hashes and Starknet class identifiers are public deployment parameters. Reference SDKs used for offline tests are not bundled.
 
@@ -26,7 +26,7 @@ The native contract adapter uses [starknet-crypto](https://github.com/xJonathanL
 
 The brand wordmarks and identity board use outlines from Dosis. The browser serves the Latin variable WOFF2 file separately from [Fontsource Dosis](https://fontsource.org/fonts/dosis) under the SIL Open Font License 1.1. The build includes the copyright and license in `apps/browser/dist/licenses.txt`.
 
-The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The same file includes the MIT notices for Svelte, clsx, esm-env and devalue. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The watch-only browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation. The separate test worker uses the existing Rust vault and derivation dependencies listed above, including bitcoin and bip39. It excludes reqwest and the Monero scanner.
+The [npm lockfile](apps/browser/package-lock.json) pins Svelte 5.60.2 (MIT). The same file includes the MIT notices for Svelte, clsx, esm-env and devalue. The lockfile also includes Apache-2.0 build dependencies aria-query and axobject-query. The remaining npm entries declare MIT. The watch-only browser Rust target excludes reqwest and bitcoin and uses the existing bech32 and bs58 libraries for Bitcoin address validation. The separate test worker uses the existing Rust vault and derivation dependencies listed above, including bitcoin and bip39. It includes the Monero scanner and excludes reqwest. The browser build bundles the [Monero Oxide and curve25519-dalek notices](apps/browser/monero-LICENSE.txt).
 
 ### Network logos
 

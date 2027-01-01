@@ -21,6 +21,7 @@
     cancelSeed,
     imported,
     preview,
+    openMonero,
     validate,
   } = $props();
   const labels = {
@@ -107,6 +108,10 @@
     }
   }
   async function choose(n) {
+    if (n.slug === 'xmr') {
+      wipe();
+      return openMonero();
+    }
     network = n.slug;
     contract = '';
     contracts = [];

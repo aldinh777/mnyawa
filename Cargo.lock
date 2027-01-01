@@ -1304,6 +1304,7 @@ version = "0.1.0"
 dependencies = [
  "mnyawa-chains",
  "mnyawa-domain",
+ "monero-address",
  "serde",
  "serde_json",
 ]
@@ -1313,9 +1314,11 @@ name = "mnyawa-browser-vault"
 version = "0.1.0"
 dependencies = [
  "bip39",
+ "chacha20poly1305",
  "mnyawa-chains",
  "mnyawa-wallet",
  "serde_json",
+ "sha3",
  "zeroize",
 ]
 

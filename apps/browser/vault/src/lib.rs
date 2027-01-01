@@ -1,5 +1,7 @@
 #![cfg(any(target_arch = "wasm32", test))]
 //! One operation per dedicated worker. Secret inputs never use the portfolio JSON bridge.
+#[cfg(target_arch = "wasm32")]
+mod monero;
 use bip39::Mnemonic;
 use mnyawa_chains::{NETWORKS, recovery};
 use mnyawa_wallet::seal;
@@ -28,6 +30,8 @@ fn run(op: u32, fields: &[Buffer; 5]) -> Result<Buffer> {
     let password = std::str::from_utf8(pass).map_err(|_| INVALID)?;
     let parse = || recovery::entropy(std::str::from_utf8(phrase).map_err(|_| INVALID)?);
     match op {
+        #[cfg(target_arch = "wasm32")]
+        9..=14 => monero::execute(op, fields),
         1 | 2 => {
             if !record.is_empty() {
                 drop(unlock(record, password)?);

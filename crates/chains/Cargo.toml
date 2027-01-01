@@ -40,7 +40,7 @@ starknet-crypto = { version = "0.8.1", default-features = false }
 starknet-types-core = { version = "0.2.4", default-features = false, features = ["secret-felt"] }
 
 [features]
-browser-derivation = ["dep:bitcoin", "dep:bip39", "dep:zeroize", "dep:ed25519-dalek", "dep:ed25519-bip32", "dep:pbkdf2", "dep:sha2", "dep:hmac", "dep:schnorrkel", "dep:substrate-bip39", "dep:crypto-bigint", "dep:starknet-crypto", "dep:starknet-types-core"]
+browser-derivation = ["dep:monero-wallet","dep:monero-epee","dep:curve25519-dalek","dep:serde","dep:bitcoin", "dep:bip39", "dep:zeroize", "dep:ed25519-dalek", "dep:ed25519-bip32", "dep:pbkdf2", "dep:sha2", "dep:hmac", "dep:schnorrkel", "dep:substrate-bip39", "dep:crypto-bigint", "dep:starknet-crypto", "dep:starknet-types-core"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bitcoin = { version = "0.32", default-features = false, features = ["std"], optional = true }
@@ -56,3 +56,7 @@ substrate-bip39 = { version = "0.6", default-features = false, optional = true }
 crypto-bigint = { version = "0.5", features = ["zeroize"], optional = true }
 starknet-crypto = { version = "0.8.1", default-features = false, optional = true }
 starknet-types-core = { version = "0.2.4", default-features = false, features = ["secret-felt"], optional = true }
+monero-wallet = { version = "0.2", default-features = false, features = ["compile-time-generators"], optional = true }
+monero-epee = { version = "0.2", optional = true }
+curve25519-dalek = { version = "4", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }

@@ -1,6 +1,14 @@
 //! Mainnet balance scanning. The node receives only public block requests.
+#[cfg(any(test, target_arch = "wasm32"))]
+mod browser;
+#[cfg(not(target_arch = "wasm32"))]
 mod monitor;
+mod wire;
+#[cfg(any(test, target_arch = "wasm32"))]
+pub use browser::BrowserScan;
+#[cfg(not(target_arch = "wasm32"))]
 mod node;
+#[cfg(not(target_arch = "wasm32"))]
 mod pipeline;
 use bitcoin::{
     bip32::{DerivationPath, Xpriv},
@@ -16,21 +24,25 @@ use monero_wallet::{
     io::VarInt,
     transaction::{Input, TransactionPrefix},
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use monitor::{Activity, Download, Monitor, Transfer};
+#[cfg(not(target_arch = "wasm32"))]
 use pipeline::{Flow, parallel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(not(target_arch = "wasm32"))]
 const QUEUE_SIZE: usize = 4;
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_WORKERS: usize = 16;
 
-pub const PATH: &str = "m/44'/128'/0'/0/0";
-pub const NODE: &str = "https://xmr-node.cakewallet.com:18081";
+pub use crate::{MONERO_NODE as NODE, MONERO_PATH as PATH};
 const BAD: &str = "Invalid Monero block data";
 const KEY: &str = "Cannot derive Monero account";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -198,6 +210,7 @@ impl State {
     }
 
     // Heights count blocks, while block numbers start at zero.
+    #[cfg(not(target_arch = "wasm32"))]
     fn current(&self) -> u64 {
         self.next.saturating_sub(1).max(self.restore)
     }
@@ -223,7 +236,7 @@ impl State {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, target_arch = "wasm32"))]
     fn apply(&mut self, keys: &Keys, scanner: &mut Scanner, block: ScannableBlock) -> Result<()> {
         self.merge(inspect(keys, scanner, block)?)
     }
@@ -292,12 +305,14 @@ fn inspect(keys: &Keys, scanner: &mut Scanner, block: ScannableBlock) -> Result<
     Ok(changes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Progress {
     pub next: u64,
     pub height: u64,
     pub balance: Option<u64>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn scan(
     keys: Keys,
     state: &Mutex<State>,
@@ -318,6 +333,7 @@ pub fn scan(
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run(
     keys: Keys,
     shared: &Mutex<State>,

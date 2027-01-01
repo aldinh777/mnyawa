@@ -33,6 +33,8 @@ just browser
 
 Open [Mnyala on localhost](http://127.0.0.1:4173). Choose **Watch a public address** and enter a wallet name or keep **Watch Only**. The wallet uses the current group, or **Main** on first setup. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote. For a price-only Monero lookup, open **Help** in the footer.
 
+In a saved browser seed wallet, choose **Add account → Monero** to [scan for XMR](docs/FLOWS.md#browser-monero-scan). This covers only the Cake Wallet BIP39 primary address. Normal refresh updates the XMR price only.
+
 Switch groups and wallets above the total. Choose **Manage** to open **Wallet Management**. Expand a group to see its wallets. Drag or tap the dotted handles to reorder entries or move wallets between groups. Only empty wallets and groups can be deleted. Use **Add account** to add a network or address. The USD total and 24-hour change cover the selected wallet. Shared EVM addresses show all saved networks together, including zero balances. Grouped NEAR holdings show one row per address. Open a holding for its address, exact balance, unit price, reading times and account actions.
 
 [Browser staking](docs/FLOWS.md#browser-staking) shows **Staked** beneath supported native balances. Eleven networks use the saved address. Six more offer **Link staking** in account details. **Included** marks stake already counted in the balance.
