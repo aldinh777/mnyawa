@@ -1230,14 +1230,6 @@
                   <b>{name}</b>
                   {#if n.slug === 'xmr' && scanState}<small>{scanState}</small>{/if}
                   {#if failedReading(i)}<small class="failure">Update failed</small>{/if}
-                  {#if tokens.length}
-                    <button class="token-toggle" aria-expanded={expanded} disabled={!!query}
-                      aria-disabled={busy || !!query}
-                      aria-label={name + ' · ' + countLabel}
-                      onclick={() => toggleTokens(i)}>
-                      <Icon name="down" size={15} /> {countLabel}
-                    </button>
-                  {/if}
                 </span>
                 <span class="balance">
                   {hidden ? '••••••' : row.balance === null ? 'Unavailable' : row.compact + ' ' + n.symbol}
@@ -1253,6 +1245,14 @@
                       <span class="usd">{hidden ? '••••••' : '—'}</span>
                     {/if}
                   </div>
+                {/if}
+                {#if tokens.length}
+                  <button class="token-toggle" aria-expanded={expanded} disabled={!!query}
+                    aria-disabled={busy || !!query}
+                    aria-label={name + ' · ' + countLabel}
+                    onclick={() => toggleTokens(i)}>
+                    <Icon name="down" size={13} /> {countLabel}
+                  </button>
                 {/if}
               </div>
               {#if tokens.length && expanded}

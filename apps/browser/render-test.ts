@@ -225,7 +225,7 @@ const sol = renderAccounts([{
   tokens: [{ ...tokenAccount.tokens[0], id: 'So11111111111111111111111111111111111111112' }],
 }]);
 assert.match(sol, /class="stake-line"[^]*?Staked[^]*?1\.25 SOL/);
-assert.match(sol, /class="token-toggle" aria-expanded="true"[^>]*aria-label="Solana · 1 token"/);
+assert.match(sol, /class="stake-line"[^]*?<\/div>\s*(?:<!--.*?-->\s*)*<button class="token-toggle" aria-expanded="true"[^>]*aria-label="Solana · 1 token"/);
 const zeroStake = renderAccounts([
   { network: 'sol', address: '11111111111111111111111111111111', stake: { id: '', balance: { units: '0', time: 100 } } },
   { network: 'eth', address: tokenAccount.address, stake: { id: '42', balance: { units: '0', time: 100 } } },
