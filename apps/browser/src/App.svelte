@@ -695,7 +695,7 @@
     updateRows(walletRows.map((r) => r.i));
   }
   async function saveAndFetch() {
-    if (busy || !ready || !online) return;
+    if (busy || !ready) return;
     busy = true;
     notice = '';
     try {
@@ -1405,7 +1405,7 @@
           Opening or switching wallets refreshes balances and prices, never history.
           Failed requests may use backup providers.
         </p>
-        <button class="primary" disabled={busy || !online} onclick={saveAndFetch}>
+        <button class="primary" disabled={busy || !ready} onclick={saveAndFetch}>
           {busy ? 'Saving…' : 'Save and fetch'}
           <Icon name="arrow" />
         </button>
@@ -1419,7 +1419,9 @@
       {#if notice}<div class="notice failure" role="alert">{notice}</div>
       {:else if (stage === 'list' || stage === 'asset') && refreshNotice}<div class="notice failure" role="alert">{refreshNotice}</div>{/if}
       {#if !online && stage !== 'seed' && stage !== 'welcome'}<div class="notice">
-          Offline · Connect to add or refresh.
+          {stage === 'review'
+            ? 'Offline · Your address will be saved locally. Refresh after reconnecting.'
+            : 'Offline · Reconnect to refresh balances and prices.'}
         </div>{/if}
     </section>
     <footer bind:this={footer}>

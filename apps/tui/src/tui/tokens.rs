@@ -269,6 +269,13 @@ mod tests {
         assert_eq!(app.token, Some(1));
         let screen = render(&app, &p, 50, 21);
         assert!(screen.contains("Earn · HYPE") && !screen.contains("Remove token"));
+        app.key(Key::Enter, &mut p);
+        let position = render(&app, &p, 80, 32);
+        assert!(position.contains("Position details") && position.contains("1.5 HYPE"));
+        assert!(!position.contains("Remove") && !position.contains("USDC"));
+        app.key(Key::Delete, &mut p);
+        assert!(app.details.is_some());
+        app.key(Key::Esc, &mut p);
         app.key(Key::Delete, &mut p);
         assert_eq!(app.screen, Screen::Home);
         assert_eq!(p.accounts()[0].tokens().len(), 2);
@@ -357,16 +364,49 @@ mod tests {
         );
         assert_eq!(p.portfolio_usd(), (None, 2));
         app.key(Key::Enter, &mut p);
-        app.key(Key::Tab, &mut p);
+        for (w, h) in [(50, 21), (80, 24), (130, 40)] {
+            let page = render(&app, &p, w, h);
+            for label in [
+                "Token details",
+                "0 SAMPLE",
+                "[Enter] Receive",
+                "[a] Add token",
+                "[d] Remove token",
+                "[C] Copy mint",
+                mint,
+            ] {
+                assert!(page.contains(label), "missing {label} at {w}");
+            }
+            assert!(!page.contains('▀'));
+        }
+        assert!(
+            matches!(app.key(Key::Char('C'),&mut p),crate::tui::Action::CopyToken(id) if id==mint)
+        );
+        assert!(matches!(
+            app.key(Key::Char('c'), &mut p),
+            crate::tui::Action::CopyAddress
+        ));
+        for (key, screen) in [('a', Screen::Token), ('d', Screen::RemoveToken)] {
+            app.key(Key::Char(key), &mut p);
+            assert_eq!(app.screen, screen);
+            app.key(Key::Esc, &mut p);
+            assert!(render(&app, &p, 50, 21).contains("Token details"));
+            assert_eq!(app.token, Some(0));
+        }
         let details = render(&app, &p, 90, 60);
         assert!(details.contains("Token standard") && details.contains("SPL"));
+        app.key(Key::Enter, &mut p);
+        assert!(render(&app, &p, 90, 32).contains("Receive   SAMPLE"));
         app.details.as_mut().unwrap().copy(|value| {
             assert_eq!(value, p.accounts()[0].address());
             assert_ne!(value, mint);
             Ok(())
         });
+        app.key(Key::Esc, &mut p);
+        assert!(render(&app, &p, 50, 21).contains("Token details"));
         app.key(Key::Down, &mut p);
         app.key(Key::Esc, &mut p);
+        assert!(app.details.is_none());
         assert_eq!((app.account, app.token), (0, Some(0)));
     }
 

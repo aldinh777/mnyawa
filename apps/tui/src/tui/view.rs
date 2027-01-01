@@ -164,7 +164,7 @@ fn status_color(state: Option<bool>, theme: &Theme) -> Color {
     }
 }
 
-fn change_color(direction: Ordering, selected: bool, theme: &Theme) -> Color {
+pub(super) fn change_color(direction: Ordering, selected: bool, theme: &Theme) -> Color {
     match direction {
         Ordering::Equal => {
             if selected {
@@ -227,6 +227,46 @@ fn reading(
             .push_span(mark.fg(status_color_on_row(ok, selected, theme)).bold());
     }
     text
+}
+
+pub(super) fn asset_providers(
+    a: &crate::Account,
+    selected: Option<usize>,
+    width: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let n = a.chain();
+    let token = selected.map(|i| &a.tokens()[i]);
+    let mut details = provider_lines(
+        "Balance",
+        if n.slug == "xmr" {
+            ("xmr-node.cakewallet.com:18081", None)
+        } else if token.is_some() {
+            n.token_providers()
+        } else {
+            n.balance_providers()
+        },
+        token.map_or(a.balance_status, |t| t.balance_status),
+        a.monero_status() == ScanStatus::Active,
+        width,
+        theme,
+    );
+    let (primary, backup) = n.price_providers();
+    details.extend(provider_lines(
+        "Price",
+        if token.is_some() && n.slug == "hypercore" {
+            (n.host, None)
+        } else if token.is_some() {
+            ("coins.llama.fi", None)
+        } else {
+            (primary, Some(backup))
+        },
+        token.map_or(a.price_status, |t| t.price_status),
+        false,
+        width,
+        theme,
+    ));
+    details
 }
 
 fn provider_lines(
@@ -1141,8 +1181,17 @@ impl App {
             );
             return;
         }
-        if let Some(view) = &self.details {
-            view.draw(f, &p.accounts()[self.account], self.token, theme);
+        if self.screen == Screen::Home
+            && !self.monitor_open
+            && let Some(view) = &self.details
+        {
+            view.draw(
+                f,
+                &p.accounts()[self.account],
+                self.token,
+                theme,
+                &self.message,
+            );
             return;
         }
         if self.monitor_open
@@ -1584,35 +1633,7 @@ impl App {
                     }
                     details
                 };
-                details.extend(provider_lines(
-                    "Balance",
-                    if n.slug == "xmr" {
-                        ("xmr-node.cakewallet.com:18081", None)
-                    } else if token.is_some() {
-                        n.token_providers()
-                    } else {
-                        n.balance_providers()
-                    },
-                    token.map_or(a.balance_status, |t| t.balance_status),
-                    a.monero_status() == ScanStatus::Active,
-                    width,
-                    theme,
-                ));
-                let (primary, backup) = n.price_providers();
-                details.extend(provider_lines(
-                    "Price",
-                    if token.is_some() && n.slug == "hypercore" {
-                        (n.host, None)
-                    } else if token.is_some() {
-                        ("coins.llama.fi", None)
-                    } else {
-                        (primary, Some(backup))
-                    },
-                    token.map_or(a.price_status, |t| t.price_status),
-                    false,
-                    width,
-                    theme,
-                ));
+                details.extend(asset_providers(a, self.token, width, theme));
                 let info_height = details.len() as u16 + 2;
                 // Allow for wrapped addresses and provider lines before spending space on padding.
                 let available = body.height.saturating_sub(content_height + info_height);

@@ -125,6 +125,9 @@ impl Live {
                         .tokens()
                         .iter()
                         .position(|t| t.id() == id);
+                    if app.token.is_none() {
+                        app.details = None;
+                    }
                 }
             }
         }

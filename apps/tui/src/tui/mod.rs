@@ -293,12 +293,54 @@ impl App {
     fn key(&mut self, k: Key, p: &mut Profile) -> Action {
         self.message.clear();
         let count = p.accounts().len();
-        if let Some(details) = &mut self.details {
-            match k {
-                Key::Esc | Key::Char('q') => self.details = None,
-                Key::Char('c') => return Action::CopyAddress,
-                _ => details.key(k),
+        if self.screen == Screen::Home
+            && !self.monitor_open
+            && let Some(details) = &mut self.details
+        {
+            if k == Key::Char('c') {
+                return Action::CopyAddress;
             }
+            let receiving = details.receiving;
+            details.key(k);
+            if receiving || details.receiving {
+                return Action::Stay;
+            }
+            // Use the portfolio handlers for actions shared with the selected row.
+            match k {
+                Key::Esc | Key::Char('q') => {
+                    self.details = None;
+                    return Action::Stay;
+                }
+                Key::Char('r' | 'R') => return Action::FetchSelected,
+                Key::Char('C') if let Some(i) = self.token => {
+                    let token = &p.accounts()[self.account].tokens()[i];
+                    if token.hyper_kind().is_none() {
+                        return Action::CopyToken(token.id().to_owned());
+                    }
+                    return Action::Stay;
+                }
+                Key::Char('d') | Key::Delete
+                    if self.monero.as_ref().and_then(|j| j.index(p)) == Some(self.account) =>
+                {
+                    self.message = "Pause the scan before removing this account".into();
+                    return Action::Stay;
+                }
+                Key::Char('a' | 'd') | Key::Delete => {}
+                Key::Char('n' | 's' | 'm') if self.token.is_none() => {}
+                _ => return Action::Stay,
+            }
+        }
+        if self.details.is_some()
+            && self.screen != Screen::Home
+            && (k == Key::Esc
+                || matches!(self.screen, Screen::RemoveToken | Screen::Delete)
+                    && matches!(k, Key::Char('n') | Key::Enter))
+        {
+            let details = self.details.take();
+            let token = self.token;
+            self.home();
+            self.details = details;
+            self.token = token;
             return Action::Stay;
         }
         if self.monitor_open {
@@ -412,7 +454,7 @@ impl App {
                 }
                 Key::Char('a')
                     if count > 0
-                        && self.token.is_none()
+                        && (self.token.is_none() || self.details.is_some())
                         && p.accounts()[self.account].chain().supports_tokens() =>
                 {
                     self.screen = Screen::Token
@@ -834,7 +876,7 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
         let size = t.size()?;
         if !view::fits(size.width, size.height) {
             if app.details.is_some() && matches!(key.code, Key::Esc | Key::Char('q')) {
-                app.details = None;
+                app.key(Key::Esc, p);
                 continue;
             }
             if app.monitor_open && key.code == Key::Esc {
@@ -852,7 +894,10 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
                 && key.code == Key::Enter
                 && p.is_seed_wallet((&app.group, &app.wallet)))
                 || (app.screen == Screen::Source && app.seed_source() && key.code == Key::Enter)
-                || (app.screen == Screen::Home && matches!(key.code, Key::Char('p' | 'm' | 'R'))))
+                || (app.screen == Screen::Home
+                    && (matches!(key.code, Key::Char('m' | 'R'))
+                        || (app.details.is_some() && key.code == Key::Char('r'))
+                        || (app.details.is_none() && key.code == Key::Char('p')))))
         {
             app.message = "Wait for refresh to finish".into();
             continue;
@@ -1392,7 +1437,7 @@ mod tests {
         }
         assert!(home.contains("api.fastnear.com") && home.contains("coins.llama.fi"));
         assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
-        assert!(render(&app, &p, 80, 24).contains("Account details"));
+        assert!(render(&app, &p, 80, 24).contains("Asset details"));
         app.key(Key::Esc, &mut p);
         assert!(matches!(
             app.key(Key::Char('r'), &mut p),

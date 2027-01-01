@@ -31,7 +31,7 @@ rustup target add wasm32-unknown-unknown
 just browser
 ```
 
-Open [Mnyala on localhost](http://127.0.0.1:4173). Choose **Watch a public address** and enter a wallet name or keep **Watch Only**. The wallet uses the current group, or **Main** on first setup. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally, then requests its balance and a USD quote.
+Open [Mnyala on localhost](http://127.0.0.1:4173). Choose **Watch a public address** and enter a wallet name or keep **Watch Only**. The wallet uses the current group, or **Main** on first setup. Choose one of 30 networks, enter a **public address** and review the providers. **Save and fetch** saves the address locally. Online, it also requests the balance and a USD quote. Offline, refresh after reconnecting.
 
 In a saved browser seed wallet, choose **Add account → Monero** to [scan for XMR](docs/FLOWS.md#browser-monero-scan). This covers only the Cake Wallet BIP39 primary address. Normal refresh updates the XMR price only.
 
@@ -125,7 +125,7 @@ The terminal saves each move immediately and reopens the last active wallet on l
 | Portfolio key | Action |
 | --- | --- |
 | **↑ / ↓** | Select each network, address or token row in order |
-| **Enter** | Open account details and the address QR code. **w** toggles double-width QR, **b** changes the border, **c** copies the account address, **Tab** switches views and **Esc** returns |
+| **Enter** | Open the selected asset, token or position. Press **Enter** again for Receive. **Esc** goes back one screen |
 | **s** | Link or remove a staking ID where supported. Opens the scan monitor during a Monero scan |
 | **a** | Add a token on the selected EVM, Solana or Near Protocol account |
 | **← / →** | Switch networks under **[EVM Accounts]** or addresses under **[Near Accounts]** |
@@ -140,7 +140,7 @@ The terminal saves each move immediately and reopens the last active wallet on l
 | **d / Delete** | Review removal of the selected token or account. Confirm with **y** |
 | **q** | Quit from the home screen |
 
-Inside [account details](docs/FLOWS.md#terminal-account-details), **c** and the QR code always use the receiving address, including for tokens. Verify the network and any required memo separately.
+Inside [account details](docs/FLOWS.md#terminal-account-details), **r** refreshes the selection. Network providers appear at the bottom. **C** copies a token contract or mint. Lowercase **c** and the Receive QR always use the receiving address, including for tokens. Verify the network and any required memo separately.
 
 [Native staking](docs/FLOWS.md#native-staking-in-the-interactive-terminal) appears beneath its network. The interactive terminal checks existing balance providers automatically and asks before using a linked provider. **Included** means the parent already counts those funds.
 
