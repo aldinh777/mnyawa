@@ -204,6 +204,47 @@ impl Position {
     }
 }
 
+fn account_address<'a>(n: &Network, a: &'a Value) -> Result<&'a str> {
+    if n.slug != "xmr" {
+        return address(n, a);
+    }
+    use monero_address::{AddressType, MoneroAddress, Network as Chain};
+    let raw = a["address"].as_str().ok_or("Missing Monero address")?;
+    if raw.len() != 95
+        || a["path"] != mnyawa_chains::MONERO_PATH
+        || !MoneroAddress::from_str(Chain::Mainnet, raw)
+            .is_ok_and(|m| matches!(m.kind(), AddressType::Legacy) && m.to_string() == raw)
+        || snapshot(&a["balance"])?.is_some_and(|v| v > u128::from(u64::MAX))
+    {
+        return Err("Invalid saved Monero account.");
+    }
+    Ok(raw)
+}
+
+fn receive_qr(account: &Value) -> Result<Value> {
+    use std::fmt::Write;
+    let address = account_address(network(account)?, account)?;
+    let qr = qrcode::QrCode::with_error_correction_level(address.as_bytes(), qrcode::EcLevel::H)
+        .map_err(|_| "QR code unavailable.")?;
+    let width = qr.width();
+    // Use the largest centered odd square up to 28% wide that avoids functional modules.
+    let center = width / 2;
+    let logo = (3..width * 28 / 100 + 1).step_by(2).rev().find(|&size| {
+        let span = center - size / 2..=center + size / 2;
+        span.clone()
+            .all(|y| span.clone().all(|x| !qr.is_functional(x, y)))
+    });
+    let mut path = String::new();
+    for y in 0..width {
+        for x in 0..width {
+            if qr[(x, y)] == qrcode::Color::Dark {
+                write!(path, "M{x} {y}h1v1h-1z").unwrap();
+            }
+        }
+    }
+    Ok(json!({"width":width,"path":path,"logo":logo}))
+}
+
 fn dispatch(v: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     mnyawa_chains::BROWSER_TIME.set(v["now"].as_u64().ok_or("Missing time")?);
@@ -217,6 +258,9 @@ fn dispatch(v: &Value) -> Result<Value> {
             "market":n.market_id(),"balanceHosts":n.balance_hosts(),"priceHosts":n.price_host(),
             "balanceProviders":n.balance_providers(),"priceProviders":n.price_providers()
         })).collect()));
+    }
+    if op == "receiveQr" {
+        return receive_qr(v);
     }
     if op == "stakeLink" {
         return staking::link(v);
@@ -242,21 +286,7 @@ fn dispatch(v: &Value) -> Result<Value> {
     let mut records = Vec::new();
     for (i, a) in accounts.iter().enumerate() {
         let n = network(a)?;
-        let addr = if n.slug == "xmr" {
-            use monero_address::{AddressType, MoneroAddress, Network as Chain};
-            let raw = a["address"].as_str().ok_or("Missing Monero address")?;
-            if raw.len() != 95
-                || a["path"] != mnyawa_chains::MONERO_PATH
-                || !MoneroAddress::from_str(Chain::Mainnet, raw)
-                    .is_ok_and(|m| matches!(m.kind(), AddressType::Legacy) && m.to_string() == raw)
-                || snapshot(&a["balance"])?.is_some_and(|v| v > u128::from(u64::MAX))
-            {
-                return Err("Invalid saved Monero account.");
-            }
-            raw
-        } else {
-            address(n, a)?
-        };
+        let addr = account_address(n, a)?;
         let (group, wallet) = location(a)?;
         let account = if n.is_evm() {
             *evm.entry((group, wallet, addr.to_ascii_lowercase()))
@@ -299,6 +329,17 @@ fn dispatch(v: &Value) -> Result<Value> {
         let mut row = json!({"network":n.slug,"group":group,"wallet":wallet,"account":account,
             "implicit":n.slug=="near" && near::implicit(addr)});
         if op == "portfolio" {
+            if let Some(path) = a["path"].as_str().filter(|s| !s.is_empty()) {
+                // TON and Starknet save the wallet template after the derivation path.
+                if matches!(n.slug, "ton" | "strk")
+                    && let Some((base, label)) = path.split_once(' ')
+                {
+                    row["derivationPath"] = json!(base);
+                    row["contract"] = json!(label);
+                } else {
+                    row["derivationPath"] = json!(path);
+                }
+            }
             let mut native = positions[0].row();
             row.as_object_mut()
                 .unwrap()

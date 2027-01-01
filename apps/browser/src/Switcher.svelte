@@ -3,7 +3,7 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
-  let { label, value, options, shortcut, busy, onselect, store } = $props();
+  let { label, value, options, busy, onselect, store } = $props();
   const id = $props.id();
   const current = $derived(options.findIndex((option) => option.name === value));
   const disabled = $derived(busy || !options.length);
@@ -24,7 +24,7 @@
     await tick();
     if (expanded) list.children[index]?.scrollIntoView({ block: 'nearest' });
   }
-  export function open() {
+  function open() {
     if (disabled) return;
     trigger.focus();
     expanded = true;
@@ -74,13 +74,12 @@
     class="switch-trigger"
     role="combobox"
     aria-label={label}
-    aria-keyshortcuts={shortcut}
     aria-expanded={expanded}
     aria-controls={id}
     aria-activedescendant={expanded ? id + '-' + active : undefined}
     aria-disabled={disabled}
     disabled={!options.length}
-    title={'Switch ' + label.toLowerCase() + (shortcut ? ' (' + shortcut + ')' : '')}
+    title={'Switch ' + label.toLowerCase()}
     onclick={() => expanded ? close() : open()}
     onkeydown={keydown}
   >

@@ -40,6 +40,7 @@ test('the page links to complete frontend and font notices outside the HTML', ()
   assert.ok(html.includes('<link rel="license" href="./licenses.txt">'));
   assert.ok(!html.includes('dependency-notices'));
   const notices = asset('licenses.txt').toString();
+  assert.match(notices, /Copyright \(c\) 2016 kennytm/);
   for (const file of [
     'svelte/LICENSE.md', 'clsx/license', 'esm-env/LICENSE', 'devalue/LICENSE',
     '@fontsource-variable/dosis/LICENSE',
@@ -48,6 +49,20 @@ test('the page links to complete frontend and font notices outside the HTML', ()
     assert.ok(notices.includes(text), file);
     assert.ok(!html.includes(text), file);
   }
+});
+
+test('receive QR uses only the validated account address', () => {
+  const qr = core('receiveQr', item);
+  assert.equal(qr.width, 37);
+  assert.equal(qr.logo, 9);
+  assert.equal(core('receiveQr', { network: 'near', address: 'first.near' }).logo, 7);
+  const dense = core('receiveQr', { network: 'near', address: 'ab'.repeat(32) });
+  assert.equal(dense.logo, null);
+  assert.ok(qr.path.startsWith('M0 0'));
+  assert.deepEqual(core('receiveQr', { ...item, network: 'eth', amount: '1', memo: 'ignored' }), qr);
+  assert.notEqual(core('receiveQr', { ...item, address: '0x' + 'cd'.repeat(20) }).path, qr.path);
+  assert.throws(() => core('receiveQr', { ...item, address: 'bad' }));
+  assert.throws(() => core('receiveQr', { ...item, network: 'btc' }));
 });
 
 test('the page pins separate core and vault binaries without embedding them', () => {
@@ -371,19 +386,17 @@ test('full amounts contribute before rounding and exact zero differs from missin
   assert.equal(p.rows[3].value, null);
 });
 
-test('two shared wordmarks use the active theme with transparent flame cutouts', () => {
+test('desktop wordmark and mobile flame use the active theme with transparent flame cutouts', () => {
   assert.ok(!html.includes('--full-name:') && !html.includes('--signature:'));
   const mark = readFileSync(new URL('../../brand/svg/mark.svg', import.meta.url), 'utf8');
   const flamePaths = mark.split('</defs>')[1].split('</svg>')[0];
-  for (const name of ['signature', 'full-name']) {
-    const template = readFileSync(new URL(`../../brand/svg/${name}-dark.svg`, import.meta.url), 'utf8');
+  for (const name of ['mark', 'full-name']) {
+    const template = name === 'mark' ? mark : readFileSync(new URL('../../brand/svg/full-name-dark.svg', import.meta.url), 'utf8');
     const symbol = sprite.split(`<symbol id="mnyala-${name}"`)[1].split('</symbol>')[0];
     assert.ok(symbol.includes(template.match(/viewBox="[^"]+"/)[0]));
     assert.ok(symbol.includes(flamePaths.replaceAll('#fire', '#wordmark-fire')));
     assert.ok(!symbol.includes('fill="#'));
-    const lettering = sprite.match(/<path id="brand-type" (d="[^"]+")/)[1];
-    const expanded = symbol.replace(/<use href="#brand-type" (transform="[^"]+")\/>/, `<path $1 ${lettering}/>`);
-    assert.deepEqual(expanded.match(/<path [^>]+>/g), template.match(/<path [^>]+>/g)
+    assert.deepEqual(symbol.match(/<path [^>]+>/g), template.match(/<path [^>]+>/g)
       .map((path) => path.replace('#fire', '#wordmark-fire')));
   }
   for (const { id } of themes) {

@@ -34,7 +34,7 @@ The [network icon sheet](brand/svg/network-icons.svg) uses [Web3Icons core 4.1.1
 
 Ethereum and Dogecoin come from [Cryptocurrency Icons](https://github.com/spothq/cryptocurrency-icons) (CC0). Bitcoin Blake2b uses its [project icon](https://bitcoin-blake2b.org/media/logo.svg). Bittensor uses the [project header mark](https://bittensor.com/). The browser bundles the [notices and source credits](brand/network-icons-LICENSE.txt) in `licenses.txt`. Network marks identify their respective projects.
 
-## Terminal QR codes
+## Browser and terminal QR codes
 
 [qrcode 0.14.1](https://github.com/kennytm/qrcode-rust) uses the following MIT license. Include it with distributions.
 

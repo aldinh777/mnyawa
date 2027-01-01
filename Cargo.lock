@@ -1305,6 +1305,7 @@ dependencies = [
  "mnyawa-chains",
  "mnyawa-domain",
  "monero-address",
+ "qrcode",
  "serde",
  "serde_json",
 ]

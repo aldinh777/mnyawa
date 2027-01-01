@@ -1,4 +1,5 @@
 <script>
+  import ProviderRoutes from './ProviderRoutes.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import Coin from './Coin.svelte';
   import { scanBalances, newAccounts } from './scan.js';
@@ -90,8 +91,7 @@
     {#each candidates as t}
       <p><b><Coin n={chain(t.network)} size={20} />{chain(t.network).name}</b> · {t.path}</p>
       <code>{t.address}</code>
-      <small>Balance · {chain(t.network).balanceHosts}</small>
-      <small>Price after saving · {chain(t.network).priceHosts}</small>
+      <ProviderRoutes n={chain(t.network)} scope="scan" />
     {/each}
   </details>
   <p class="notice">

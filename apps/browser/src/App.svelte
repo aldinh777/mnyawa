@@ -1,4 +1,5 @@
 <script>
+  import ProviderRoutes from './ProviderRoutes.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import { lookup, mergeReadings, refreshRows } from './bridge.js';
   import { themes, savedTheme } from './themes.js';
@@ -6,11 +7,15 @@
   import Icon from './Icon.svelte';
   import Avatar from './Avatar.svelte';
   import AvatarEditor from './AvatarEditor.svelte';
-  import WalletHelp from './WalletHelp.svelte';
-  import RefreshProviders from './RefreshProviders.svelte';
+  import NetworkProviders from './NetworkProviders.svelte';
   import Switcher from './Switcher.svelte';
   import WalletManagement from './WalletManagement.svelte';
-  import TokenDialog from './TokenDialog.svelte';
+  import AssetSummary from './AssetSummary.svelte';
+  import AssetAccount from './AssetAccount.svelte';
+  import AssetActions from './AssetActions.svelte';
+  import RemoveAsset from './RemoveAsset.svelte';
+  import Receive from './Receive.svelte';
+  import TokenPanel from './TokenPanel.svelte';
   import Coin from './Coin.svelte';
   import NetworkPicker from './NetworkPicker.svelte';
   import WordmarkGradient from './WordmarkGradient.svelte';
@@ -54,12 +59,10 @@
   let stage = $state(untrack(() => profile?.menu.groups.length ? 'list' : initial)),
     selected = $state.raw(null);
   let addressField = $state();
-  let address = $state(''),
-    index = $state(-1);
+  let address = $state('');
+  let removingAccount = $state(false);
   let busy = $state(false),
-    notice = $state(''),
-    fetchingQuote = $state(false),
-    quote = $state('');
+    notice = $state('');
   let theme = $state(untrack(() => initialTheme)),
     themePicker = $state(),
     themeOpen = $state(false),
@@ -68,8 +71,8 @@
     clock = $state(Date.now());
   let hidden = $state(false),
     filter = $state(''),
-    detailIndex = $state(-1),
-    copied = $state(null);
+    receive = $state.raw(null),
+    detailIndex = $state(-1);
   let subject = $state(null),
     searching = $state(false),
     searchInput = $state(),
@@ -84,16 +87,12 @@
   function failedReading(i) {
     return Object.values(status[i] ?? {}).some((value) => value.startsWith('Failed'));
   }
-  let help,
-    details,
-    heading = $state();
+  let heading = $state();
   let creating = $state(true),
     draftWallet = $state('Watch Only');
   let newGroup = $state(''),
     renameDialog,
     renameInput = $state(),
-    groupMenu = $state(),
-    walletMenu = $state(),
     renameError = $state('');
   let target = $state('group'),
     action = $state('rename'),
@@ -108,7 +107,6 @@
   let xmrDialog = $state(), activeScan = $state(''), scanState = $state('');
   const xmrAccount = $derived(accounts.find((a) => a.network === 'xmr' && a.scanId === seed?.id));
   async function openMonero() {
-    if (details?.open) details.close();
     if (stage === 'seed') home();
     await tick();
     xmrDialog.open();
@@ -164,7 +162,6 @@
     selected = chain(slug);
     draftWallet = wallet;
     creating = false;
-    index = -1;
     address = candidate.address;
     reviewedAccount();
     path = candidate.path;
@@ -189,10 +186,10 @@
     }
     return labels;
   });
-  let affected = $derived(
-    index < 0 ? [] : walletRows.filter((r) => r.account === portfolio.rows[index]?.account),
-  );
-  let tokenDialog = $state();
+  let detailToken = $state('');
+  let addingToken = $state(false);
+  let savingToken = $state(false);
+  let listScroll = 0;
   const query = $derived(filter.trim().toLowerCase());
   const shortAddress = (value) =>
     value.length > 20 ? value.slice(0, 8) + '…' + value.slice(-6) : value;
@@ -265,21 +262,21 @@
       busy = false;
     }
   }
-  async function showDetails(i) {
+  async function showDetails(i, tokenId = '') {
+    listScroll = window.scrollY;
+    detailToken = tokenId;
     stakeId = accounts[i].stake?.id ?? '';
     stakeError = '';
-    copied = null;
     detailIndex = i;
-    await tick();
-    details.showModal();
+    await navigate('asset');
+    window.scrollTo(0, 0);
   }
-  async function copyAddress() {
-    try {
-      await navigator.clipboard.writeText(accounts[detailIndex].address);
-      copied = true;
-    } catch {
-      copied = false;
-    }
+  async function backToPortfolio() {
+    const target = 'holding-' + detailIndex + (detailToken ? '-' + detailToken : '');
+    await navigate('list');
+    if (stage !== 'list') return;
+    window.scrollTo(0, listScroll);
+    document.getElementById(target)?.focus({ preventScroll: true });
   }
   const stamp = (t) => {
     if (!t) return 'No reading';
@@ -371,7 +368,7 @@
     });
   }
   async function changeStage(next, transition) {
-    const animate = stage !== next && navigationMotion();
+    const animate = stage !== next && stage !== 'asset' && next !== 'asset' && navigationMotion();
     const moveFooter = animate && stage !== 'management' && next !== 'management';
     // Measure before cancelling so a quick return starts at the current position.
     const logo = animate && visibleLogo().getBoundingClientRect();
@@ -434,7 +431,7 @@
         (changes.target === 'group' || changes.subject.wallet === wallet);
       await save(changes);
       dialog?.close();
-      if (stage !== 'management' || !groups.length) home();
+      if (stage !== 'management' || changes.action === 'select' || !groups.length) home();
       if (online && (changes.action === 'select' || (changes.action === 'delete' && active)))
         updateRows(walletRows.map((r) => r.i));
     } catch (e) {
@@ -454,6 +451,7 @@
     }
   }
   function selectWallet(group, wallet = '') {
+    if (group === menu.group && wallet === menu.wallet) return home();
     manage({ action: 'select', group, wallet });
   }
   async function toggleThemePicker() {
@@ -520,14 +518,13 @@
       style.removeProperty('--theme-radius');
     });
   }
-  let shortcuts = $state(true);
   function handleThemeEscape(event) {
     if (themeOpen && event.key === 'Escape') {
       event.preventDefault();
       closeThemePicker();
     }
   }
-  function shortcut(event) {
+  function handlePageEscape(event) {
     if (
       themeOpen ||
       busy ||
@@ -540,41 +537,13 @@
       event.target.closest('input, textarea, dialog, [contenteditable]')
     )
       return;
-    if (stage === 'management' && event.key === 'Escape') {
+    if (stage === 'asset' && event.key === 'Escape' && !savingToken && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      backToPortfolio();
+    } else if (stage === 'management' && event.key === 'Escape') {
       event.preventDefault();
       navigate('list');
-      return;
     }
-    if (!shortcuts || event.target.closest('select')) return;
-    if (event.key === 't') {
-      event.preventDefault();
-      toggleThemePicker();
-      return;
-    }
-    if (stage !== 'list') return;
-    switch (event.key) {
-      case 'g':
-        groupMenu.open();
-        break;
-      case 'w':
-        walletMenu.open();
-        break;
-      case 'e':
-        editName('group');
-        break;
-      case 'r':
-        refreshWallet();
-        break;
-      case 'n':
-        startAdd(true);
-        break;
-      case 'i':
-        startAdd(false);
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
   }
   function newWalletIn(group) {
     managementTarget = { group, wallet: '' };
@@ -597,7 +566,6 @@
         : 'Watch Only'
       : wallet;
     address = '';
-    index = -1;
     selected = null;
     navigate('add');
   }
@@ -633,7 +601,6 @@
     candidates = [];
     path = '';
     selected = null;
-    index = -1;
     searching = false;
     address = filter = '';
     if (!groups.length) {
@@ -674,15 +641,6 @@
       notice = e.message;
     }
   }
-  function reviewRemoval(i) {
-    if (busy) return;
-    index = i;
-    path = '';
-    selected = chain(accounts[i].network);
-    address = accounts[i].address;
-    navigate('remove');
-  }
-
   let refreshController;
   function cancelRefresh() {
     refreshController?.abort();
@@ -760,7 +718,6 @@
     busy = true;
     notice = '';
     const item = accounts[detailIndex];
-    details.close();
     try {
       checkingNames = true;
       const result = await lookup(core, 'names', item);
@@ -800,72 +757,82 @@
       busy = false;
     }
   }
-  async function remove() {
+  async function removeAccount() {
+    if (busy) return;
     busy = true;
     try {
       cancelRefresh();
-      await save({}, { editRows: (rows) => core('remove', { accounts: rows, index }) });
+      await save({}, { editRows: (rows) => core('remove', { accounts: rows, index: detailIndex }) });
       status = {};
+      removingAccount = false;
       home();
-    } catch (e) {
-      notice = e.message;
     } finally {
       busy = false;
-    }
-  }
-  async function priceOnly() {
-    if (fetchingQuote || !online || !monero) return;
-    fetchingQuote = true;
-    quote = '';
-    try {
-      quote = money((await lookup(core, 'price', { network: monero.slug })).display);
-    } catch {
-      quote = 'Price unavailable. The provider may be offline or blocking browser requests.';
-    } finally {
-      fetchingQuote = false;
     }
   }
 </script>
 
 <svelte:window
   onkeydowncapture={handleThemeEscape}
-  onkeydown={shortcut}
+  onkeydown={handlePageEscape}
   onpointerdown={dismissThemePicker}
   onfocusin={dismissThemePicker}
 />
 
-{#snippet readingStatus(value)}
-  {#if value}
-    {#each value.split(' · ') as part, i}
-      {#if i} · {/if}<span class:failure={/failed/i.test(part)} class:success={part.endsWith(' OK')}>{part}</span>
-    {/each}
+{#snippet nativeDetails(a, n, row)}
+  <AssetActions receive={() => receive = { i: detailIndex }}
+    addToken={n.tokens && !hidden ? () => addingToken = true : undefined}
+    addDisabled={busy || !!progress || !online}
+    removeLabel="Remove account" removeDisabled={busy || (n.slug === 'xmr' && !!activeScan)}
+    remove={() => removingAccount = true} />
+  {#if removingAccount}
+    <RemoveAsset account={a} {hidden} {busy}
+      networks={walletRows.filter((r) => r.account === row.account).map((r) => chain(r.network))}
+      close={() => removingAccount = false} confirm={removeAccount} />
   {/if}
-{/snippet}
-{#snippet sources(n)}
-  <dl>
-    {#if n.watch}<dt>Address shared for balance</dt>
-      <dd>{n.balanceHosts}</dd>{/if}
-    {#if n.slug === 'hypercore'}
-      <dt>Spot and Earn</dt>
-      <dd>Account refresh sends your address to Hyperliquid for spot balances and supplied assets. Market data requests omit your address.</dd>
-    {/if}
-    {#if n.slug === 'sol'}
-      <dt>Solana gateway</dt>
-      <dd>MoltNode may forward requests to QuickNode, PublicNode or Solana.</dd>
-    {/if}
-    {#if n.staking.length && !n.stakeLink}
-      <dt>Staking · Public address{n.slug === 'near' ? ' and pool IDs' : ''}</dt>
-      <dd>{n.staking.join(n.slug === 'near' ? ' and ' : ' then ')}</dd>
-    {/if}
-    <dt>Price request · {n.symbol} only</dt>
-    <dd>{n.priceHosts}</dd>
-  </dl>
+  <AssetAccount account={a} {row} bind:hidden />
+  {#if n.slug === 'xmr'}
+    <p>Last completed balance includes locked outputs. Pending transactions are excluded. Refresh updates the price only.</p>
+    <button class="primary" disabled={!loadVault || !seed || (!!activeScan && activeScan !== seed.id)}
+      onclick={openMonero}>{activeScan ? 'View scan' : 'Resume or restart scan'}</button>
+  {/if}
+  {#if n.slug === 'hypercore'}
+    {#if status[detailIndex]?.spot}<p class="failure">Spot update failed.</p>{/if}
+    {#if status[detailIndex]?.earn}<p class="failure">Earn update failed.</p>{/if}
+  {/if}
+  {#if row.implicit && !hidden}
+    <p>
+      FastNEAR receives the public key and up to eight candidate names to verify access and
+      balances.
+    </p>
+    <button class="secondary" disabled={!online || busy} onclick={findNames}
+      >{checkingNames ? 'Checking linked NEAR names…' : 'Check linked names'}</button
+    >
+  {/if}
+  {#if n.stakeLink && !hidden}
+    <details class="stake-link" open={!!a.stake}>
+      <summary>{a.stake ? 'Staking link' : 'Link staking'}</summary>
+      <p>Linking shares the public ID{['pol','ton','strk'].includes(n.slug) ? ' and account address' : ''} with {n.staking[0]} now and on future refreshes. Verify ownership and avoid counting the same stake twice.</p>
+      <label>{n.stakeLink}<input bind:value={stakeId} spellcheck="false" disabled={busy || !!progress} /></label>
+      {#if stakeError}<p class="failure">{stakeError}</p>{/if}
+      <div class="controls">
+        <button disabled={busy || !!progress || !online || !stakeId.trim() || stakeId.trim() === a.stake?.id}
+          onclick={() => setStakeLink(detailIndex, stakeId.trim())}>{a.stake ? 'Replace link' : 'Link and refresh'}</button>
+        {#if a.stake}<button disabled={busy || !!progress} onclick={() => setStakeLink(detailIndex, '')}>Unlink</button>{/if}
+      </div>
+    </details>
+  {/if}
+  <details class="asset-providers">
+    <summary><Icon name="network" size={20} /> Network providers <Icon name="down" size={18} /></summary>
+    <small>{n.kind} · {n.scope}</small>
+    <ProviderRoutes {n} scope="native" />
+  </details>
 {/snippet}
 
 {#snippet wordmark()}
   <svg width="100%" height="100%" aria-hidden="true">
     <use href="#mnyala-full-name" />
-    <use href="#mnyala-signature" />
+    <use href="#mnyala-mark" />
   </svg>
 {/snippet}
 
@@ -874,8 +841,8 @@
   use:fieldFlames={!motionPaused}
   data-theme={theme.id}
   data-mode={theme.mode}
-  class:overview={stage === 'list' || stage === 'management'}
-  class:workspace={!['list', 'management', 'welcome'].includes(stage)}
+  class:overview={['list', 'management', 'asset'].includes(stage)}
+  class:workspace={!['list', 'management', 'asset', 'welcome'].includes(stage)}
 >
   {#snippet valuation(row, showUnitPrice = true)}
     <span class="usd">
@@ -955,8 +922,7 @@
             aria-label="Choose theme"
             aria-expanded={themeOpen}
             aria-controls="theme-options"
-            aria-keyshortcuts={shortcuts ? 't' : undefined}
-            title="Choose theme (T)"
+            title="Choose theme"
             onclick={toggleThemePicker}
           >
             <Icon name="palette" /><span>{themes.find((t) => t.id === theme.id).name}</span><Icon
@@ -1083,6 +1049,58 @@
           accept={saveScanned}
           close={home}
         />
+      {:else if stage === 'asset' && accounts[detailIndex]}
+        {@const a = accounts[detailIndex]}
+        {@const n = chain(a.network)}
+        {@const row = portfolio.rows[detailIndex]}
+        {@const token = row.tokens.find((t) => t.id === detailToken)}
+        <div class="asset-details">
+          <div class="row asset-title">
+            <b>{!detailToken ? 'Asset details' : token?.kind ? 'Position details' : 'Token details'}</b>
+            <CloseButton label="Close asset details" disabled={busy || savingToken} onclick={backToPortfolio} />
+          </div>
+          {#snippet identity(refreshToken = null, working = false)}
+            {@const item = detailToken ? a.tokens?.find((t) => t.id === detailToken) : a}
+            {#if item && (!detailToken || token)}
+              <AssetSummary {n} row={token ?? row} {item} status={detailToken ? null : status[detailIndex]}
+                {hidden} {stamp} {money} {quantity} {changeColor}>
+                {@render banner(refreshToken, working)}
+              </AssetSummary>
+            {:else}
+              {@render banner(null, false, false)}
+            {/if}
+          {/snippet}
+          {#snippet banner(refreshToken, working, showRefresh = true)}
+            {@const label = refreshToken ? 'Refresh token' : n.slug === 'xmr' ? 'Refresh price' : 'Refresh account'}
+            <div class="identity">
+              <Coin {n} size={44} />
+              <div class="asset-name">
+                <h1 tabindex="-1" bind:this={heading}>{detailToken ? token?.symbol ?? 'Position' : n.symbol}</h1>
+                <small>{n.name}{accountLabels.has(detailIndex) ? ' · ' + accountLabels.get(detailIndex) : ''} · {wallet}</small>
+              </div>
+              {#if showRefresh}
+                <button class="icon asset-refresh" class:updating={working || !!progress}
+                  aria-label={label} title={label} disabled={busy || working || !!progress || !online}
+                  onclick={refreshToken ?? (() => updateRows([detailIndex]))}>
+                  <Icon name="refresh" />
+                </button>
+              {/if}
+            </div>
+          {/snippet}
+          {#if detailToken}
+            <TokenPanel {core} {accounts} {portfolio} {chain} {online} {progress} {status} bind:hidden
+              {quantity} commit={commitToken} {identity} index={detailIndex}
+              id={detailToken} bind:saving={savingToken} close={backToPortfolio}
+              addToken={() => addingToken = true} receive={(i, token) => receive = { i, token }} />
+          {:else}
+            {@render identity()}
+            {@render nativeDetails(a, n, row)}
+          {/if}
+          {#if addingToken}
+            <TokenPanel {core} {accounts} {portfolio} {chain} {online} {progress} {status} {hidden}
+              {quantity} commit={commitToken} index={detailIndex} close={() => addingToken = false} />
+          {/if}
+        </div>
       {:else if stage === 'management'}
         <div class="management">
           <div class="management-title">
@@ -1090,25 +1108,22 @@
             <CloseButton label="Close wallet management" disabled={busy} onclick={() => navigate('list')} />
           </div>
           <WalletManagement {menu} {accounts} {store} {editAvatar} vaultAvailable={!!loadVault} {busy}
-            newWallet={newWalletIn} {editName} {startSeed} {reorder} />
+            newWallet={newWalletIn} {selectWallet} {editName} {startSeed} {reorder} />
         </div>
       {:else if stage === 'list'}
         <h1 class="sr-only" tabindex="-1" bind:this={heading}>Portfolio</h1>
         <div class="selectors">
           <Switcher
-            bind:this={groupMenu}
             label="Group"
             value={group}
             options={menu.groups.map(({ name, wallets }) => ({
               name, icon: 'group', detail: wallets.length + (wallets.length === 1 ? ' wallet' : ' wallets'),
             }))}
-            shortcut={shortcuts ? 'g' : undefined}
             {busy}
             onselect={(name) => selectWallet(name, walletsFor(name)[0])}
           />
           <span aria-hidden="true">/</span>
           <Switcher
-            bind:this={walletMenu}
             label="Wallet"
             {store}
             value={wallet}
@@ -1116,7 +1131,6 @@
               const locked = menu.seeds.some((s) => s.group === group && s.wallet === name);
               return { name, avatar: avatarId(group, name), icon: locked ? 'lock' : 'eye', detail: locked ? 'Seed phrase' : 'Watch only' };
             })}
-            shortcut={shortcuts ? 'w' : undefined}
             {busy}
             onselect={(name) => selectWallet(group, name)}
           />
@@ -1148,13 +1162,12 @@
             </div>
             <div class="row refresh-tools">
               <button
-                class="icon" class:updating={!!progress} aria-label="Refresh wallet" title="Refresh wallet (R)"
+                class="icon" class:updating={!!progress} aria-label="Refresh wallet" title="Refresh wallet"
                 disabled={busy || !!progress || !online || !walletRows.length}
                 onclick={refreshWallet}
-                aria-keyshortcuts={shortcuts ? 'r' : undefined}
                 ><Icon name="refresh" /></button
               >
-              <button class="icon" title="Refresh providers" aria-label="Refresh providers"
+              <button class="icon" title="Network providers" aria-label="Network providers"
                 onclick={() => providers.showModal()}><Icon name="network" /></button>
             </div>
           </div>
@@ -1175,7 +1188,7 @@
             </span>
           </div>
         </div>
-        <RefreshProviders bind:this={providers}
+        <NetworkProviders bind:this={providers}
           networks={[...new Set(walletRows.map((r) => r.network))].map(chain)} />
         <div class="row heading holdings">
           <h2>Holdings <span>({portfolio.count})</span></h2>
@@ -1186,8 +1199,7 @@
             </button>
             <button
               class="primary small"
-              aria-keyshortcuts={shortcuts ? 'i' : undefined}
-              title="Add account (i)"
+              title="Add account"
               disabled={busy || !wallet || (seed && !loadVault)}
               onclick={() => startAdd(false)}
             >
@@ -1208,7 +1220,6 @@
               }} />
           </div>
         {/if}
-        {#if checkingNames}<p role="status">Checking linked NEAR names…</p>{/if}
         {#each sections as section (section.ids.join(','))}
           {#snippet holdings()}
             {#each section.visible as i (i)}
@@ -1223,7 +1234,7 @@
               {@const countLabel = tokens.length + ' ' + kind + (tokens.length === 1 ? '' : 's')}
               {@const expanded = !!query || !accounts[i].tokensCollapsed}
               <div class="holding native-row" class:long-address={section.nearGroup && name.length > 16}>
-                <button class="native-details" disabled={busy} title="View details"
+                <button class="native-details" id={'holding-' + i} disabled={busy} title="View details"
                   aria-label={'View ' + name + ' details'} onclick={() => showDetails(i)}></button>
                 <Coin {n} />
                 <span class="asset">
@@ -1258,8 +1269,9 @@
               {#if tokens.length && expanded}
                 <div class="token-list">
                   {#each tokens as token (token.id)}
-                    <button class="holding token-row" disabled={busy}
-                      title={token.id} onclick={() => tokenDialog.open(i, token.id)}>
+                    <button class="holding token-row" id={'holding-' + i + '-' + token.id} disabled={busy}
+                      title={token.id} aria-label={'View ' + token.symbol + ' details on ' + name}
+                      onclick={() => showDetails(i, token.id)}>
                       <span class="token-icon" aria-hidden="true">
                         {token.symbol.slice(0, 2).toUpperCase()}<Coin {n} size={13} />
                       </span>
@@ -1376,43 +1388,27 @@
             >Create empty wallet</button>
           {/if}
         </form>
-      {:else}
+      {:else if stage === 'review'}
         <div class="row heading">
-          <h1 tabindex="-1" bind:this={heading}>
-            {stage === 'remove' ? 'Delete account?' : 'Review address'}
-          </h1>
-          <CloseButton
-            disabled={busy}
-            onclick={() => (stage === 'review' && !path ? navigate('add') : home())}
-          />
+          <h1 tabindex="-1" bind:this={heading}>Review address</h1>
+          <CloseButton disabled={busy} onclick={() => (path ? home() : navigate('add'))} />
         </div>
-        <p>
-          {group} / {stage === 'remove' ? wallet : draftWallet}
-        </p>
+        <p>{group} / {draftWallet}</p>
         <div class="identity review">
           <Coin n={selected} />
           <div><b>{selected.name} · {selected.symbol}</b><small>{selected.scope}</small></div>
         </div>
         <code>{address}</code>
         {#if path}<p>Receiving path · {path}</p>{/if}
-        {#if stage === 'remove'}
-          <p>
-            Remove this account, its tracked tokens and local readings for {affected
-              .map((r) => chain(r.network).name)
-              .join(', ')}. The wallet stays. Funds and other devices are unaffected.
-          </p>
-          <button class="primary" disabled={busy} onclick={remove}>Remove from browser</button>
-        {:else}
-          {@render sources(selected)}
-          <p class="minor">
-            Opening or switching wallets refreshes balances and prices, never history.
-            Failed requests may use backup providers.
-          </p>
-          <button class="primary" disabled={busy || !online} onclick={saveAndFetch}>
-            {busy ? 'Saving…' : 'Save and fetch'}
-            <Icon name="arrow" />
-          </button>
-        {/if}
+        <ProviderRoutes n={selected} scope="review" />
+        <p class="minor">
+          Opening or switching wallets refreshes balances and prices, never history.
+          Failed requests may use backup providers.
+        </p>
+        <button class="primary" disabled={busy || !online} onclick={saveAndFetch}>
+          {busy ? 'Saving…' : 'Save and fetch'}
+          <Icon name="arrow" />
+        </button>
       {/if}
       {#if core && !ready}
         <div class="notice failure" role="alert">
@@ -1421,14 +1417,13 @@
       {/if}
 
       {#if notice}<div class="notice failure" role="alert">{notice}</div>
-      {:else if stage === 'list' && refreshNotice}<div class="notice failure" role="alert">{refreshNotice}</div>{/if}
+      {:else if (stage === 'list' || stage === 'asset') && refreshNotice}<div class="notice failure" role="alert">{refreshNotice}</div>{/if}
       {#if !online && stage !== 'seed' && stage !== 'welcome'}<div class="notice">
           Offline · Connect to add or refresh.
         </div>{/if}
     </section>
     <footer bind:this={footer}>
       <Icon name="shield" size={16} /> Clearing site data erases local wallets.
-      <button disabled={busy} onclick={() => help.showModal()}>Help</button>
       <button
         class="art-motion"
         aria-label={motionPaused ? 'Resume animations' : 'Pause animations'}
@@ -1481,101 +1476,11 @@
       >
     </form>
   </dialog>
-  {#if core}
-    <TokenDialog bind:this={tokenDialog} {core} {accounts} {portfolio} {chain} {online}
-      {progress} {status} bind:hidden {stamp} {money} {quantity} commit={commitToken} refresh={updateRows} />
+  {#if receive}
+    {@const { i, token } = receive}
+    <Receive {core} account={accounts[i]} n={chain(accounts[i].network)} {token} {hidden}
+      close={() => receive = null} />
   {/if}
-  <dialog bind:this={details} aria-label="Holding details" onclose={() => (detailIndex = -1)}>
-    {#if detailIndex >= 0 && accounts[detailIndex]}
-      {@const a = accounts[detailIndex]}
-      {@const n = chain(a.network)}
-      {@const row = portfolio.rows[detailIndex]}
-      <div class="row heading">
-        <div class="identity">
-          <Coin {n} />
-          <h2>{n.name}{accountLabels.has(detailIndex) ? ' · ' + accountLabels.get(detailIndex) : ''}</h2>
-        </div>
-        <button class="icon" aria-label="Close details" onclick={() => details.close()}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <p>{n.kind} · {n.scope}</p>
-      {#if n.slug === 'xmr'}
-        <p>Last completed balance includes locked outputs. Pending transactions are excluded. Refresh updates the price only.</p>
-        <button class="primary" disabled={!loadVault || !seed || (!!activeScan && activeScan !== seed.id)}
-          onclick={openMonero}>{activeScan ? 'View scan' : 'Resume or restart scan'}</button>
-      {/if}
-      {@render sources(n)}
-      {#if n.slug === 'hypercore'}
-        {#if status[detailIndex]?.spot}<p class="failure">Spot update failed.</p>{/if}
-        {#if status[detailIndex]?.earn}<p class="failure">Earn update failed.</p>{/if}
-      {/if}
-      {#if row.implicit && !hidden}
-        <p>
-          FastNEAR receives the public key and up to eight candidate names to verify access and
-          balances.
-        </p>
-        <button class="secondary" disabled={!online || busy} onclick={findNames}
-          >Check linked names</button
-        >
-      {/if}
-      <dl>
-        <dt>Balance</dt>
-        <dd>{hidden ? '••••••' : quantity(row.balance)} {n.symbol} · {stamp(a.balance?.time)} {@render readingStatus(status[detailIndex]?.balance)}</dd>
-        {#if row.stake || (!a.stake?.balance && n.staking.length && (!n.stakeLink || a.stake))}
-          <dt>Staked{row.stake?.included ? ' · Included in balance' : ''}</dt>
-          <dd>{hidden ? '••••••' : row.stake ? quantity(row.stake.balance) + ' ' + n.symbol + ' · ' + money(row.stake.value) : 'Unavailable'}
-            · {stamp(a.stake?.balance?.time)} {@render readingStatus(status[detailIndex]?.stake)}</dd>
-        {/if}
-        <dt>USD price</dt>
-        <dd>{row.price ?? 'Unavailable'} · {stamp(a.price?.time)} {@render readingStatus(status[detailIndex]?.price)}</dd>
-        <dt>{row.stake ? 'Native balance value' : 'Estimated value'}</dt>
-        <dd>{hidden ? '••••••' : money(row.value)}</dd>
-        {#if a.path}<dt>Receiving path</dt>
-          <dd>{a.path}</dd>{/if}
-        <dt>Public address</dt>
-        <dd><code>{hidden ? '••••••' : a.address}</code></dd>
-      </dl>
-      {#if n.stakeLink && !hidden}
-        <details class="stake-link" open={!!a.stake}>
-          <summary>{a.stake ? 'Staking link' : 'Link staking'}</summary>
-          <p>Linking shares the public ID{['pol','ton','strk'].includes(n.slug) ? ' and account address' : ''} with {n.staking[0]} now and on future refreshes. Verify ownership and avoid counting the same stake twice.</p>
-          <label>{n.stakeLink}<input bind:value={stakeId} spellcheck="false" disabled={busy || !!progress} /></label>
-          {#if stakeError}<p class="failure">{stakeError}</p>{/if}
-          <div class="controls">
-            <button disabled={busy || !!progress || !online || !stakeId.trim() || stakeId.trim() === a.stake?.id}
-              onclick={() => setStakeLink(detailIndex, stakeId.trim())}>{a.stake ? 'Replace link' : 'Link and refresh'}</button>
-            {#if a.stake}<button disabled={busy || !!progress} onclick={() => setStakeLink(detailIndex, '')}>Unlink</button>{/if}
-          </div>
-        </details>
-      {/if}
-      {#if hidden}<button class="secondary" onclick={() => (hidden = false)}>
-          Show balances and address
-        </button>
-      {:else}<button class="secondary" onclick={copyAddress}>
-          <Icon name="copy" /> Copy address
-        </button>
-        <div aria-live="polite" class:success={copied === true} class:failure={copied === false}>
-          {#if copied}Address copied{:else if copied === false}Select and copy the address above.{/if}
-        </div>{/if}
-      <div class="controls">
-        <button disabled={busy || !!progress || !online} onclick={() => {
-          updateRows([detailIndex]);
-          details.close();
-        }}><Icon name="refresh" size={16} /> {n.slug === 'xmr' ? 'Refresh price' : 'Refresh account'}</button>
-        {#if n.tokens && !hidden}
-          <button disabled={busy || !!progress || !online} onclick={() => {
-            tokenDialog.open(detailIndex);
-            details.close();
-          }}><Icon name="plus" size={16} /> Add token</button>
-        {/if}
-        <button disabled={busy || (n.slug === 'xmr' && !!activeScan)} onclick={() => {
-          details.close();
-          reviewRemoval(detailIndex);
-        }}><Icon name="trash" size={16} /> Delete account</button>
-      </div>
-    {/if}
-  </dialog>
   <dialog bind:this={namesDialog} aria-label="Linked NEAR names">
     <h2>Linked NEAR names</h2>
     {#each found as match}<p><code>{match.address}</code></p>
@@ -1590,6 +1495,4 @@
     <MoneroScan bind:this={xmrDialog} network={monero} {seed} account={xmrAccount} {loadVault} {store}
       {online} commit={saveScan} bind:active={activeScan} bind:scanState />
   {/if}
-  <WalletHelp bind:this={help} networks={watchNetworks} {monero} vault={!!loadVault}
-    bind:shortcuts {online} {fetchingQuote} {priceOnly} {quote} />
 </div>

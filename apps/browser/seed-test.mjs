@@ -107,6 +107,10 @@ test('all receiving networks validate offline, including native contract fixture
       );
       assert(path.length > 0);
       core('review', { network, address, accounts: [] });
+      assert.ok(core('receiveQr', { network, address, path }).path.length);
+      const [row] = core('portfolio', { accounts: [{ network, address, path }] }).rows;
+      assert.equal(row.contract ?? null, contract);
+      assert.equal(row.derivationPath, contract ? path.slice(0, -contract.length - 1) : path);
       if (contract === 'V4R1') {
         assert(address === 'UQBv0OqRtJetBqB732sLfG92scgVZDOPk0C4OHVPTYcqUe1G');
         const next = decode(
@@ -209,6 +213,8 @@ test('Monero worker requires unlock, keeps local checkpoints and verifies the ti
   const menu = core('profile', { accounts: [], action: 'create', group: 'Main', wallet: 'Fixture', seedId: id }).menu;
   const profile = core('profile', { menu, accounts: [account] });
   assert.equal(core('portfolio', profile).rows[0].balance, null);
+  assert.ok(core('receiveQr', account).path.length);
+  assert.throws(() => core('receiveQr', { ...account, path: '' }));
   assert.throws(() => core('review', { ...account, accounts: [] }));
   assert.throws(() => core('profile', { accounts: [account] }));
   assert.throws(() => core('profile', { menu, accounts: [account, account] }));

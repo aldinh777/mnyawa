@@ -41,24 +41,17 @@ const networkIds = new Set(networkIcons.map((icon) => icon.split('"')[1]));
 for (const { slug } of networks) {
   if (!networkIds.has('network-' + slug)) throw new Error('Missing network icon: ' + slug);
 }
-async function wordmark(name: string) {
-  const template = await readFile(`../../brand/svg/${name}-dark.svg`, 'utf8');
+async function wordmark(name: string, templateName = name) {
+  const template = await readFile(`../../brand/svg/${templateName}.svg`, 'utf8');
   const viewBox = template.match(/viewBox="([^"]+)"/)?.[1];
   const paths = template.match(/<\/defs>([\s\S]+)<\/svg>/)?.[1];
   if (!viewBox || !paths) throw new Error(`Invalid ${name} template`);
   const body = paths.replaceAll('url(#fire)', 'url(#wordmark-fire)').replaceAll(/<g fill="#[\da-f]+"/gi, '<g');
   return `<symbol id="mnyala-${name}" viewBox="${viewBox}" preserveAspectRatio="xMinYMid meet">${body}</symbol>`;
 }
-const full = await wordmark('full-name');
-const compact = await wordmark('signature');
-// Both layouts scale the same outlined lettering. Keep one copy of the path.
-const letters = compact.match(/<path transform="[^"]+" d="([^"]+)"/)?.[1];
-if (!letters || !full.includes(`d="${letters}"`)) throw new Error('Wordmark outlines differ');
-const logos = (full + compact).replaceAll(
-  /<path transform="([^"]+)" d="([^"]+)"\/>/g,
-  (path, transform, d) => d === letters ? `<use href="#brand-type" transform="${transform}"/>` : path,
-);
-const sprite = `<svg xmlns="http://www.w3.org/2000/svg">${icons}${networkIcons.join('')}<defs><path id="brand-type" d="${letters}"/></defs>${logos}</svg>`;
+const full = await wordmark('full-name', 'full-name-dark');
+const compact = await wordmark('mark');
+const sprite = `<svg xmlns="http://www.w3.org/2000/svg">${icons}${networkIcons.join('')}${full}${compact}</svg>`;
 const symbols = minify ? sprite.replace(/>\s+</g, '><') : sprite;
 const mark = await readFile('../../brand/svg/mark-cream.svg', 'utf8');
 const bootIcon = await readFile('../../brand/svg/app-icon.svg', 'utf8');
@@ -118,6 +111,9 @@ const links = await Promise.all([
 ]);
 notices.push(await readFile('../../brand/network-icons-LICENSE.txt', 'utf8'));
 notices.push(await readFile('./monero-LICENSE.txt', 'utf8'));
+const qrNotice = (await readFile('../../THIRD_PARTY.md', 'utf8')).split('## Browser and terminal QR codes')[1];
+if (!qrNotice) throw new Error('Missing QR code license');
+notices.push(qrNotice.split('\n## ')[0]);
 notices.push('Dosis\n' + (await readFile(fontDir + '/LICENSE', 'utf8')));
 const html = [
   `<!doctype html>`,

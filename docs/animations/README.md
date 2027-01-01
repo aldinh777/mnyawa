@@ -51,7 +51,7 @@ The flame trail stops over text fields and dialogs. Create and Import allow trai
 | Button press    | Hold an enabled button down. It moves down 1 px.                                                                                        | `button:active`               |
 | Field ignition  | Focus a text field to light its top edge. Move focus away to extinguish it.                                                             | `fieldFlames`                 |
 | Typing flare    | Type, paste or delete text. The flames grow taller and settle over 360 ms.                                                              | `flare`                       |
-| Close spin      | Hover over the circular × on setup screens or in Help. It turns once every 900 ms.                                                      | `close-spin`                  |
+| Close spin      | Hover over the circular × on setup screens. It turns once every 900 ms.                                                      | `close-spin`                  |
 
 ## Navigation
 
@@ -64,10 +64,10 @@ Choose **Create a new wallet**, **Import recovery phrase** or **Watch a public a
 | Setup slide  | The artwork, heading, choices and warning leave to the left. The setup form enters from the right.           | `welcome-slide`, `setup-slide`    |
 | Return slide | Press × to bring Welcome back from the left. Press it mid-slide to reverse from the current position.        | `slideAnimations`                 |
 | Header glide | The logo glides into place. The theme and mode buttons keep their spacing as the wallet label changes width. | `--logo-offset`, `--tools-offset` |
-| Footer glide | The shield, warning, Help and motion button glide together to the center of the new layout.                  | `--footer-offset`                 |
+| Footer glide | The shield, warning and motion button glide together to the center of the new layout.                  | `--footer-offset`                 |
 | Theme reveal | Change the theme or mode. A circle expands from the selected control to the farthest corner over 600 ms.     | `theme-reveal`                    |
 
-**Check the glide.** Watch the theme picker and Help button halfway through a slide. Each should stay at full opacity and keep its shape. Only the position changes. Search for `navigation-glide` in the styles and `navigationOffset` in the navigation logic.
+**Check the glide.** Watch the theme picker and footer halfway through a slide. Each should stay at full opacity and keep its shape. Only the position changes. Search for `navigation-glide` in the styles and `navigationOffset` in the navigation logic.
 
 **Compact layout.** At 700 px and below, the artwork and wallet label disappear. The heading and choices still slide, and the transparent setup panel lets the background show through.
 

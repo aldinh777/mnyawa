@@ -3,7 +3,7 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
-  let { menu, accounts, store, editAvatar, busy, vaultAvailable, editName, newWallet, startSeed, reorder } = $props();
+  let { menu, accounts, store, editAvatar, busy, vaultAvailable, editName, newWallet, selectWallet, startSeed, reorder } = $props();
   let collapsed = $state([]);
   let moving = $state(null);
   let list = $state();
@@ -297,10 +297,12 @@
                   <Avatar name={wallet} id={menu.avatars?.find(matches)?.id} {store} />
                   <Icon name="edit" size={13} />
                 </button>
-                <div class="wallet-name">
+                <button class="wallet-name" disabled={busy}
+                  aria-label={'Open ' + wallet + ' in ' + group.name} aria-current={active ? 'true' : undefined}
+                  onclick={() => !preview && selectWallet(group.name, wallet)}>
                   <b>{wallet}</b>
                   <small>{seed ? 'Seed phrase' : 'Watch only'}{#if active} · <strong>Active</strong>{/if}</small>
-                </div>
+                </button>
                 {@render actions(row, accounts.some(matches), seed)}
               </div>
               {@render steps(row)}
