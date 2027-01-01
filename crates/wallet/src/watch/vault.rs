@@ -121,6 +121,25 @@ impl Sealed {
     }
 }
 
+/// An unsaved 12-word wallet. Creation writes nothing until backup verification.
+pub struct NewSeed {
+    phrase: bip39::Mnemonic,
+    positions: [usize; 3],
+    sealed: Sealed,
+    anchor: Option<[u8; 16]>,
+}
+
+impl NewSeed {
+    pub fn phrase(&self) -> &bip39::Mnemonic {
+        &self.phrase
+    }
+
+    /// One-based positions in the order the user must enter them.
+    pub fn positions(&self) -> [usize; 3] {
+        self.positions
+    }
+}
+
 pub struct Import {
     sealed: Sealed,
     anchor: Option<[u8; 16]>,
@@ -141,13 +160,64 @@ impl Profile {
         self.anchor().is_some()
     }
 
-    pub fn prepare_import(&self, entropy: &[u8], password: &str) -> Result<Import> {
+    fn authenticate_vault(&self, password: &str) -> Result<Option<[u8; 16]>> {
         let anchor = self.anchor();
         if let Some(salt) = anchor {
             // Authenticate locally before preparing another vault. Drop the
             // decrypted buffer immediately. Only the public salt binds the review.
             drop(self.unlock(salt, password)?);
         }
+        Ok(anchor)
+    }
+
+    pub fn prepare_seed(&self, password: &str) -> Result<NewSeed> {
+        let anchor = self.authenticate_vault(password)?;
+        let mut entropy = Zeroizing::new([0; 16]);
+        getrandom::fill(&mut *entropy).map_err(|_| STORE)?;
+        let phrase = bip39::Mnemonic::from_entropy(&*entropy).map_err(|_| STORE)?;
+        let mut positions = [0; 3];
+        for i in 0..positions.len() {
+            loop {
+                let mut draw = [0];
+                getrandom::fill(&mut draw).map_err(|_| STORE)?;
+                // Reject the incomplete range so each word is equally likely.
+                let position = usize::from(draw[0] % 12) + 1;
+                if draw[0] < 252 && !positions[..i].contains(&position) {
+                    positions[i] = position;
+                    break;
+                }
+            }
+        }
+        Ok(NewSeed {
+            phrase,
+            positions,
+            sealed: Sealed::new(&*entropy, password)?,
+            anchor,
+        })
+    }
+
+    pub fn save_new_seed(
+        &mut self,
+        seed: &NewSeed,
+        group: &str,
+        wallet: &str,
+        answers: &str,
+    ) -> Result<()> {
+        if self.anchor() != seed.anchor {
+            return Err("Vault changed. Restart creation.");
+        }
+        let expected = seed
+            .positions
+            .map(|i| seed.phrase.words().nth(i - 1).unwrap());
+        if !answers.split_ascii_whitespace().eq(expected) {
+            return Err("Backup did not match. Check the three words in order.");
+        }
+        self.check_new_wallet(group, wallet)?;
+        self.install_seed(&seed.sealed, group, wallet, vec![])
+    }
+
+    pub fn prepare_import(&self, entropy: &[u8], password: &str) -> Result<Import> {
+        let anchor = self.authenticate_vault(password)?;
         let candidates = recovery::candidates(entropy)?;
         let sealed = Sealed::new(entropy, password)?;
         Ok(Import {
@@ -275,20 +345,23 @@ impl Account {
 }
 
 impl Profile {
+    /// Save only the encrypted wallet, without requiring or retaining discovery results.
+    pub fn save_empty_import(&mut self, import: &Import, group: &str, wallet: &str) -> Result<()> {
+        if self.anchor() != import.anchor {
+            return Err("Vault changed. Restart the import.");
+        }
+        self.check_new_wallet(group, wallet)?;
+        self.install_seed(&import.sealed, group, wallet, vec![])
+    }
+
     pub fn save_funded(&mut self, import: &Import, group: &str, wallet: &str) -> Result<usize> {
         if self.anchor() != import.anchor {
             return Err("Vault changed. Restart the import.");
         }
-        if !valid_name(group) || !valid_name(wallet) || import.completed.contains(&false) {
+        if import.completed.contains(&false) {
             return Err("Invalid or incomplete import");
         }
-        if self
-            .wallets()
-            .iter()
-            .any(|w| w.group == group && w.name == wallet)
-        {
-            return Err("Wallet already exists in this group.");
-        }
+        self.check_new_wallet(group, wallet)?;
         let start = self.accounts().len();
         let mut funded = import.funded.iter().collect::<Vec<_>>();
         funded.sort_by_key(|v| v.0);
@@ -307,6 +380,7 @@ impl Profile {
                 wallet: wallet.into(),
                 stake: Default::default(),
                 tokens: vec![],
+                tokens_collapsed: false,
                 hyper_missing: 0,
                 selected_network: false,
                 network: c.network.slug.into(),
@@ -329,24 +403,57 @@ impl Profile {
         if accounts.is_empty() {
             return Err("No new funded addresses. Nothing saved.");
         }
+        self.install_seed(&import.sealed, group, wallet, accounts)?;
+        Ok(start)
+    }
+
+    fn check_new_wallet(&self, group: &str, wallet: &str) -> Result<()> {
+        if !valid_name(group) || !valid_name(wallet) {
+            return Err("Invalid group or wallet name");
+        }
+        if self
+            .wallets()
+            .iter()
+            .any(|w| w.group == group && w.name == wallet)
+        {
+            return Err("Wallet already exists in this group.");
+        }
+        Ok(())
+    }
+
+    fn install_seed(
+        &mut self,
+        sealed: &Sealed,
+        group: &str,
+        wallet: &str,
+        accounts: Vec<Account>,
+    ) -> Result<()> {
         let dir = self.path.parent().ok_or(STORE)?;
-        let path = import.sealed.install(dir)?;
+        let path = sealed.install(dir)?;
         let previous = self.data.version;
-        self.data.version = self.data.version.max(7);
+        let start = self.accounts().len();
+        let empty = accounts.is_empty();
+        if empty {
+            self.data.wallets.insert((group.into(), wallet.into()));
+        }
+        self.data.version = previous.max(if empty { 6 } else { 7 });
         self.data.seeds.push(SeedWallet {
             group: group.into(),
             wallet: wallet.into(),
-            salt: import.sealed.salt,
+            salt: sealed.salt,
         });
         self.data.accounts.extend(accounts);
         if let Err(e) = self.save() {
+            if empty {
+                self.data.wallets.remove(&(group.into(), wallet.into()));
+            }
             self.data.accounts.truncate(start);
             self.data.version = previous;
             self.data.seeds.pop();
             fs::remove_file(path).map_err(|_| "Save failed. Encrypted vault remains on disk.")?;
             return Err(e);
         }
-        Ok(start)
+        Ok(())
     }
 
     pub fn is_seed_wallet(&self, location: (&str, &str)) -> bool {
@@ -607,6 +714,62 @@ impl Import {
 mod tests {
     use super::*;
     #[test]
+    fn new_seed_checks_backup_rolls_back_and_reopens_without_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let password = Zeroizing::new("x".repeat(18));
+        let seed = p.prepare_seed(&password).unwrap();
+        let location = ("Main", "Fresh");
+        let file = filename(dir.path(), seed.sealed.salt);
+        assert_eq!(seed.phrase().word_count(), 12);
+        assert_eq!(
+            seed.positions().into_iter().collect::<BTreeSet<_>>().len(),
+            3
+        );
+        assert!(seed.positions().iter().all(|i| (1..=12).contains(i)));
+        let mut answers = Zeroizing::new(String::with_capacity(32));
+        for i in seed.positions() {
+            answers.push_str(seed.phrase().words().nth(i - 1).unwrap());
+            answers.push(' ');
+        }
+        assert!(p.save_new_seed(&seed, location.0, location.1, "").is_err());
+        assert!(!file.exists());
+        let profile = dir.path().join("watch.json");
+        fs::create_dir(&profile).unwrap();
+        assert!(
+            p.save_new_seed(&seed, location.0, location.1, &answers)
+                .is_err()
+        );
+        assert!(!file.exists() && !p.has_vault() && p.wallets().is_empty());
+        fs::remove_dir(&profile).unwrap();
+        p.save_new_seed(&seed, location.0, location.1, &answers)
+            .unwrap();
+        assert!(file.is_file());
+        drop(p);
+        let mut p = Profile::open(dir.path()).unwrap();
+        assert!(p.accounts().is_empty() && p.is_seed_wallet(location));
+        assert!(
+            p.export_seed(location, &password)
+                .unwrap()
+                .eq(seed.phrase())
+        );
+        assert!(p.prepare_seed("wrong").is_err());
+        let next = p.prepare_seed(&password).unwrap();
+        assert!(next.phrase() != seed.phrase());
+        assert!(p.save_new_seed(&seed, "Other", "Stale", &answers).is_err());
+        let eth = mnyawa_chains::NETWORKS
+            .iter()
+            .find(|n| n.slug == "eth")
+            .unwrap();
+        let entry = p.derive_next(location, eth, None, &password).unwrap();
+        assert_eq!(p.save_derived(&entry).unwrap(), 0);
+        drop(p);
+        let p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.accounts().len(), 1);
+        assert!(p.is_seed_wallet(location));
+    }
+
+    #[test]
     fn funded_contracts_and_manual_selection_survive_reopen() {
         use recovery::Contract::*;
         let dir = tempfile::tempdir().unwrap();
@@ -773,6 +936,20 @@ mod tests {
         let index = p.save_derived(&derived).unwrap();
         assert!(p.accounts()[index].can_find_names());
         assert!(p.accounts()[index].candidate().is_some());
+    }
+
+    #[test]
+    fn skip_discovery_saves_only_the_encrypted_wallet() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let password = Zeroizing::new("x".repeat(16));
+        let import = p.prepare_import(&[0; 16], &password).unwrap();
+        assert!(import.completed.iter().all(|done| !*done));
+        p.save_empty_import(&import, MAIN, "Local").unwrap();
+        assert!(p.save_empty_import(&import, MAIN, "Local").is_err());
+        drop(p);
+        let p = Profile::open(dir.path()).unwrap();
+        assert!(p.is_seed_wallet((MAIN, "Local")) && p.accounts().is_empty());
     }
 
     #[test]

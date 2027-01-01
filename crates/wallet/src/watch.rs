@@ -61,6 +61,8 @@ pub struct Account {
     stake: staking::Stake,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tokens: Vec<Token>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tokens_collapsed: bool,
     #[serde(skip)]
     hyper_missing: usize,
     #[serde(default)]
@@ -379,7 +381,7 @@ impl Profile {
             }
             data.version = 2;
         }
-        if !matches!(data.version, 2..=16)
+        if !matches!(data.version, 2..=17)
             || (data.version < 11 && !data.menu.group_order.is_empty())
             || (data.version < 10 && !data.menu.empty())
             || (data.version < 6 && !data.seeds.is_empty())
@@ -1123,6 +1125,7 @@ impl Profile {
             origin,
             stake: Default::default(),
             tokens: vec![],
+            tokens_collapsed: false,
             hyper_missing: 0,
             selected_network: false,
             network: n.slug.to_string(),

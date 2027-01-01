@@ -48,7 +48,10 @@ pub(super) fn token(
         ])
         .centered(),
     ];
-    let amount = grouped(token.balance().0);
+    let amount = token.balance().map_or_else(
+        || "Unavailable · refresh after saving".into(),
+        |b| grouped(b.0),
+    );
     for part in amount.as_bytes().chunks(width) {
         balance.push(
             Line::from(String::from_utf8_lossy(part).into_owned())

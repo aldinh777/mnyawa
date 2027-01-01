@@ -12,8 +12,8 @@ mod view;
 use crate::{Network, Profile, Result, watch_networks};
 use crossterm::{
     event::{
-        self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
-        Event, KeyCode as Key, KeyEventKind, KeyModifiers,
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode as Key, KeyEventKind,
+        KeyModifiers,
     },
     execute,
 };
@@ -27,6 +27,7 @@ use theme::THEMES;
 enum Screen {
     #[default]
     Home,
+    Search,
     Themes,
     Wallets,
     RenameWallet,
@@ -51,6 +52,7 @@ enum Screen {
 #[derive(Default)]
 struct App {
     screen: Screen,
+    hidden: bool,
     recovery: Recovery,
     details: Option<details::Details>,
     monitor_open: bool,
@@ -84,6 +86,8 @@ enum Action {
     FindNames,
     SaveTheme,
     CopyAddress,
+    CopyToken(String),
+    FetchSelected,
     CopySeed,
 }
 
@@ -107,10 +111,14 @@ impl App {
         }
     }
 
+    fn seed_source(&self) -> bool {
+        matches!(self.cursor, 0 | 1)
+    }
+
     fn source_name(&self) -> &str {
         if !self.wallet.is_empty() {
             &self.wallet
-        } else if self.cursor == 1 {
+        } else if self.seed_source() {
             "BIP39"
         } else {
             WATCH_ONLY
@@ -190,6 +198,7 @@ impl App {
     }
     fn home(&mut self) {
         *self = Self {
+            hidden: self.hidden,
             monero: self.monero.take(),
             account: self.account,
             theme: self.theme,
@@ -223,6 +232,10 @@ impl App {
         let target = match self.screen {
             Screen::AddGroup | Screen::RenameGroup => &mut self.group,
             Screen::Wallet | Screen::RenameWallet => &mut self.wallet,
+            Screen::Search => {
+                self.cursor = 0;
+                &mut self.filter
+            }
             Screen::Networks => {
                 self.network = 0;
                 &mut self.filter
@@ -247,6 +260,26 @@ impl App {
             self.message = "Input too long".into()
         }
     }
+    fn terminal_input(&mut self, event: Event) -> Option<crossterm::event::KeyEvent> {
+        if self.recovery.expired() {
+            self.cancel_sensitive();
+            return None;
+        }
+        match event {
+            Event::Paste(s) => {
+                let s = Zeroizing::new(s);
+                if self.screen == Screen::Recovery {
+                    self.input(&s)
+                } else {
+                    self.input(s.trim())
+                }
+                None
+            }
+            Event::Key(k) if k.kind == KeyEventKind::Press => Some(k),
+            _ => None,
+        }
+    }
+
     fn key_event(&mut self, k: Key, modifiers: KeyModifiers, p: &mut Profile) -> Action {
         if self.screen == Screen::Wallets
             && modifiers == KeyModifiers::SHIFT
@@ -284,6 +317,10 @@ impl App {
             match self.screen {
                 Screen::Home if self.monero.is_some() => self.pause_monero(p),
                 Screen::Home => return Action::Exit,
+                Screen::Search => {
+                    self.filter.clear();
+                    self.screen = Screen::Home;
+                }
                 Screen::RemoveToken => self.screen = Screen::Home,
                 Screen::AddGroup
                 | Screen::RenameGroup
@@ -322,7 +359,31 @@ impl App {
             return Action::Stay;
         }
         match self.screen {
+            Screen::Search => self.search_key(k, p),
             Screen::Home => match k {
+                Key::Char('h') => self.hidden = !self.hidden,
+                Key::Char('/') if count > 0 => {
+                    self.cursor = 0;
+                    self.filter.clear();
+                    self.screen = Screen::Search;
+                }
+                Key::Char(' ') if count > 0 => match p.toggle_tokens(self.account) {
+                    Ok(_) => self.token = None,
+                    Err(e) => self.message = e.into(),
+                },
+                Key::Char('R') if count > 0 => return Action::FetchSelected,
+                Key::Enter | Key::Delete | Key::Char('a' | 'd' | 'p' | 's' | 'n' | 'm' | 'c')
+                    if self.hidden && count > 0 =>
+                {
+                    self.message = "Press h to show balances and addresses".into();
+                }
+                Key::Char('c') if self.token.is_some() => {
+                    let token = &p.accounts()[self.account].tokens()[self.token.unwrap()];
+                    if token.hyper_kind().is_none() {
+                        return Action::CopyToken(token.id().to_owned());
+                    }
+                    self.message = "Automatic position has no contract".into();
+                }
                 Key::Char('q') => return Action::Exit,
                 Key::Char('t') => {
                     self.cursor = self.theme;
@@ -403,7 +464,7 @@ impl App {
                     }
                 }
                 Key::Char('d') | Key::Delete if count > 0 => self.screen = Screen::Delete,
-                Key::Char('r' | 'R') if count > 0 => {
+                Key::Char('r') if count > 0 => {
                     return Action::FetchWallet(wallet_indices(self, p));
                 }
                 _ => {}
@@ -478,7 +539,7 @@ impl App {
             },
             Screen::Source => match k {
                 Key::Up => self.cursor = self.cursor.saturating_sub(1),
-                Key::Down => self.cursor = (self.cursor + 1).min(2),
+                Key::Down => self.cursor = (self.cursor + 1).min(3),
                 Key::Enter => {
                     let name = self.source_name().to_owned();
                     if p.wallets()
@@ -487,7 +548,7 @@ impl App {
                     {
                         self.message =
                             "Wallet already exists. Open it from Wallet Management.".into();
-                    } else if self.cursor == 2 {
+                    } else if self.cursor == 3 {
                         match p.add_wallet(&self.group, &name) {
                             Ok(()) => {
                                 self.wallet = name;
@@ -497,7 +558,10 @@ impl App {
                         }
                     } else {
                         self.wallet = name;
-                        self.screen = if self.cursor == 1 {
+                        self.screen = if self.cursor == 0 {
+                            self.recovery = Recovery::create(p);
+                            Screen::Recovery
+                        } else if self.cursor == 1 {
                             Screen::Recovery
                         } else {
                             Screen::Networks
@@ -687,7 +751,7 @@ impl App {
 pub(super) fn run(mut p: Profile, dir: &Path) -> Result<()> {
     let mut terminal = ratatui::try_init().map_err(|_| "Could not open terminal")?;
     let result = interactive(&mut terminal, &mut p, dir);
-    let _ = execute!(io::stdout(), DisableFocusChange, DisableBracketedPaste);
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result.map_err(|_| "Terminal I/O failed")
 }
@@ -700,7 +764,7 @@ fn wallet_indices(app: &App, p: &Profile) -> Vec<usize> {
 }
 
 fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) -> io::Result<()> {
-    execute!(io::stdout(), EnableBracketedPaste, EnableFocusChange)?;
+    execute!(io::stdout(), EnableBracketedPaste)?;
     let mut app = App {
         account: p.startup_account(),
         theme: theme::load(dir),
@@ -734,23 +798,8 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
         ))? {
             continue;
         }
-        let event = event::read()?;
-        if app.recovery.lock_export(&event) {
-            app.show_wallets(p, app.cursor);
+        let Some(key) = app.terminal_input(event::read()?) else {
             continue;
-        }
-        let key = match event {
-            Event::Paste(s) => {
-                let s = Zeroizing::new(s);
-                if app.screen == Screen::Recovery {
-                    app.input(&s)
-                } else {
-                    app.input(s.trim())
-                }
-                continue;
-            }
-            Event::Key(k) if k.kind == KeyEventKind::Press => k,
-            _ => continue,
         };
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
@@ -768,6 +817,10 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
                     }
                     if matches!(app.screen, Screen::Address | Screen::Stake) {
                         app.address.clear();
+                    }
+                    if app.screen == Screen::Search {
+                        app.filter.clear();
+                        app.cursor = 0;
                     }
                     if app.screen == Screen::Networks {
                         app.filter.clear();
@@ -798,8 +851,8 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             && ((app.screen == Screen::Networks
                 && key.code == Key::Enter
                 && p.is_seed_wallet((&app.group, &app.wallet)))
-                || (app.screen == Screen::Source && app.cursor == 1 && key.code == Key::Enter)
-                || (app.screen == Screen::Home && matches!(key.code, Key::Char('p' | 'm'))))
+                || (app.screen == Screen::Source && app.seed_source() && key.code == Key::Enter)
+                || (app.screen == Screen::Home && matches!(key.code, Key::Char('p' | 'm' | 'R'))))
         {
             app.message = "Wait for refresh to finish".into();
             continue;
@@ -826,6 +879,11 @@ fn interactive(t: &mut ratatui::DefaultTerminal, p: &mut Profile, dir: &Path) ->
             }
             Action::Exit => break,
             Action::SaveTheme => app.save_theme(dir),
+            Action::FetchSelected => live.selected(p, &app),
+            Action::CopyToken(id) => {
+                app.message = clipboard::copy_address(&id)
+                    .map_or_else(Into::into, |_| "Token address copied".into());
+            }
             Action::CopyAddress => {
                 if let Some(view) = &mut app.details {
                     view.copy(clipboard::copy_address);
@@ -1299,8 +1357,8 @@ mod tests {
         let mut p = Profile::open(dir.path()).unwrap();
         let mut app = App::default();
         assert!(render(&app, &p, 80, 24).contains("Import watch-only address"));
-        for _ in 0..3 {
-            app.key(Key::Enter, &mut p);
+        for key in [Key::Enter, Key::Enter, Key::Down, Key::Down, Key::Enter] {
+            app.key(key, &mut p);
         }
         app.input("near");
         app.key(Key::Enter, &mut p);
@@ -1651,7 +1709,7 @@ mod tests {
         assert_eq!(app.screen, Screen::Wallet);
         assert_eq!(app.group, MAIN);
         app.input("Spare");
-        for key in [Key::Enter, Key::Down, Key::Down, Key::Enter] {
+        for key in [Key::Enter, Key::Down, Key::Down, Key::Down, Key::Enter] {
             assert!(matches!(app.key(key, &mut p), Action::Stay));
         }
         assert!(render(&app, &p, 50, 21).contains("Spare"));
@@ -1685,6 +1743,33 @@ mod tests {
     }
 
     #[test]
+    fn wallet_sources_follow_browser_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Enter, &mut p);
+        app.key(Key::Enter, &mut p);
+        let menu = render(&app, &p, 50, 21);
+        let mut remaining = menu.as_str();
+        for label in [
+            "› Create Seed Phrase Wallet",
+            "Import Seed Phrase Wallet",
+            "Watch Only Wallet",
+            "Empty watch wallet",
+        ] {
+            remaining = remaining
+                .split_once(label)
+                .expect("wallet source in order")
+                .1;
+        }
+        app.key(Key::Down, &mut p);
+        app.key(Key::Enter, &mut p);
+        assert_eq!(app.screen, Screen::Recovery);
+        assert!(app.recovery.step == Step::Words && !app.recovery.creating_seed);
+        assert_eq!(app.wallet, "BIP39");
+    }
+
+    #[test]
     fn first_wallet_creates_main_only_on_save_or_uses_existing_group() {
         for existing in [None, Some("Savings")] {
             let dir = tempfile::tempdir().unwrap();
@@ -1700,7 +1785,7 @@ mod tests {
             assert!(!render(&app, &p, 50, 21).contains("Group name"));
             assert_eq!(p.groups().len(), usize::from(existing.is_some()));
             app.input("First");
-            for key in [Key::Enter, Key::Down, Key::Down, Key::Enter] {
+            for key in [Key::Enter, Key::Down, Key::Down, Key::Down, Key::Enter] {
                 app.key(key, &mut p);
             }
             drop(p);
@@ -1745,6 +1830,8 @@ mod tests {
         app.input("Travel");
         app.key(Key::Enter, &mut p);
         assert!(render(&app, &p, 50, 21).contains("Seed Phrase Wallet"));
+        app.key(Key::Down, &mut p);
+        app.key(Key::Down, &mut p);
         app.key(Key::Enter, &mut p);
         app.input("near");
         app.key(Key::Enter, &mut p);
@@ -1925,14 +2012,15 @@ mod tests {
             .unwrap();
         p.import(near, "inside.near".into()).unwrap();
         app.account = 2;
-        let Action::FetchWallet(indices) = app.key(Key::Char('R'), &mut p) else {
+        let Action::FetchWallet(indices) = app.key(Key::Char('r'), &mut p) else {
             panic!("expected wallet refresh");
         };
         assert_eq!(app.account, 2);
         assert_eq!(indices, [1, 2, 4]);
-        assert!(
-            matches!(app.key(Key::Char('r'), &mut p),Action::FetchWallet(ids) if ids == indices)
-        );
+        assert!(matches!(
+            app.key(Key::Char('R'), &mut p),
+            Action::FetchSelected
+        ));
     }
 
     #[test]
@@ -2168,7 +2256,7 @@ mod recovery_tests {
         app.key(Key::Tab, &mut p);
         let details = draw(&app, &p);
         assert!(details.contains("Check 1 / 51"));
-        assert!(details.contains("On save  coins.llama.fi → api.kraken.com"));
+        assert!(details.contains("Funded   coins.llama.fi → api.kraken.com"));
         assert!(details.contains("mempool.cakewallet.com") && details.contains("mempool.emzy.de"));
         app.key(Key::End, &mut p);
         assert!(draw(&app, &p).contains("Check 51 / 51"));
@@ -2195,16 +2283,18 @@ mod recovery_tests {
             assert!(!screen.contains(&app.recovery.preview()[0].address));
         }
         app.recovery.step = Step::Overview;
-        assert!(draw(&app, &p).contains("Save fetches USD prices"));
+        assert!(draw(&app, &p).contains("[s] Fetches USD prices"));
         assert!(matches!(app.key(Key::Char('s'), &mut p), Action::Stay));
         assert!(app.message.contains("Nothing saved"));
         app.key(Key::Enter, &mut p);
         assert!(app.recovery.step == Step::Results);
         app.key(Key::Tab, &mut p);
         assert!(app.recovery.step == Step::Overview);
-        app.key(Key::Esc, &mut p);
-        assert_eq!(app.screen, Screen::Home);
+        assert!(matches!(app.key(Key::Char('e'), &mut p), Action::Stay));
+        assert_eq!(app.screen, Screen::Wallets);
+        drop(p);
+        let p = Profile::open(dir.path()).unwrap();
         assert!(p.accounts().is_empty());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert!(p.is_seed_wallet((MAIN, "BIP39")));
     }
 }

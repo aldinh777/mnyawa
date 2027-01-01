@@ -77,6 +77,9 @@ pub fn edit(v: &Value) -> Result<Value> {
     match v["action"].as_str() {
         Some("add") => {
             let t = &v["token"];
+            if !t["symbol"].as_str().is_some_and(valid_symbol) {
+                return Err("Use 1–16 letters, digits or . _ - $. Include a letter or digit.");
+            }
             position(n, t)?;
             if list.iter().any(|other| other["id"] == t["id"]) {
                 return Err("Token already tracked.");
@@ -170,16 +173,17 @@ pub fn lookup(
     let readings = result?;
     let mut t = old.clone();
     let balance_failed = readings.balance.result.is_err();
+    let mut missing_symbol = false;
     if preview && balance_failed {
+        missing_symbol = readings.symbol.is_none();
         let decimals = readings.mint_decimals.ok_or("Missing mint details")?;
         t = json!({"id":id,"symbol":readings.symbol.as_deref().unwrap_or("Token"),"decimals":decimals,"balance":null});
     }
     if let Ok(b) = readings.balance.result {
         if preview {
-            let symbol = b
-                .symbol
-                .or(readings.symbol)
-                .unwrap_or_else(|| "Token".into());
+            let symbol = b.symbol.or(readings.symbol);
+            missing_symbol = symbol.is_none();
+            let symbol = symbol.unwrap_or_else(|| "Token".into());
             t = json!({"id":id,"symbol":symbol,"decimals":b.decimals});
         } else if old["decimals"] != b.decimals {
             return Err("Token decimals changed. Check the token before adding it again.");
@@ -193,6 +197,6 @@ pub fn lookup(
     }
     let row = position(n, &t)?.row();
     Ok(
-        json!({"token":t,"row":row,"balanceFailed":balance_failed,"priceFailed":price_failed,"splFailure":failure}),
+        json!({"missingSymbol":missing_symbol,"token":t,"row":row,"balanceFailed":balance_failed,"priceFailed":price_failed,"splFailure":failure}),
     )
 }

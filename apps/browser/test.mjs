@@ -1219,7 +1219,10 @@ test('SPL 403 tries filtered accounts and allows saving only a verified mint wit
       JSON.stringify({ id: 1, jsonrpc: '2.0', error: { code: -32010, message: 'Index unavailable' } }));
   assert.equal(unindexed.token.balance, null);
   assert.equal(unindexed.balanceFailed, true);
-  const saved = core('editToken', { account, token: pending.token, action: 'add' });
+  assert.equal(pending.missingSymbol, true);
+  const add = symbol => core('editToken', { account, token: { ...pending.token, symbol }, action: 'add' });
+  assert.throws(() => add('bad label'), /letters/);
+  const saved = add('MY.USDC');
   const accounts = core('load', { accounts: [saved] });
   const p = core('portfolio', { accounts });
   assert.equal(p.count, 2);
@@ -1227,6 +1230,7 @@ test('SPL 403 tries filtered accounts and allows saving only a verified mint wit
   assert.equal(p.rows[0].tokens[0].value, null);
   const recovered = await lookup(core, 'token', { ...target, token: saved.tokens[0] },
     async (req) => req.body?.method === 'getProgramAccounts' ? rpc({ value: [] }) : blocked(req));
+  assert.equal(recovered.token.symbol, 'MY.USDC');
   assert.equal(recovered.token.balance.units, '0');
   const failed = await lookup(core, 'token', { ...target, token: recovered.token }, denied);
   assert.equal(failed.balanceFailed, true);

@@ -13,6 +13,7 @@ pub(super) struct Live {
     cache_failed: bool,
     total: usize,
     prices_only: bool,
+    selected_only: bool,
 }
 
 impl Live {
@@ -26,11 +27,23 @@ impl Live {
         );
     }
 
+    pub(super) fn selected(&mut self, p: &Profile, app: &App) {
+        let account = &p.accounts()[app.account];
+        if let Some(target) = app.token.and_then(|i| account.token_targets().nth(i)) {
+            self.queue(std::iter::once(target), false);
+        } else {
+            // Automatic Hyperliquid positions share the account lookup.
+            self.begin(p, vec![app.account]);
+        }
+        self.selected_only = true;
+    }
+
     pub(super) fn prices(&mut self, targets: Vec<Target>) {
         self.queue(targets.into_iter(), true);
     }
 
     fn queue(&mut self, targets: impl Iterator<Item = Target>, prices_only: bool) {
+        self.selected_only = false;
         self.errors = 0;
         self.cache_failed = false;
         self.prices_only = prices_only;
@@ -130,6 +143,8 @@ impl Live {
             app.message = if self.busy() {
                 let label = if self.prices_only {
                     "Fetching prices"
+                } else if self.selected_only {
+                    "Refreshing selection"
                 } else {
                     "Refreshing wallet"
                 };
@@ -137,9 +152,11 @@ impl Live {
             } else if self.cache_failed {
                 "Cache write failed · check local storage".into()
             } else if self.errors > 0 {
-                format!("Wallet · {} assets with errors", self.errors)
+                format!("Refresh errors · {}", self.errors)
             } else if self.prices_only {
                 "Wallet saved · prices updated".into()
+            } else if self.selected_only {
+                "Selection refreshed".into()
             } else {
                 "Wallet updated".into()
             };
@@ -151,6 +168,35 @@ impl Live {
 mod tests {
     use super::*;
     use crate::tui::wallet_indices;
+
+    #[test]
+    fn selected_refresh_limits_targets_even_when_folded() {
+        let dir = tempfile::tempdir().unwrap();
+        let data=br#"{"version":16,"accounts":[
+          {"group":"Main","wallet":"Test","network":"near","address":"sample.near",
+          "tokens":[{"id":"sample.ft.near","symbol":"DEMO","decimals":6,"balance":{"value":"1","time":1}}]},
+          {"group":"Main","wallet":"Test","network":"near","address":"other.near"}]}"#;
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut live = Live::default();
+        let mut app = App {
+            token: Some(0),
+            ..App::default()
+        };
+        let token = p.accounts()[0].token_targets().next().unwrap();
+        live.selected(&p, &app);
+        assert!(live.pending.len() == 1 && live.pending.front() == Some(&token));
+        while live.busy() {
+            live.poll_with(&mut p, &mut app, |_| Err("offline"));
+            std::thread::yield_now();
+        }
+        assert_eq!(live.errors, 1);
+        assert!(p.accounts()[0].tokens()[0].balance().is_some());
+        app.token = None;
+        p.toggle_tokens(0).unwrap();
+        live.selected(&p, &app);
+        assert!(live.pending == [p.accounts()[0].portfolio_target(), token]);
+    }
 
     #[test]
     fn switching_replaces_pending_targets_and_ignores_old_results() {

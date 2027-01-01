@@ -20,7 +20,7 @@ The project name and terminal command come from **Mnya**la **Wa**llet.
 
 The design covers five overlapping [account types](docs/CHAINS.md#account-types) for tracking holdings and recovering accounts.
 
-Both clients watch public addresses. The interactive terminal also supports experimental [BIP39 import](docs/FLOWS.md#terminal-bip39-import). Use disposable test phrases only. Never enter real recovery words in either client. Keep all recovery words out of line prompts and public address fields.
+Both clients watch public addresses and support experimental BIP39 creation and import. Use disposable test phrases only. Never enter real recovery words in either client. Keep all recovery words out of line prompts and public address fields.
 
 ## Run the browser wallet
 
@@ -39,7 +39,7 @@ Switch groups and wallets above the total. Choose **Manage** to open **Wallet Ma
 
 [Browser staking](docs/FLOWS.md#browser-staking) shows **Staked** beneath supported native balances. Eleven networks use the saved address. Six more offer **Link staking** in account details. **Included** marks stake already counted in the balance.
 
-To [track browser tokens](docs/FLOWS.md#browser-tokens), open an EVM, Solana or NEAR holding and choose **Add token**. Enter the ERC-20 contract, Solana mint or NEP-141 contract ID, review the providers and choose **Review token**. Verify the identifier and decimals before selecting **Save token**. Tracked tokens appear under their owning address and refresh with it. Browser SPL lookups share the public address and mint with MoltNode, then Pocket Network on failure. A verified mint can be saved while its balance is unavailable. Saved Hyperliquid accounts show Spot and Earn positions automatically on refresh. Spot HYPE stays on the parent row.
+To [track browser tokens](docs/FLOWS.md#browser-tokens), open an EVM, Solana or NEAR holding and choose **Add token**. Enter the ERC-20 contract, Solana mint or NEP-141 contract ID, review the providers and choose **Review token**. If no symbol is available, enter a local token label. Verify the identifier and decimals before selecting **Save token**. Tracked tokens appear under their owning address and refresh with it. Browser SPL lookups share the public address and mint with MoltNode, then Pocket Network on failure. A verified mint can be saved while its balance is unavailable. Saved Hyperliquid accounts show Spot and Earn positions automatically on refresh. Spot HYPE stays on the parent row.
 
 **Opening or switching wallets automatically sends the active wallet’s public addresses to balance providers and asset IDs to price providers.** This includes previously saved wallets. Use the network icon beside refresh to see **Network providers**. Select **Refresh wallet** or select **Refresh account** in holding details. No timed polling. Open an implicit NEAR holding and choose **Check linked names** for a separate FastNEAR lookup. Deleting a shared EVM account removes all listed networks in that wallet after confirmation. Some providers may block browser requests. Missing readings are excluded from the total and failed updates preserve earlier readings.
 
@@ -67,13 +67,18 @@ After import, review the optional index-0 balance scan. Choose **Add account** t
 
 Run `just run` or `cargo run --locked` with Rust 1.100.0. In an interactive terminal this opens the full-screen Ratatui interface. The first build may download dependencies.
 
-For a test phrase, choose **Create wallet** on first launch or press **w** then **a** in the current group. Name the wallet and select **Seed Phrase Wallet** with **↓** and **Enter**. Review the [scan scope](docs/CHAINS.md#terminal-bip39-paths) before pressing **y**. Press **s** to save funded entries and an encrypted vault. The terminal then fetches USD prices and 24-hour comparisons automatically. The first saved seed wallet sets one password for all seed wallets in this profile, across groups. Each import, derivation and proof requires local authorization. For another account, press **i**, select the network and unlock locally. TON and Starknet prompt for a [contract](docs/CHAINS.md#ton-and-starknet-contract-addresses) before unlock. Review the first unsaved receiving address and press **y** to save it even at zero balance. Press **p** on a supported non-contract derived entry for an offline ownership proof. There is no transaction signing or broadcast.
+Choose **Create wallet** on first launch or press **w** then **a** in a group. Name the wallet and choose a source.
 
-For [Monero](docs/FLOWS.md#monero-balance), open a saved BIP39 wallet, press **i** and select **Monero**. Choose a restore height, confirm and unlock. Only the Cake Wallet BIP39 primary address is covered. Initial import skips XMR, so a phrase funded only on Monero cannot create a saved wallet yet.
+- **Create Seed Phrase Wallet** generates [12 words offline](docs/FLOWS.md#terminal-seed-creation). Set or enter the vault password. Press **u** to reveal the words, write them down in order and press **Enter**. Type the three requested words separated by spaces and press **Enter** to save. The wallet starts empty. Press **Enter** on the highlighted wallet to add its first account.
+- **Import Seed Phrase Wallet** accepts an [existing test phrase](docs/FLOWS.md#terminal-bip39-import). Press **e** in the preview to save offline without discovery, or after a scan to keep the wallet empty. Review the [scan scope](docs/CHAINS.md#terminal-bip39-paths) before pressing **y**. Press **s** to save new funded entries and an encrypted vault. The terminal then fetches USD prices and 24-hour comparisons.
+
+The first saved seed wallet sets one password for all seed wallets in this profile, across groups. Each creation, import, derivation and proof requires local authorization. For another account, press **i**, select the network and unlock locally. TON and Starknet prompt for a [contract](docs/CHAINS.md#ton-and-starknet-contract-addresses) before unlock. Review the first unsaved receiving address and press **y** to save it even at zero balance. Press **p** on a supported non-contract derived entry for an offline ownership proof. There is no transaction signing or broadcast.
+
+For [Monero](docs/FLOWS.md#monero-balance), select **Monero** as the first account of a new or imported empty seed wallet or press **i** in a saved seed wallet. Choose a restore height, confirm and unlock. Only the Cake Wallet BIP39 primary address is covered. Import discovery skips XMR, so an existing phrase funded only on Monero still cannot be imported in the TUI.
 
 For a public address, follow these steps.
 
-1. Press **Enter** on **Create wallet**. Name the wallet or accept **Watch Only**. Saving uses the current group or creates **Main** if no groups exist. Confirm the **Watch Only Wallet** source. Type a network name or ticker, move with **↑/↓** and press **Enter**.
+1. Press **Enter** on **Create wallet**. Name the wallet or accept **Watch Only**. Saving uses the current group or creates **Main** if no groups exist. Press **↓** twice to select **Watch Only Wallet**, then press **Enter**. Type a network name or ticker, move with **↑/↓** and press **Enter**.
 2. Paste a public address and press **Enter**. Check the address, network and provider names before confirming. Never enter a seed phrase or private key.
 3. Type **y** to save the address locally and fetch its native balance, USD price and 24-hour price comparison.
 
@@ -125,12 +130,17 @@ The terminal saves each move immediately and reopens the last active wallet on l
 | **a** | Add a token on the selected EVM, Solana or Near Protocol account |
 | **← / →** | Switch networks under **[EVM Accounts]** or addresses under **[Near Accounts]** |
 | **i** | Add an account to the current wallet |
-| **r / R** | Refresh balances and prices in the current wallet. XMR refreshes price only |
+| **h** | Hide or show portfolio balances and addresses for this session |
+| **/** | Search this wallet, including collapsed tokens. Press **Enter** to select a result |
+| **Space** | Collapse or expand this account’s token list |
+| **r** | Refresh the current wallet. XMR refreshes price only |
+| **R** | Refresh the selected account with its tokens, or just the selected token. Hyperliquid positions refresh together |
+| **c** | Copy the selected token’s contract or mint from the portfolio |
 | **m** | Resume the selected Monero account. Press **r** on the confirmation screen to restart from a new height |
 | **d / Delete** | Review removal of the selected token or account. Confirm with **y** |
 | **q** | Quit from the home screen |
 
-The [account details](docs/FLOWS.md#terminal-account-details) QR code and clipboard contain the public address only. On a token row, both use the owner’s address. Verify the network and any required memo separately.
+Inside [account details](docs/FLOWS.md#terminal-account-details), **c** and the QR code always use the receiving address, including for tokens. Verify the network and any required memo separately.
 
 [Native staking](docs/FLOWS.md#native-staking-in-the-interactive-terminal) appears beneath its network. The interactive terminal checks existing balance providers automatically and asks before using a linked provider. **Included** means the parent already counts those funds.
 

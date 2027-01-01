@@ -262,7 +262,7 @@ impl Details {
             let t = &a.tokens()[i];
             (
                 t.symbol(),
-                Some(t.balance()),
+                t.balance(),
                 t.usd_balance(),
                 t.cached_balance() || t.cached_price(),
                 t.change(),
@@ -514,7 +514,7 @@ impl Details {
                 );
                 field("Decimals", &t.decimals().to_string());
             }
-            field("Balance", &reading(Some(t.balance()), t.cached_balance()));
+            field("Balance", &reading(t.balance(), t.cached_balance()));
             field("Unit price (USD)", &reading(t.price(), t.cached_price()));
             field(
                 "USD value",

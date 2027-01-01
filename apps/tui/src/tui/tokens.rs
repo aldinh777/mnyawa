@@ -42,6 +42,66 @@ impl TokenForm {
 }
 
 impl App {
+    pub(super) fn holdings(&self, p: &Profile) -> Vec<(usize, Option<usize>, String)> {
+        let query = self.filter.trim().to_ascii_lowercase();
+        let matches = |s: &str| s.to_ascii_lowercase().contains(&query);
+        let mut rows = Vec::new();
+        for i in p.wallet_rows(self.location(p)).into_iter().flatten() {
+            let a = &p.accounts()[i];
+            let n = a.chain();
+            let network =
+                matches(n.name) || matches(n.slug) || (!self.hidden && matches(a.address()));
+            let owner = if self.hidden {
+                "••••"
+            } else {
+                a.address()
+            };
+            if network || matches(n.symbol) {
+                rows.push((i, None, format!("{} · {} · {owner}", n.symbol, n.name)));
+            }
+            for (j, t) in a.tokens().iter().enumerate() {
+                if network || matches(t.symbol()) || (!self.hidden && matches(t.id())) {
+                    let id = if self.hidden { "••••" } else { t.id() };
+                    rows.push((i, Some(j), format!("  {} · {} · {id}", t.symbol(), n.name)));
+                }
+            }
+        }
+        rows
+    }
+
+    pub(super) fn search_key(&mut self, k: Key, p: &mut Profile) {
+        match k {
+            Key::Char(c) => self.input(&c.to_string()),
+            Key::Backspace => {
+                self.filter.pop();
+                self.cursor = 0;
+            }
+            Key::Up => self.cursor = self.cursor.saturating_sub(1),
+            Key::Down if self.cursor + 1 < self.holdings(p).len() => self.cursor += 1,
+            Key::Enter => {
+                let rows = self.holdings(p);
+                let Some(&(index, token, _)) = rows.get(self.cursor) else {
+                    return;
+                };
+                if token.is_some()
+                    && p.accounts()[index].tokens_collapsed()
+                    && let Err(e) = p.toggle_tokens(index)
+                {
+                    self.message = e.into();
+                    return;
+                }
+                if self.account != index && p.remember_network(index).is_err() {
+                    self.message = "Could not save network selection".into();
+                }
+                self.account = index;
+                self.token = token;
+                self.filter.clear();
+                self.screen = super::Screen::Home;
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn move_row(&mut self, k: Key, p: &mut Profile) {
         let (groups, group, network) = self.selection(p);
         let siblings = &groups[group];
@@ -59,8 +119,9 @@ impl App {
                     .iter()
                     .flatten()
                     .flat_map(|&i| {
-                        std::iter::once((i, None))
-                            .chain((0..p.accounts()[i].tokens().len()).map(move |t| (i, Some(t))))
+                        std::iter::once((i, None)).chain(
+                            (0..p.accounts()[i].visible_tokens().len()).map(move |t| (i, Some(t))),
+                        )
                     })
                     .collect();
                 let Some(pos) = rows.iter().position(|&r| r == (self.account, self.token)) else {
@@ -307,6 +368,56 @@ mod tests {
         app.key(Key::Down, &mut p);
         app.key(Key::Esc, &mut p);
         assert_eq!((app.account, app.token), (0, Some(0)));
+    }
+
+    #[test]
+    fn search_fold_mask_and_copy_are_local() {
+        use super::super::Action;
+        let dir = tempfile::tempdir().unwrap();
+        let data=br#"{"version":16,"accounts":[
+          {"group":"Main","wallet":"One","network":"near","address":"owner.near",
+          "balance":{"value":"123456000000000000000000000","time":1},
+          "stake":{"balance":{"value":"10250000000000000000000000","time":1}},
+          "tokens":[{"id":"sample.ft.near","symbol":"DEMO","decimals":6,"balance":{"value":"7654321","time":1}}]},
+          {"group":"Main","wallet":"Two","network":"near","address":"elsewhere.near"}]}"#;
+        std::fs::write(dir.path().join("watch.json"), data).unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Char(' '), &mut p);
+        drop(p);
+        let mut p = Profile::open(dir.path()).unwrap();
+        assert!(p.accounts()[0].tokens_collapsed());
+        assert!(!render(&app, &p, 80, 30).contains("DEMO"));
+        app.key(Key::Down, &mut p);
+        assert_eq!(app.token, None);
+        app.key(Key::Char('h'), &mut p);
+        app.key(Key::Char('/'), &mut p);
+        app.input("elsewhere");
+        assert!(render(&app, &p, 50, 21).contains("No matching holdings"));
+        app.key(Key::Enter, &mut p);
+        assert_eq!(app.screen, Screen::Search);
+        app.key(Key::Esc, &mut p);
+        app.key(Key::Char('/'), &mut p);
+        app.input("deMo");
+        let search = render(&app, &p, 50, 21);
+        assert!(search.contains("DEMO") && !search.contains("sample.ft.near"));
+        app.key(Key::Enter, &mut p);
+        assert_eq!((app.account, app.token), (0, Some(0)));
+        assert!(!p.accounts()[0].tokens_collapsed());
+        let masked = render(&app, &p, 100, 35);
+        assert!(masked.contains("••••"));
+        for value in ["owner.near", "sample.ft.near", "123.456", "10.25", "7.654"] {
+            assert!(!masked.contains(value));
+        }
+        app.key(Key::Enter, &mut p);
+        assert!(app.details.is_none());
+        app.key(Key::Char('h'), &mut p);
+        assert!(render(&app, &p, 50, 21).contains("7.654321"));
+        assert!(
+            matches!(app.key(Key::Char('c'),&mut p),Action::CopyToken(id) if id=="sample.ft.near")
+        );
+        app.key(Key::Char(' '), &mut p);
+        assert_eq!(app.token, None);
     }
 
     #[test]

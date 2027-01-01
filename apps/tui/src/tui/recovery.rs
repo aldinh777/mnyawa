@@ -1,7 +1,7 @@
 use super::{Action, App, Key, Profile, Result, Screen};
 use bip39::Language;
 use mnyawa_chains::recovery::{Candidate, Proof, entropy};
-use mnyawa_wallet::watch::vault::{Import, Scan};
+use mnyawa_wallet::watch::vault::{Import, NewSeed, Scan};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -27,6 +27,7 @@ pub(super) enum Step {
     Backup,
     Revealed,
     ConfirmCopy,
+    VerifyBackup,
     Authorize,
     Proof,
 }
@@ -49,6 +50,8 @@ pub(super) struct Recovery {
     password: Zeroizing<String>,
     entropy: Zeroizing<Vec<u8>>,
     import: Option<Import>,
+    pub creating_seed: bool,
+    new_seed: Option<NewSeed>,
     scan: Option<Scan>,
     resume: bool,
     restore: Option<u64>,
@@ -67,6 +70,37 @@ pub(super) enum MoneroPlan {
 }
 
 impl Recovery {
+    pub fn create(p: &Profile) -> Self {
+        Self {
+            creating_seed: true,
+            step: if p.has_vault() {
+                UnlockImport
+            } else {
+                Password
+            },
+            last_input: Some(Instant::now()),
+            ..Self::default()
+        }
+    }
+
+    pub fn backup_phrase(&self) -> Option<&bip39::Mnemonic> {
+        if self.step == VerifyBackup {
+            return None;
+        }
+        self.new_seed
+            .as_ref()
+            .map(NewSeed::phrase)
+            .or(self.phrase.as_ref())
+    }
+
+    fn generate(&mut self, p: &Profile) -> Result<()> {
+        let password = std::mem::take(&mut self.input);
+        self.new_seed = Some(p.prepare_seed(&password)?);
+        self.last_input = Some(Instant::now());
+        self.step = Backup;
+        Ok(())
+    }
+
     pub fn monero_plan(&self) -> MoneroPlan {
         match self.restore {
             None => MoneroPlan::Resume,
@@ -76,12 +110,7 @@ impl Recovery {
     }
 
     pub fn exporting(&self) -> bool {
-        matches!(self.step, Export | Backup | Revealed | ConfirmCopy)
-    }
-    pub fn lock_export(&self, event: &crossterm::event::Event) -> bool {
-        use crossterm::event::Event;
-        self.exporting()
-            && (self.expired() || matches!(event, Event::FocusLost | Event::Resize(..)))
+        !self.creating_seed && matches!(self.step, Export | Backup | Revealed | ConfirmCopy)
     }
     pub fn sensitive(&self) -> bool {
         matches!(
@@ -97,6 +126,7 @@ impl Recovery {
                 | Backup
                 | Revealed
                 | ConfirmCopy
+                | VerifyBackup
         )
     }
     pub fn expired(&self) -> bool {
@@ -112,7 +142,12 @@ impl Recovery {
     // Import never renders word contents.
     pub fn word_grid(&self) -> WordGrid {
         let filled = self.input.split_ascii_whitespace().count();
-        let active = if self.input.ends_with(' ') && filled < WORD_SLOTS {
+        let slots = if self.step == VerifyBackup {
+            3
+        } else {
+            WORD_SLOTS
+        };
+        let active = if self.input.ends_with(' ') && filled < slots {
             filled
         } else {
             filled.saturating_sub(1)
@@ -138,7 +173,7 @@ impl Recovery {
     }
 
     pub fn input(&mut self, value: &str) -> Result<()> {
-        if self.phrase.is_some() {
+        if self.backup_phrase().is_some() {
             return Ok(());
         }
         if self.step == MoneroHeight {
@@ -167,7 +202,7 @@ impl Recovery {
         }
         let remaining = 256 - self.input.len();
         self.input.reserve_exact(remaining);
-        if self.step != Words {
+        if !matches!(self.step, Words | VerifyBackup) {
             self.input.push_str(value);
             return Ok(());
         }
@@ -181,7 +216,12 @@ impl Recovery {
                 self.input.push(c);
             }
         }
-        if self.input.split_ascii_whitespace().count() > WORD_SLOTS {
+        let count = self.input.split_ascii_whitespace().count();
+        if self.step == VerifyBackup && count > 3 {
+            self.clear();
+            return Err("Input cleared. Enter only the three requested words.");
+        }
+        if count > WORD_SLOTS {
             self.clear();
             return Err("Input cleared. Use at most 24 words.");
         }
@@ -244,6 +284,24 @@ impl Recovery {
             MoneroConfirm => unreachable!("Dedicated scan confirmation"),
             MoneroUnlock => "Monero · Unlock for one scan\nEnter starts the scan.".into(),
             Words => unreachable!("Word entry uses the masked grid"),
+            VerifyBackup => {
+                let positions = self.new_seed.as_ref().unwrap().positions();
+                let grid = self.word_grid();
+                let mut text = String::from("Verify your backup\nEnter these words in order. Use spaces.\n\n");
+                for (i, position) in positions.into_iter().enumerate() {
+                    let field = if grid.active == i {
+                        format!("{}▏", "•".repeat(if grid.filled > i { grid.typed.min(8) } else { 0 }))
+                    } else if grid.filled > i {
+                        "••••".into()
+                    } else {
+                        "________".into()
+                    };
+                    text.push_str(&format!("  Word {position:>2}   {field}\n"));
+                }
+                text.push_str("\nEnter saves the empty wallet locally.\nNo network scan.");
+                text
+            }
+            UnlockImport if self.creating_seed => "Create a new 12-word wallet offline.\nUse your existing vault password.\nTest only. Never deposit funds.".into(),
             UnlockImport => "Use the same password for every seed wallet.\nUnlock once to encrypt this import.".into(),
             Password | Repeat => "One password for all groups and seed wallets.\n12–128 printable ASCII characters.\nKeep it separate from your phrase.\n\nLost password? Restore from your backup.".into(),
             Preview | Details => unreachable!("Address review uses the scan targets"),
@@ -273,7 +331,7 @@ impl Recovery {
                 let prompt = if funded > 0 {
                     "\nSave vault and fetch USD prices + 24h change?\nReopening refreshes balances and prices."
                 } else {
-                    "\nNothing saved. Esc to exit."
+                    "\nPress e to save an empty wallet."
                 };
                 summary.push_str(prompt);
                 summary
@@ -353,12 +411,13 @@ impl App {
         None
     }
     pub(super) fn recovery_key(&mut self, key: Key, p: &mut Profile) -> Result<Action> {
-        if self.recovery.phrase.is_some() {
-            let r = &mut self.recovery;
+        let r = &mut self.recovery;
+        if r.backup_phrase().is_some() {
             match (key, &r.step) {
                 (Key::Char('u'), Backup) => r.step = Revealed,
                 (Key::Char('u'), Revealed) => r.step = Backup,
-                (Key::Char('c'), Backup | Revealed) => r.step = ConfirmCopy,
+                (Key::Enter, Revealed) if r.creating_seed => r.step = VerifyBackup,
+                (Key::Char('c'), Backup | Revealed) if !r.creating_seed => r.step = ConfirmCopy,
                 (Key::Char('y'), ConfirmCopy) => {
                     r.step = Backup;
                     return Ok(Action::CopySeed);
@@ -366,6 +425,11 @@ impl App {
                 (_, ConfirmCopy) => r.step = Backup,
                 _ => {}
             }
+            return Ok(Action::Stay);
+        }
+        if r.step == VerifyBackup && key == Key::Tab {
+            r.clear();
+            r.step = Backup;
             return Ok(Action::Stay);
         }
         if key == Key::Enter
@@ -413,6 +477,12 @@ impl App {
             }
             return Ok(Action::Stay);
         }
+        if key == Key::Char('e') && matches!(r.step, Preview | Details | Overview | Results) {
+            p.save_empty_import(r.import.as_ref().unwrap(), &self.group, &self.wallet)?;
+            self.select_saved_wallet(p);
+            self.message = "Wallet saved. Press Enter to add an account.".into();
+            return Ok(Action::Stay);
+        }
         if matches!(r.step, Preview | Details) {
             match key {
                 Key::Tab | Key::BackTab => {
@@ -454,7 +524,7 @@ impl App {
                 Key::End => r.cursor = count.saturating_sub(1),
                 Key::Char('s') if matches!(r.step, Results | Overview) => {
                     if import.funded() == 0 {
-                        return Err("No funded addresses. Nothing saved.");
+                        return Err("Nothing saved. Press e to save empty.");
                     }
                     let first = p.save_funded(import, &self.group, &self.wallet)?;
                     self.opened(p, first);
@@ -478,6 +548,17 @@ impl App {
                 r.editing_word = r.step == Words;
             }
             Key::Enter => match r.step {
+                VerifyBackup => {
+                    let answers = std::mem::take(&mut r.input);
+                    p.save_new_seed(
+                        r.new_seed.as_ref().unwrap(),
+                        &self.group,
+                        &self.wallet,
+                        &answers,
+                    )?;
+                    self.select_saved_wallet(p);
+                    self.message = "Wallet saved. Press Enter to add an account.".into();
+                }
                 MoneroHeight => {
                     r.restore = if r.resume && r.input.is_empty() {
                         None
@@ -524,6 +605,7 @@ impl App {
                         Password
                     };
                 }
+                UnlockImport if r.creating_seed => r.generate(p)?,
                 UnlockImport => {
                     let import = p.prepare_import(&r.entropy, &r.input);
                     r.clear();
@@ -541,14 +623,18 @@ impl App {
                 }
                 Repeat => {
                     let matches = r.input == r.password;
-                    r.clear();
+                    r.password.zeroize();
                     r.step = Password;
                     if !matches {
-                        r.password.zeroize();
+                        r.clear();
                         return Err("Passwords differ. Create a password again.");
                     }
-                    let import = p.prepare_import(&r.entropy, &r.password);
-                    r.password.zeroize();
+                    if r.creating_seed {
+                        r.generate(p)?;
+                        return Ok(Action::Stay);
+                    }
+                    let import = p.prepare_import(&r.entropy, &r.input);
+                    r.clear();
                     r.entropy.zeroize();
                     r.step = Words;
                     r.import = Some(import?);
@@ -589,6 +675,130 @@ mod tests {
     use super::super::tests::render;
     use super::*;
     use std::fs;
+
+    fn check_window_switch(app: &mut App, step: Step) {
+        use crossterm::event::Event;
+        let deadline = app.recovery.last_input;
+        for event in [
+            Event::FocusLost,
+            Event::Resize(49, 20),
+            Event::Resize(80, 24),
+            Event::FocusGained,
+        ] {
+            assert!(app.terminal_input(event).is_none());
+            assert_eq!(app.screen, Screen::Recovery);
+            assert!(app.recovery.step == step);
+            assert_eq!(app.recovery.last_input, deadline);
+        }
+    }
+
+    #[test]
+    fn create_seed_offline_verify_backup_then_open_empty_wallet() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let mut app = App::default();
+        app.key(Key::Enter, &mut p);
+        app.key(Key::Enter, &mut p);
+        let menu = render(&app, &p, 50, 21);
+        assert!(menu.contains("Create Seed Phrase Wallet") && menu.contains("Generate 12 words"));
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Password);
+        let password = Zeroizing::new("x".repeat(18));
+        app.input(&password);
+        app.key(Key::Enter, &mut p);
+        app.input("mismatch");
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Password && app.recovery.password.is_empty());
+        for _ in 0..2 {
+            app.input(&password);
+            app.key(Key::Enter, &mut p);
+        }
+        assert!(app.recovery.step == Backup);
+        assert!(app.recovery.input.is_empty() && app.recovery.password.is_empty());
+        assert!(!p.has_vault() && p.wallets().is_empty());
+        check_window_switch(&mut app, Backup);
+        assert!(render(&app, &p, 50, 21).contains("12 ••••"));
+        app.key(Key::Char('c'), &mut p);
+        assert!(app.recovery.step == Backup);
+        app.key(Key::Char('u'), &mut p);
+        check_window_switch(&mut app, Revealed);
+        let seed = app.recovery.new_seed.as_ref().unwrap();
+        let visible = Zeroizing::new(render(&app, &p, 50, 21));
+        assert!(seed.phrase().words().all(|word| visible.contains(word)));
+        let mut answers = Zeroizing::new(String::with_capacity(32));
+        for position in seed.positions() {
+            answers.push_str(seed.phrase().words().nth(position - 1).unwrap());
+            answers.push(' ');
+        }
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == VerifyBackup);
+        assert!(app.recovery.backup_phrase().is_none());
+        app.input("wrong");
+        app.key(Key::Enter, &mut p);
+        assert!(app.message.contains("did not match") && app.recovery.input.is_empty());
+        assert!(!p.has_vault() && !dir.path().join("watch.json").exists());
+        app.key(Key::Tab, &mut p);
+        assert!(app.recovery.step == Backup);
+        app.key(Key::Char('u'), &mut p);
+        app.key(Key::Enter, &mut p);
+        app.input(&answers);
+        assert!(render(&app, &p, 50, 21).contains("Verify your backup"));
+        assert!(matches!(app.key(Key::Enter, &mut p), Action::Stay));
+        assert_eq!(app.screen, Screen::Wallets);
+        assert!(app.recovery.new_seed.is_none() && app.recovery.input.is_empty());
+        assert!(p.accounts().is_empty() && p.is_seed_wallet(("Main", "BIP39")));
+        app.key(Key::Enter, &mut p);
+        assert_eq!(app.screen, Screen::Networks);
+        app.input("xmr");
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == MoneroHeight && app.monero.is_none());
+
+        app.home();
+        app.start_wallet("Main");
+        app.input("Second");
+        app.key(Key::Enter, &mut p);
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == UnlockImport);
+        app.input("wrong");
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.new_seed.is_none() && app.recovery.input.is_empty());
+        app.input(&password);
+        app.key(Key::Enter, &mut p);
+        assert!(app.recovery.step == Backup);
+        app.key(Key::Esc, &mut p);
+        assert_eq!(p.wallets().len(), 1);
+    }
+
+    #[test]
+    fn unsaved_seed_is_cleared_on_cancel_and_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = &mut Profile::open(dir.path()).unwrap();
+        for cancel in [true, false] {
+            let mut app = App {
+                screen: Screen::Recovery,
+                recovery: Recovery::create(p),
+                ..App::default()
+            };
+            for _ in 0..2 {
+                app.input(&"x".repeat(18));
+                app.key(Key::Enter, p);
+            }
+            assert!(app.recovery.new_seed.is_some());
+            app.key(Key::Char('u'), p);
+            if cancel {
+                app.key(Key::Esc, p);
+            } else {
+                app.recovery.last_input = Some(Instant::now() - Duration::from_secs(121));
+                assert!(app.recovery.expired());
+                assert!(
+                    app.terminal_input(crossterm::event::Event::FocusGained)
+                        .is_none()
+                );
+            }
+            assert!(app.recovery.new_seed.is_none() && !p.has_vault());
+            assert!(!dir.path().join("watch.json").exists());
+        }
+    }
 
     #[test]
     fn export_highlighted_seed_is_masked_until_revealed_and_locks_again() {
@@ -634,19 +844,13 @@ mod tests {
         assert!(!filled.contains("Type password here"));
         app.key(Key::Enter, &mut p);
         assert!(app.recovery.step == Backup && app.recovery.input.is_empty());
-        assert!(
-            app.recovery
-                .lock_export(&crossterm::event::Event::FocusLost)
-        );
-        assert!(
-            app.recovery
-                .lock_export(&crossterm::event::Event::Resize(49, 20))
-        );
+        check_window_switch(&mut app, Backup);
         let expected = bip39::Mnemonic::from_entropy(&*entropy).unwrap();
         let masked = render(&app, &p, 50, 21);
         assert!(masked.contains("24 ••••") && masked.contains("[u] Unmask"));
         assert!(expected.words().all(|w| !masked.contains(w)));
         app.key(Key::Char('u'), &mut p);
+        check_window_switch(&mut app, Revealed);
         for (width, height) in [(50, 21), (92, 30)] {
             let visible = Zeroizing::new(render(&app, &p, width, height));
             assert!(expected.words().all(|w| visible.contains(w)));

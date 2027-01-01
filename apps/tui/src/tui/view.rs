@@ -29,6 +29,7 @@ fn shortcuts(
     theme: &Theme,
 ) -> Vec<Line<'static>> {
     let actions: &[(&str, &str)] = match screen {
+        Screen::Search => &[("↑↓", "Select"), ("Enter", "Go to asset"), ("Esc", "Back")],
         Screen::Home if empty => &[
             ("Enter", "Open"),
             ("w", "Wallets"),
@@ -495,10 +496,11 @@ fn portfolio(
     area: Rect,
     p: &Profile,
     groups: &[Vec<usize>],
-    selected: (usize, Option<usize>),
+    app: &App,
     scanning: Option<usize>,
     theme: &Theme,
 ) {
+    let selected = (app.account, app.token);
     let available = area.width;
     let min_network = if groups.iter().flatten().any(|&i| {
         let a = &p.accounts()[i];
@@ -521,7 +523,7 @@ fn portfolio(
     let rows: Vec<_> = indices
         .flat_map(|(group, i)| {
             std::iter::once(None)
-                .chain((0..p.accounts()[i].tokens().len()).map(Some))
+                .chain((0..p.accounts()[i].visible_tokens().len()).map(Some))
                 .map(move |pos| (group, i, pos))
         })
         .map(|(group, i, pos)| {
@@ -543,7 +545,7 @@ fn portfolio(
             ) = if let Some(t) = token {
                 (
                     t.symbol(),
-                    Some(t.balance()),
+                    t.balance(),
                     t.price().map(|v| v.0),
                     if t.included() {
                         Some("Included".into())
@@ -619,7 +621,7 @@ fn portfolio(
                 .max(1);
             let grouped = groups[group].len() > 1;
             let indent = if grouped { "• " } else { "" };
-            let name = if grouped && n.slug == "near" {
+            let name = if grouped && !app.hidden && n.slug == "near" {
                 near_label(a.address(), usize::from(network) - 2)
             } else if n.name.len() + indent.chars().count() <= usize::from(network) {
                 n.name.to_owned()
@@ -644,7 +646,7 @@ fn portfolio(
             let mut name = Text::from(name);
             // Stake belongs to the network row. Keep token indices and scrolling stable.
             if pos.is_none() && a.show_stake() {
-                let title = Line::from(format!("{} Staked", branch(a.tokens().is_empty())))
+                let title = Line::from(format!("{} Staked", branch(a.visible_tokens().is_empty())))
                     .fg(colors.staked);
                 name.lines.resize(height, Line::default());
                 name.lines.push(title);
@@ -690,7 +692,33 @@ fn portfolio(
                         line
                     }));
             }
-            let height = height.max(amount.height()).max(value.height());
+            if pos.is_none() && a.tokens_collapsed() && !a.tokens().is_empty() {
+                name.lines.push(
+                    Line::from(format!(
+                        "▸ {} {}",
+                        a.tokens().len(),
+                        if a.tokens().len() == 1 {
+                            "token"
+                        } else {
+                            "tokens"
+                        }
+                    ))
+                    .fg(colors.token),
+                );
+            }
+            if app.hidden {
+                for column in [&mut amount, &mut value] {
+                    *column = Text::from(Line::from("••••").right_aligned());
+                    if pos.is_none() && a.show_stake() {
+                        column.lines.resize(height, Line::default());
+                        column.lines.push(Line::from("••••").right_aligned());
+                    }
+                }
+            }
+            let height = height
+                .max(amount.height())
+                .max(value.height())
+                .max(name.height());
             let ticker = Cell::from(if symbol.len() > 5 {
                 format!("{}…", &symbol[..4])
             } else {
@@ -1065,7 +1093,7 @@ impl App {
     fn wallet_label(&self, p: &Profile, entry: Option<Entry>) -> &'static str {
         let seed = match self.screen {
             Screen::Recovery => true,
-            Screen::Source => self.cursor == 1,
+            Screen::Source => self.seed_source(),
             Screen::Wallets | Screen::RenameWallet | Screen::DeleteWallet => {
                 let Some(Entry::Wallet(group, name, _)) = entry else {
                     return "";
@@ -1151,14 +1179,20 @@ impl App {
                 area.width - 2 * side,
                 area.height - 1 - bottom,
             );
-            1
+            u16::from(
+                !self.message.is_empty()
+                    || matches!(
+                        p.accounts()[self.account].monero_status(),
+                        ScanStatus::Failed(_)
+                    ),
+            )
         } else if self.screen == Screen::Themes {
             1
         } else {
             3
         };
         let header_height =
-            if self.screen == Screen::Themes || (pane.height == 20 && status_height == 1) {
+            if self.screen == Screen::Themes || (pane.height == 20 && status_height <= 1) {
                 1
             } else {
                 2
@@ -1184,11 +1218,25 @@ impl App {
                 Line::from(if p.accounts()[self.account].chain().slug == "hypercore" {
                     "[↑↓] Row  ·  Auto-tracked balance"
                 } else {
-                    "[↑↓] Row  [←→] Network  [d] Remove token"
+                    "[↑↓] Row  [c] Copy ID  [d] Remove token"
                 })
                 .fg(theme.highlight),
-                Line::from("[Enter] Details  [r] Refresh  [w] Wallets").fg(theme.highlight),
+                Line::from("[Enter] Details [r] Refresh Wallet [w] Wallets").fg(theme.highlight),
             ];
+        }
+        if self.screen == Screen::Home && !p.accounts().is_empty() {
+            let visibility = if self.hidden { "Show" } else { "Hide" };
+            let account = &p.accounts()[self.account];
+            let fold = if account.tokens_collapsed() {
+                "Show"
+            } else {
+                "Fold"
+            };
+            let mut line = format!("[/] Find [h] {visibility} [R] Refresh row");
+            if !account.tokens().is_empty() {
+                line.push_str(&format!(" [Space] {fold}"));
+            }
+            hints.push(Line::from(line).fg(theme.highlight));
         }
         if self.screen == Screen::Token {
             let hint = if self.form.lookup.is_some() {
@@ -1219,6 +1267,11 @@ impl App {
         if self.screen == Screen::Recovery {
             let hint = match self.recovery.step {
                 Step::Export => "[Enter] Unlock   [Ctrl+U] Clear   [Esc] Back",
+                Step::Backup if self.recovery.creating_seed => "[u] Reveal words   [Esc] Cancel",
+                Step::Revealed if self.recovery.creating_seed => {
+                    "[u] Mask   [Enter] Verify   [Esc] Cancel"
+                }
+                Step::VerifyBackup => "[Enter] Save   [Tab] Review   [Esc] Cancel",
                 Step::Backup => "[u] Unmask   [c] Copy   [Esc] Lock",
                 Step::Revealed => "[u] Mask   [c] Copy   [Esc] Lock",
                 Step::ConfirmCopy => "[y] Copy phrase   [n] Cancel   [Esc] Lock",
@@ -1235,12 +1288,12 @@ impl App {
             };
             hints = vec![Line::from(hint).fg(theme.highlight)];
             if matches!(self.recovery.step, Step::Preview | Step::Details) {
-                hints.push(Line::from(vec![
-                    " y ".bg(theme.highlight).fg(theme.background).bold(),
-                    " Scan all networks    ".fg(theme.text),
-                    "[Esc]".fg(theme.highlight),
-                    " Cancel".fg(theme.text),
-                ]));
+                hints.push(
+                    Line::from("[y] Scan all networks  [e] Save offline [Esc]").fg(theme.highlight),
+                );
+            }
+            if matches!(self.recovery.step, Step::Overview | Step::Results) {
+                hints.push(Line::from("[e] Save wallet without accounts").fg(theme.highlight));
             }
             if self.recovery.step == Step::Words {
                 hints.insert(
@@ -1271,6 +1324,32 @@ impl App {
         let header_width = header.width();
         f.render_widget(header, head);
         match self.screen {
+            Screen::Search => {
+                let [prompt, items] = Layout::vertical([Length(2), Min(1)]).areas(body);
+                let query = self
+                    .filter
+                    .chars()
+                    .skip(
+                        self.filter
+                            .len()
+                            .saturating_sub(usize::from(body.width).saturating_sub(10)),
+                    )
+                    .collect::<String>();
+                f.render_widget(
+                    Line::from(format!("Search  {query}▏")).fg(theme.highlight),
+                    prompt,
+                );
+                let rows = self
+                    .holdings(p)
+                    .into_iter()
+                    .map(|(_, _, text)| text)
+                    .collect::<Vec<_>>();
+                if rows.is_empty() {
+                    f.render_widget(Line::from("No matching holdings"), items);
+                } else {
+                    list(f, items, rows, self.cursor, theme);
+                }
+            }
             Screen::Home if p.accounts().is_empty() => {
                 let [_, title, tag, action, detail, _] = Layout::vertical([
                     Fill(1),
@@ -1370,6 +1449,10 @@ impl App {
                 if total.is_some() && missing > 0 {
                     summary.push(Line::from(format!("Partial, {missing} missing")).fg(theme.muted));
                 }
+                if self.hidden {
+                    summary.truncate(1);
+                    summary.push(Line::from("Total Portfolio  ••••").fg(theme.highlight));
+                }
                 let content_height = summary
                     .iter()
                     .map(|line| line.width().div_ceil(inner_width) as u16)
@@ -1378,7 +1461,7 @@ impl App {
                 let n = a.chain();
                 let token = self.token.map(|i| &a.tokens()[i]);
                 let balance_age = token
-                    .map_or_else(|| a.balance(), |t| Some(t.balance()))
+                    .map_or_else(|| a.balance(), |t| t.balance())
                     .map_or_else(|| "—".into(), |(_, t)| crate::age(t));
                 let price_age = token
                     .map_or_else(|| a.price(), |t| t.price())
@@ -1469,7 +1552,9 @@ impl App {
                 if a.can_find_names() {
                     scope.push_span("   [n] Names".fg(theme.highlight).bold());
                 }
-                let mut details = if let Some(t) = token {
+                let mut details = if self.hidden {
+                    vec![Line::from("Balances and addresses hidden")]
+                } else if let Some(t) = token {
                     let mut lines: Vec<_> = t
                         .id()
                         .as_bytes()
@@ -1479,7 +1564,9 @@ impl App {
                                 .fg(theme.highlight)
                         })
                         .collect();
-                    let amount = t.balance().0;
+                    let amount = t
+                        .balance()
+                        .map_or_else(|| "Balance unavailable".into(), |b| b.0);
                     for chunk in amount.as_bytes().chunks(width) {
                         lines.push(Line::from(String::from_utf8_lossy(chunk).into_owned()).bold());
                     }
@@ -1529,7 +1616,7 @@ impl App {
                 let info_height = details.len() as u16 + 2;
                 // Allow for wrapped addresses and provider lines before spending space on padding.
                 let available = body.height.saturating_sub(content_height + info_height);
-                let pad = u16::from(available >= 9);
+                let pad = u16::from(area.height >= 24 && available >= 9);
                 let gap = u16::from(area.height >= 24 && available >= 9);
                 let detail_pad = u16::from(available >= 13);
                 let panel = portfolio_panel(theme, pad);
@@ -1555,15 +1642,7 @@ impl App {
                         .wrap(Wrap { trim: false }),
                     title,
                 );
-                portfolio(
-                    f,
-                    rows,
-                    p,
-                    &members,
-                    (self.account, self.token),
-                    scanning,
-                    theme,
-                );
+                portfolio(f, rows, p, &members, self, scanning, theme);
                 f.render_widget(Paragraph::new(details).block(block), info);
             }
             Screen::Themes => {
@@ -1772,7 +1851,7 @@ impl App {
                             if self.recovery.step == Step::Details {
                                 let n = self.recovery.targets()[self.recovery.cursor].network;
                                 let (primary, backup) = n.price_providers();
-                                Line::from(format!("On save  {primary} → {backup}")).fg(theme.muted)
+                                Line::from(format!("Funded   {primary} → {backup}")).fg(theme.muted)
                             } else {
                                 Line::from("TON ×2 · Starknet ×3 · XMR separate").fg(theme.muted)
                             },
@@ -1794,7 +1873,7 @@ impl App {
                     let note = if self.recovery.step == Step::Scanning {
                         "· Queued    ⠋ Fetching    ○ No balance"
                     } else {
-                        "○ No balance    Save fetches USD prices + 24h"
+                        "○ No balance   [s] Fetches USD prices + 24h"
                     };
                     f.render_widget(
                         Paragraph::new(vec![
@@ -1809,10 +1888,12 @@ impl App {
                     );
                 }
             }
-            Screen::Recovery if self.recovery.phrase.is_some() => {
+            Screen::Recovery if self.recovery.backup_phrase().is_some() => {
                 let r = &self.recovery;
-                let phrase = r.phrase.as_ref().unwrap();
-                let warning = if r.step == Step::ConfirmCopy {
+                let phrase = r.backup_phrase().unwrap();
+                let warning = if r.creating_seed {
+                    "Test only. Stop recording. Write all words\nin order. Verify your backup before saving."
+                } else if r.step == Step::ConfirmCopy {
                     "Copy all words to the system clipboard?\nApps and clipboard history may retain them."
                 } else {
                     "Keep these words private. Write them down\nin order. Terminal recordings may retain them."
@@ -1932,14 +2013,16 @@ impl App {
                         Line::from(format!("{}  /  {}", self.group, self.source_name())).bold(),
                         Line::raw(""),
                         Line::raw("Wallet source"),
-                        option(0, WATCH_WALLET),
-                        option(1, SEED_WALLET),
-                        option(2, "Empty watch wallet"),
+                        option(0, "Create Seed Phrase Wallet"),
+                        option(1, "Import Seed Phrase Wallet"),
+                        option(2, WATCH_WALLET),
+                        option(3, "Empty watch wallet"),
                         Line::from("   Private Key Wallet · Unavailable").fg(theme.muted),
                         Line::raw(""),
                         Line::raw(match self.cursor {
-                            0 => "Import one public address.",
+                            0 => "Generate 12 words offline. Test only. Never deposit funds.",
                             1 => "BIP39 · Test phrases only. Offline proofs only.",
+                            2 => "Import one public address.",
                             _ => "Save now. Open the wallet to add an address.",
                         }),
                     ])
@@ -2345,7 +2428,7 @@ mod tests {
                         f.area(),
                         &p,
                         &[vec![0, 1], vec![2]],
-                        (0, None),
+                        &App::default(),
                         None,
                         theme,
                     );
@@ -2371,7 +2454,15 @@ mod tests {
             for scanning in [Some(0), None] {
                 terminal
                     .draw(|f| {
-                        portfolio(f, f.area(), &p, &[vec![0]], (0, None), scanning, &THEMES[0])
+                        portfolio(
+                            f,
+                            f.area(),
+                            &p,
+                            &[vec![0]],
+                            &App::default(),
+                            scanning,
+                            &THEMES[0],
+                        )
                     })
                     .unwrap();
                 let row: String = (0..width)

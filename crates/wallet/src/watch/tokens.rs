@@ -16,7 +16,8 @@ pub struct Token {
     id: String,
     symbol: String,
     decimals: u8,
-    balance: Snapshot,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    balance: Option<Snapshot>,
     price: Option<Snapshot>,
     #[serde(skip)]
     previous: Option<Quote>,
@@ -47,7 +48,7 @@ impl Token {
                 && (id.parse() == Ok(mnyawa_chains::hyperliquid::HYPE_INDEX)
                     || self.symbol == "HYPE"))
             && self.decimals <= 38
-            && self.balance.value != "0"
+            && self.balance.as_ref().is_some_and(|b| b.value != "0")
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -58,8 +59,9 @@ impl Token {
     pub fn decimals(&self) -> u8 {
         self.decimals
     }
-    pub fn balance(&self) -> (String, u64) {
-        let mut value = self.balance.value.clone();
+    pub fn balance(&self) -> Option<(String, u64)> {
+        let balance = self.balance.as_ref()?;
+        let mut value = balance.value.clone();
         let d = usize::from(self.decimals);
         if d > 0 {
             if value.len() <= d {
@@ -67,7 +69,7 @@ impl Token {
             }
             value.insert(value.len() - d, '.');
         }
-        (value, self.balance.time)
+        Some((value, balance.time))
     }
     pub fn price(&self) -> Option<(String, u64)> {
         self.price
@@ -75,14 +77,14 @@ impl Token {
             .map(|p| (Quote(p.number()).unit_price(), p.time))
     }
     pub fn cached_balance(&self) -> bool {
-        self.balance_status.success() != Some(true)
+        self.balance.is_some() && self.balance_status.success() != Some(true)
     }
     pub fn cached_price(&self) -> bool {
         self.price.is_some() && self.price_status.success() != Some(true)
     }
     fn holding(&self) -> Option<Holding> {
         Some((
-            self.balance.value.parse().ok()?,
+            self.balance.as_ref()?.value.parse().ok()?,
             self.decimals,
             Quote(self.price.as_ref()?.number()),
         ))
@@ -120,7 +122,13 @@ impl Preview {
         reading: TokenReadings,
     ) -> Result<Self> {
         let mut balance_status = LookupStatus::default();
-        let balance = balance_status.record(reading.balance)?;
+        // token_with returns a failed preview only for a verified SPL mint
+        // whose owner lookup was unavailable. Invalid mints fail before here.
+        let (balance, decimals, symbol) = match balance_status.record(reading.balance) {
+            Ok(b) => (Some(snapshot(b.units)), b.decimals, b.symbol),
+            Err(error) if network == "sol" => (None, reading.mint_decimals.ok_or(error)?, None),
+            Err(error) => return Err(error),
+        };
         let mut price_status = LookupStatus::default();
         let price = price_status
             .record(Lookup {
@@ -138,9 +146,9 @@ impl Preview {
             token: Token {
                 included: false,
                 id,
-                symbol: balance.symbol.or(reading.symbol).unwrap_or_default(),
-                decimals: balance.decimals,
-                balance: snapshot(balance.units),
+                symbol: symbol.or(reading.symbol).unwrap_or_default(),
+                decimals,
+                balance,
                 price,
                 previous: reading.previous.map(|(q, _)| q),
                 balance_status,
@@ -212,7 +220,7 @@ impl Account {
                     id,
                     symbol: row.symbol,
                     decimals: row.decimals,
-                    balance: Snapshot::new(row.units),
+                    balance: Some(Snapshot::new(row.units)),
                     price,
                     previous: row.previous,
                     balance_status: LookupStatus {
@@ -227,6 +235,16 @@ impl Account {
     }
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
+    }
+    pub fn visible_tokens(&self) -> &[Token] {
+        if self.tokens_collapsed {
+            &[]
+        } else {
+            &self.tokens
+        }
+    }
+    pub fn tokens_collapsed(&self) -> bool {
+        self.tokens_collapsed
     }
     pub fn token_targets(&self) -> impl Iterator<Item = Target> {
         self.tokens
@@ -274,6 +292,9 @@ impl Account {
         version: u8,
         valid_time: impl Fn(&Snapshot) -> bool,
     ) -> Result<()> {
+        if version < 17 && self.tokens_collapsed {
+            return Err(INVALID);
+        }
         let near = self.network == "near";
         let bits = match self.network.as_str() {
             "near" | "hypercore" => 128,
@@ -282,7 +303,16 @@ impl Account {
         };
         let mut ids = BTreeSet::new();
         for t in &self.tokens {
-            let raw = &t.balance.value;
+            let balance_valid = match &t.balance {
+                None => version >= 17 && self.network == "sol",
+                Some(b) => {
+                    valid_time(b)
+                        && b.value.len() <= 78
+                        && b.value
+                            .parse::<BigUint>()
+                            .is_ok_and(|a| a.bits() <= bits && a.to_string() == b.value)
+                }
+            };
             if version < 13
                 || (near && version < 15)
                 || if self.network == "hypercore" {
@@ -293,11 +323,7 @@ impl Account {
                 || (t.included && t.hyper_kind() != Some("Earn"))
                 || !ids.insert(&t.id)
                 || !valid_symbol(&t.symbol)
-                || !valid_time(&t.balance)
-                || raw.len() > 78
-                || !raw
-                    .parse::<BigUint>()
-                    .is_ok_and(|a| a.bits() <= bits && a.to_string() == *raw)
+                || !balance_valid
                 || t.price.as_ref().is_some_and(|s| {
                     !valid_time(s)
                         || !s
@@ -333,6 +359,23 @@ impl Account {
 }
 
 impl Profile {
+    pub fn toggle_tokens(&mut self, index: usize) -> Result<bool> {
+        let a = self.data.accounts.get_mut(index).ok_or("Unknown account")?;
+        if a.tokens.is_empty() {
+            return Err("No tokens on this account");
+        }
+        let collapsed = !a.tokens_collapsed;
+        let version = self.data.version;
+        a.tokens_collapsed = collapsed;
+        self.data.version = version.max(17);
+        if let Err(e) = self.save() {
+            self.data.accounts[index].tokens_collapsed = !collapsed;
+            self.data.version = version;
+            return Err(e);
+        }
+        Ok(collapsed)
+    }
+
     pub fn save_token(&mut self, index: usize, mut preview: Preview, label: &str) -> Result<usize> {
         let a = self.data.accounts.get_mut(index).ok_or("Unknown account")?;
         if a.address != preview.owner || a.network != preview.network {
@@ -346,15 +389,22 @@ impl Profile {
             return Err("Invalid token symbol");
         }
         let pos = a.tokens.len();
+        let collapsed = a.tokens_collapsed;
+        a.tokens_collapsed = false;
+        let pending = preview.token.balance.is_none();
         a.tokens.push(preview.token);
         let old = self.data.version;
-        self.data.version = self
-            .data
-            .version
-            .max(if a.network == "near" { 15 } else { 13 });
+        self.data.version = self.data.version.max(if pending {
+            17
+        } else if a.network == "near" {
+            15
+        } else {
+            13
+        });
         if let Err(e) = self.save() {
             self.data.version = old;
             self.data.accounts[index].tokens.pop();
+            self.data.accounts[index].tokens_collapsed = collapsed;
             return Err(e);
         }
         Ok(pos)
@@ -394,7 +444,7 @@ impl Profile {
         let mut changed = false;
         match t.balance_status.record(balance) {
             Ok(b) if b.decimals == t.decimals => {
-                t.balance = snapshot(b.units);
+                t.balance = Some(snapshot(b.units));
                 changed = true;
             }
             Ok(_) => {
@@ -452,6 +502,77 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn verified_mint_keeps_unknown_balance_until_a_successful_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Profile::open(dir.path()).unwrap();
+        let n = NETWORKS.iter().find(|n| n.slug == "sol").unwrap();
+        let owner = "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx";
+        p.import(n, owner.into()).unwrap();
+        let mint = "JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG";
+        let pending = |slug, decimals| {
+            Preview::new(
+                slug,
+                owner.into(),
+                mint.into(),
+                TokenReadings {
+                    mint_decimals: decimals,
+                    balance: Lookup {
+                        result: Err("Provider refused the request"),
+                        used_backup: true,
+                    },
+                    price: Ok((Quote(USD), 123)),
+                    previous: None,
+                    symbol: None,
+                },
+            )
+        };
+        assert!(pending("sol", None).is_err());
+        assert!(pending("eth", Some(6)).is_err());
+        p.save_token(0, pending("sol", Some(6)).unwrap(), "LOCAL")
+            .unwrap();
+        drop(p);
+        let mut p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.data.version, 17);
+        assert!(p.accounts()[0].validate_tokens(16, |_| true).is_err());
+        let target = p.accounts()[0].token_targets().next().unwrap();
+        let update = |result| Readings {
+            hyper: None,
+            balance: None,
+            stake: None,
+            previous: None,
+            token_balance: Some(Lookup {
+                result,
+                used_backup: false,
+            }),
+            price: Lookup {
+                result: Ok((Quote(USD), 123)),
+                used_backup: false,
+            },
+        };
+        assert_eq!(
+            p.apply(&target, update(Err("offline"))).unwrap(),
+            ["offline"]
+        );
+        assert!(p.accounts()[0].tokens()[0].balance().is_none());
+        assert_eq!(p.portfolio_usd().1, 2);
+        p.apply(
+            &target,
+            update(Ok(TokenBalance {
+                units: 0u8.into(),
+                decimals: 6,
+                symbol: None,
+            })),
+        )
+        .unwrap();
+        drop(p);
+        let p = Profile::open(dir.path()).unwrap();
+        assert_eq!(p.portfolio_usd().1, 1);
+        let token = &p.accounts()[0].tokens()[0];
+        assert_eq!(token.balance().unwrap().0, "0.000000");
+        assert_eq!(token.symbol(), "LOCAL");
     }
 
     #[test]
@@ -580,7 +701,7 @@ mod tests {
         assert_eq!(p.data.version, 15);
         let a = &p.accounts()[0];
         assert_eq!(
-            a.tokens()[0].balance().0,
+            a.tokens()[0].balance().unwrap().0,
             "340282366920938.463463374607431768211455"
         );
         assert!(a.preview_token("fixture.ft.near").is_err());
@@ -639,6 +760,9 @@ mod tests {
         assert_eq!((value, missing), (Some("$112.00".into()), 0));
         assert_eq!(change.unwrap().usd.as_deref(), Some("+$56.00"));
         p.path = dir.path().join("missing/watch.json");
+        assert!(p.toggle_tokens(0).is_err());
+        assert!(!p.accounts()[0].tokens_collapsed());
+        assert_eq!(p.data.version, 13);
         assert!(p.remove_token(0, 0).is_err());
         assert_eq!(p.accounts()[0].tokens.len(), 1);
         p.path = path;
@@ -650,7 +774,11 @@ mod tests {
         let mut p = Profile::open(dir.path()).unwrap();
         assert_eq!(p.data.version, 13);
         assert_eq!(
-            p.accounts()[0].tokens[0].balance().0.replace('.', ""),
+            p.accounts()[0].tokens[0]
+                .balance()
+                .unwrap()
+                .0
+                .replace('.', ""),
             max.to_string()
         );
         let target = p.accounts()[1].token_targets().next().unwrap();
@@ -670,7 +798,7 @@ mod tests {
         };
         assert_eq!(p.apply(&target, failed()).unwrap().len(), 2);
         let t = &p.accounts()[1].tokens[0];
-        assert_eq!(t.balance().0, "56.000000");
+        assert_eq!(t.balance().unwrap().0, "56.000000");
         assert!(t.cached_price() && t.cached_balance());
         assert_eq!(t.usd_balance().as_deref(), Some("$56.00"));
         p.remove_token(1, 0).unwrap();

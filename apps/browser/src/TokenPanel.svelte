@@ -14,6 +14,7 @@
     quantity, commit, identity, receive, index, id = '', addToken, close,
     saving = $bindable(false) } = $props();
   let dialog = $state(), controller;
+  let localLabel = $state('');
   let input = $state(''), preview = $state.raw(null);
   let removing = $state(false), working = $state(false);
   let message = $state('');
@@ -51,13 +52,17 @@
         if (action === 'preview') {
           if (account.tokens?.some((t) => t.id === result.token.id))
             throw new Error('Token already tracked.');
+          localLabel = '';
           preview = result;
           dialog.scrollTop = 0;
           return;
         }
       }
       saving = true;
-      await commit(index, action, result?.token ?? token, result && tokenFailure(result));
+      const saved = action === 'add' && preview.missingSymbol
+        ? { ...token, symbol: localLabel.trim() }
+        : result?.token ?? token;
+      await commit(index, action, saved, result && tokenFailure(result));
       if (result?.splFailure) message = result.splFailure;
       if (action === 'add') dialog.close();
     } catch (e) {
@@ -115,7 +120,15 @@
         {#if status[index]?.[id]}<p class="failure">{status[index][id]}</p>{/if}
       {:else if preview}
         <TokenReview {n} {preview} {label} {account} {hidden} {quantity} />
-        <button class="primary" disabled={working || !!progress} onclick={() => run('add')}>Save token</button>
+        {#if preview.missingSymbol}
+          <label>Local token label
+            <input class="token-input" bind:value={localLabel} maxlength="16" required
+              disabled={working} spellcheck="false" autocapitalize="none" autocomplete="off"
+              oninput={() => (message = '')} />
+            <small>No symbol found. Choose a label for this browser.</small>
+          </label>
+        {/if}
+        <button class="primary" disabled={working || !!progress || (preview.missingSymbol && !localLabel.trim())} onclick={() => run('add')}>Save token</button>
         <button class="secondary" disabled={working} onclick={() => { preview = null; message = ''; }}>Back</button>
       {:else}
         {#if status[index]?.[id]}<p class="failure">{status[index][id]}</p>{/if}
