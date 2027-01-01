@@ -22,10 +22,10 @@
     <dl>
       <dt>Primary</dt>
       <dd>{hosts[0]}</dd>
-      {#if hosts[1]}
+      {#each hosts.slice(1).filter(Boolean) as host}
         <dt>Backup</dt>
-        <dd>{hosts[1]}</dd>
-      {/if}
+        <dd>{host}</dd>
+      {/each}
     </dl>
   </div>
 {/snippet}
@@ -53,9 +53,26 @@
             <Icon name="down" size={16} />
           </summary>
           {#if n.watch}
-            {@render providers('wallet', 'Balance', 'Public address', n.balanceProviders)}
+            {@render providers('wallet', 'Balance', n.slug === 'hypercore' ? 'Public address for Spot and Earn' : 'Public address', n.balanceProviders)}
+          {/if}
+          {#if n.slug === 'sol'}
+            <p class="minor">MoltNode may forward requests to QuickNode, PublicNode or Solana.</p>
+          {/if}
+          {#if n.staking.length}
+            <div class="provider-route">
+              <div class="provider-kind"><Icon name="wallet" size={17} /><b>Staking</b>
+                <small>{n.stakeLink ? 'Only when linked · ' + n.stakeLink : n.slug === 'near' ? 'Public address and pool IDs' : 'Public address'}</small>
+              </div>
+              <dl><dt>Providers</dt><dd>{n.staking.join(n.slug === 'near' ? ' and ' : ' then ')}</dd></dl>
+            </div>
           {/if}
           {@render providers('chart', 'Price', n.symbol + ' only', n.priceProviders)}
+          {#if n.tokens}
+            {@render providers('wallet', 'Token balance', 'Public address and token ID', n.tokenProviders)}
+            {@render providers('chart', 'Token price', 'Network and token ID', ['coins.llama.fi'])}
+          {:else if n.slug === 'hypercore'}
+            {@render providers('chart', 'Spot and Earn prices', 'No address', n.balanceProviders)}
+          {/if}
         </details>
       {/each}
     {:else}

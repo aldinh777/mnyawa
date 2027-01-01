@@ -9,9 +9,9 @@ use Kind::*;
 pub use num_bigint::BigUint;
 #[cfg(not(target_arch = "wasm32"))]
 pub use provider::Client;
+pub use provider::hyperliquid;
+pub use provider::token;
 pub use provider::{BaseUnits, Lookup, Quote, total_usd, usd_balance, usd_order, valuation};
-#[cfg(not(target_arch = "wasm32"))]
-pub use provider::{hyperliquid, token};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -96,6 +96,7 @@ impl Network {
             "xbt" => "mempool.guide",
             "robinhood" => "rpc.mainnet.chain.robinhood.com",
             "eth" => "eth.drpc.org",
+            "sol" if cfg!(target_arch = "wasm32") => "solana.api.pocket.network",
             "sol" => "solana-rpc.publicnode.com",
             "near" => FASTNEAR_RPC,
             "bsc" => "bsc-dataseed.bnbchain.org",
@@ -169,7 +170,11 @@ networks![
         "SOL",
         9,
         Solana,
-        "api.mainnet-beta.solana.com",
+        if cfg!(target_arch = "wasm32") {
+            "moltnode.ag/solana"
+        } else {
+            "api.mainnet-beta.solana.com"
+        },
         "solana"
     ),
     ("zec", "Zcash", "ZEC", 8, Zcash, "api.zecblock.com", "zcash"),

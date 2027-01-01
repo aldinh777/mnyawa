@@ -146,6 +146,30 @@ fn positions(data: &Value, earn: bool, names: &BTreeMap<u32, &str>) -> Result<Ve
     Ok(out)
 }
 
+/// Read native HYPE and its related positions from one spot snapshot.
+pub fn lookup(
+    n: &Network,
+    owner: &str,
+    request: impl Fn(&str, Option<Value>) -> Result<Value>,
+) -> Result<(Result<AtomicAmount>, Balances)> {
+    if !matches!(n.kind, Spot) || !n.validate(owner) {
+        return Err("Invalid Hyperliquid account");
+    }
+    let snapshot = std::cell::RefCell::new(Value::Null);
+    let balance = n.balance_lookup(owner, |url, body| {
+        let response = request(url, body)?;
+        snapshot.replace(response.clone());
+        Ok(response)
+    });
+    let url = format!("https://{}/info", n.host);
+    Ok((
+        balance.result,
+        fetch(&snapshot.into_inner(), owner, |body| {
+            request(&url, Some(body))
+        }),
+    ))
+}
+
 pub(super) fn fetch(spot: &Value, owner: &str, post: impl Fn(Value) -> Result<Value>) -> Balances {
     let earn = post(json!({"type":"borrowLendUserState","user":owner}));
     let names = spot["balances"]

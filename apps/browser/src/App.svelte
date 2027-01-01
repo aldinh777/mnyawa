@@ -10,6 +10,7 @@
   import RefreshProviders from './RefreshProviders.svelte';
   import Switcher from './Switcher.svelte';
   import WalletManagement from './WalletManagement.svelte';
+  import TokenDialog from './TokenDialog.svelte';
   import Coin from './Coin.svelte';
   import NetworkPicker from './NetworkPicker.svelte';
   import WordmarkGradient from './WordmarkGradient.svelte';
@@ -148,6 +149,9 @@
   const walletsFor = (name) => menu?.groups.find((g) => g.name === name)?.wallets ?? [];
   let portfolio = $derived(core('portfolio', { accounts, group, wallet }));
   let walletRows = $derived(portfolio.sections.flat().map((i) => ({ ...portfolio.rows[i], i })));
+  const partialPositions = $derived(walletRows.some(({ i, network }) =>
+    status[i]?.stake?.startsWith('Failed') || (accounts[i].stake?.id && !accounts[i].stake.balance) ||
+    (network === 'hypercore' && (status[i]?.spot || status[i]?.earn))));
   const accountLabels = $derived.by(() => {
     const byNetwork = new Map();
     for (const { network, i } of walletRows) {
@@ -163,21 +167,22 @@
   let affected = $derived(
     index < 0 ? [] : walletRows.filter((r) => r.account === portfolio.rows[index]?.account),
   );
+  let tokenDialog = $state();
+  const query = $derived(filter.trim().toLowerCase());
+  const shortAddress = (value) =>
+    value.length > 20 ? value.slice(0, 8) + '…' + value.slice(-6) : value;
+  const matchesNetwork = (n) => [n.name, n.symbol].some((label) => label.toLowerCase().includes(query));
+  const matchesToken = (t) => [t.symbol, t.id, t.kind ?? ''].some((label) => label.toLowerCase().includes(query));
   let sections = $derived(
     portfolio.sections
       .map((ids, j) => {
-        const visible = ids.filter((i) => {
-          const n = chain(accounts[i].network);
-          return [n.name, n.symbol].some((label) =>
-            label.toLowerCase().includes(filter.trim().toLowerCase()),
-          );
-        });
-        return {
-          ids,
-          visible,
-          total: portfolio.subtotals[j],
-          i: visible.find((i) => accounts[i].selected === true) ?? visible[0],
-        };
+        const nearGroup = ids.length > 1 && accounts[ids[0]].network === 'near';
+        const visible = ids.filter((i) =>
+          matchesNetwork(chain(accounts[i].network)) ||
+          (nearGroup && !hidden && accounts[i].address.includes(query)) ||
+          portfolio.rows[i].tokens.some(matchesToken),
+        );
+        return { nearGroup, ids, visible, total: portfolio.subtotals[j] };
       })
       .filter((s) => s.visible.length),
   );
@@ -195,7 +200,49 @@
     if (balance === null) return 'Unavailable';
     return balance.includes('.') ? balance.replace(/0+$/, '').replace(/\.$/, '') : balance;
   }
+  async function toggleTokens(i) {
+    if (busy) return;
+    busy = true;
+    try {
+      await save({}, { editRows: (rows) => rows.map((a, j) =>
+        j === i ? { ...a, tokensCollapsed: !a.tokensCollapsed } : a) });
+    } catch (e) {
+      notice = e.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function commitToken(i, action, token, failure) {
+    await save({}, {
+      editRows: (rows) => rows.map((account, j) =>
+        j === i ? core('editToken', { account, action, token, id: token.id }) : account),
+    });
+    status[i] ??= {};
+    if (failure) status[i][token.id] = failure;
+    else delete status[i][token.id];
+  }
+
+  let stakeId = $state(''), stakeError = $state('');
+  async function setStakeLink(i, id) {
+    if (busy || progress) return;
+    busy = true;
+    stakeError = '';
+    try {
+      await save({}, { editRows: (rows) => rows.map((account, j) =>
+        j === i ? core('stakeLink', { account, id }) : account) });
+      if (status[i]) delete status[i].stake;
+      stakeId = id;
+      if (id) updateRows([i]);
+    } catch (e) {
+      stakeError = e.message;
+    } finally {
+      busy = false;
+    }
+  }
   async function showDetails(i) {
+    stakeId = accounts[i].stake?.id ?? '';
+    stakeError = '';
     copied = null;
     detailIndex = i;
     await tick();
@@ -384,19 +431,6 @@
   function selectWallet(group, wallet = '') {
     manage({ action: 'select', group, wallet });
   }
-  async function selectMember(ids, i) {
-    if (busy) return;
-    busy = true;
-    try {
-      await save({}, {
-        editRows: (rows) => rows.map((a, j) => (ids.includes(j) ? { ...a, selected: j === i } : a)),
-      });
-    } catch (e) {
-      notice = e.message;
-    } finally {
-      busy = false;
-    }
-  }
   async function toggleThemePicker() {
     themeTransition?.skipTransition();
     themeOpen = !themeOpen;
@@ -481,20 +515,6 @@
       event.target.closest('input, textarea, dialog, [contenteditable]')
     )
       return;
-    if (
-      stage === 'list' &&
-      event.target.closest('.members') &&
-      ['ArrowLeft', 'ArrowRight'].includes(event.key)
-    ) {
-      event.preventDefault();
-      const buttons = [...event.target.closest('.members').querySelectorAll('button')];
-      const offset = event.key === 'ArrowRight' ? 1 : -1;
-      const next =
-        buttons[(buttons.indexOf(event.target) + offset + buttons.length) % buttons.length];
-      next.focus();
-      next.click();
-      return;
-    }
     if (stage === 'management' && event.key === 'Escape') {
       event.preventDefault();
       navigate('list');
@@ -668,7 +688,7 @@
         signal,
       );
       signal.throwIfAborted();
-      if (indices.some((i) => next[i].balance !== snapshot[i].balance || next[i].price !== snapshot[i].price)) {
+      if (indices.some((i) => next[i].balance !== snapshot[i].balance || next[i].price !== snapshot[i].price || next[i].tokens !== snapshot[i].tokens || next[i].stake !== snapshot[i].stake)) {
         await save({}, { editRows: (rows) => mergeReadings(rows, next, indices, signal) });
       }
       signal.throwIfAborted();
@@ -800,6 +820,18 @@
   <dl>
     {#if n.watch}<dt>Address shared for balance</dt>
       <dd>{n.balanceHosts}</dd>{/if}
+    {#if n.slug === 'hypercore'}
+      <dt>Spot and Earn</dt>
+      <dd>Account refresh sends your address to Hyperliquid for spot balances and supplied assets. Market data requests omit your address.</dd>
+    {/if}
+    {#if n.slug === 'sol'}
+      <dt>Solana gateway</dt>
+      <dd>MoltNode may forward requests to QuickNode, PublicNode or Solana.</dd>
+    {/if}
+    {#if n.staking.length && !n.stakeLink}
+      <dt>Staking · Public address{n.slug === 'near' ? ' and pool IDs' : ''}</dt>
+      <dd>{n.staking.join(n.slug === 'near' ? ' and ' : ' then ')}</dd>
+    {/if}
     <dt>Price request · {n.symbol} only</dt>
     <dd>{n.priceHosts}</dd>
   </dl>
@@ -820,6 +852,24 @@
   class:overview={stage === 'list' || stage === 'management'}
   class:workspace={!['list', 'management', 'welcome'].includes(stage)}
 >
+  {#snippet valuation(row, showUnitPrice = true)}
+    <span class="usd">
+      <span class="valuation">
+        <b>{hidden ? '••••••' : money(row.value)}</b>
+        {#if !hidden && row.changeUsd}
+          <span class="movement {changeColor(row.changeUsd)}">({money(row.changeUsd)})</span>
+        {/if}
+      </span>
+      {#if showUnitPrice}
+        <small class="unit-price">
+          <span>{row.price ?? 'Unavailable'}</span>
+          {#if row.change}
+            <span class="movement {changeColor(row.change)}">({row.change})</span>
+          {/if}
+        </small>
+      {/if}
+    </span>
+  {/snippet}
   <div class="atmosphere" class:paused={motionPaused} aria-hidden="true">
     {#each Array(24) as _, i}
       <i
@@ -964,9 +1014,6 @@
             ><Icon name="eye" /><span>Watch a public address</span><Icon name="arrow" /></button
           >
         </div>
-        <p class="notice">
-          Test wallets only. Never use real recovery words or funds.
-        </p>
       {:else if stage === 'seed'}
         {#await loadVault()}
           <div class="row heading">
@@ -1064,7 +1111,11 @@
                 class="icon"
                 aria-label={hidden ? 'Show balances' : 'Hide balances'}
                 aria-pressed={hidden}
-                onclick={() => (hidden = !hidden)}
+                onclick={() => {
+                  if (!hidden && query && walletRows.some((r) =>
+                    r.network === 'near' && accounts[r.i].address.includes(query))) filter = '';
+                  hidden = !hidden;
+                }}
               >
                 <Icon name={hidden ? 'hidden' : 'eye'} />
               </button>
@@ -1082,7 +1133,7 @@
             </div>
           </div>
           <div class="row heading readings">
-            {#if !hidden && portfolio.change}
+            {#if !hidden && portfolio.change && !partialPositions}
               <span>
                 <span class="movement {changeColor(portfolio.change.usd)}"
                   >{money(portfolio.change.usd)} ({portfolio.change.percent})</span> 24h
@@ -1092,8 +1143,8 @@
               {#if progress}
                 {progress}
               {:else}
-                {portfolio.priced === 0 ? 'No readings yet' : portfolio.priced < walletRows.length ? 'Partial total' : 'Saved readings'}
-                · {portfolio.priced}/{walletRows.length} priced
+                {portfolio.priced === 0 ? 'No readings yet' : portfolio.priced < portfolio.count || partialPositions ? 'Partial total' : 'Saved readings'}
+                · {portfolio.priced}/{portfolio.count} priced
               {/if}
             </span>
           </div>
@@ -1101,7 +1152,7 @@
         <RefreshProviders bind:this={providers}
           networks={[...new Set(walletRows.map((r) => r.network))].map(chain)} />
         <div class="row heading holdings">
-          <h2>Holdings <span>({walletRows.length})</span></h2>
+          <h2>Holdings <span>({portfolio.count})</span></h2>
           <div class="row actions">
             <button class="icon" aria-label="Search assets" title="Search assets"
               aria-expanded={searching} bind:this={searchButton} onclick={toggleSearch}>
@@ -1133,63 +1184,93 @@
         {/if}
         {#if checkingNames}<p role="status">Checking linked NEAR names…</p>{/if}
         {#each sections as section (section.ids.join(','))}
-          {@const i = section.i}
-          {@const row = portfolio.rows[i]}
-          {@const n = chain(row.network)}
-          {#if section.ids.length > 1}
-            <details class="account-group">
-              <summary>
-                {row.network === 'near' ? 'NEAR' : 'EVM'} accounts ({section.ids.length})
-                {#if !hidden} · {money(section.total)}{/if}
-                {#if section.ids.some(failedReading)}<span class="failure"> · Update failed</span>{/if}
-              </summary>
-              <div class="controls members">
-                {#each section.visible as id}
-                  {@const a = accounts[id]}
-                  <button
-                    aria-pressed={id === i}
-                    disabled={busy}
-                    onclick={() => selectMember(section.ids, id)}
-                  >
-                    {a.network !== 'near'
-                      ? chain(a.network).name
-                      : hidden
-                        ? 'Account ' + (id + 1)
-                        : a.address.length > 20
-                          ? a.address.slice(0, 8) + '…' + a.address.slice(-6)
-                          : a.address}
-                    {#if !hidden}
-                      · {money(portfolio.rows[id].value)}{/if}
-                    {#if failedReading(id)}<span class="failure">Update failed</span>{/if}
-                  </button>
-                {/each}
+          {#snippet holdings()}
+            {#each section.visible as i (i)}
+              {@const row = portfolio.rows[i]}
+              {@const n = chain(row.network)}
+              {@const name = section.nearGroup
+                ? (hidden ? 'Account ' + accountLabels.get(i) : accounts[i].address)
+                : n.name + (accountLabels.has(i) ? ' · ' + accountLabels.get(i) : '')}
+              {@const tokens = matchesNetwork(n) || (section.nearGroup && !hidden && name.includes(query))
+                ? row.tokens : row.tokens.filter(matchesToken)}
+              {@const kind = n.slug === 'hypercore' ? 'position' : 'token'}
+              {@const countLabel = tokens.length + ' ' + kind + (tokens.length === 1 ? '' : 's')}
+              {@const expanded = !!query || !accounts[i].tokensCollapsed}
+              <div class="holding native-row" class:long-address={section.nearGroup && name.length > 16}>
+                <button class="native-details" disabled={busy} title="View details"
+                  aria-label={'View ' + name + ' details'} onclick={() => showDetails(i)}></button>
+                <Coin {n} />
+                <span class="asset">
+                  <b>{name}</b>
+                  {#if failedReading(i)}<small class="failure">Update failed</small>{/if}
+                  {#if tokens.length}
+                    <button class="token-toggle" aria-expanded={expanded} disabled={!!query}
+                      aria-disabled={busy || !!query}
+                      aria-label={name + ' · ' + countLabel}
+                      onclick={() => toggleTokens(i)}>
+                      <Icon name="down" size={15} /> {countLabel}
+                    </button>
+                  {/if}
+                </span>
+                <span class="balance">
+                  {hidden ? '••••••' : row.balance === null ? 'Unavailable' : row.compact + ' ' + n.symbol}
+                </span>
+                {@render valuation(row)}
+                {#if row.stake || (!accounts[i].stake?.balance && (accounts[i].stake?.id || status[i]?.stake))}
+                  <div class="stake-line">
+                    <span>Staked{row.stake?.included ? ' · Included' : ''}{status[i]?.stake?.startsWith('Failed') && row.stake ? ' · Saved' : ''}</span>
+                    <span class="balance">{hidden ? '••••••' : row.stake ? row.stake.compact + ' ' + n.symbol : 'Unavailable'}</span>
+                    {#if row.stake}
+                      {@render valuation(row.stake, false)}
+                    {:else}
+                      <span class="usd">{hidden ? '••••••' : '—'}</span>
+                    {/if}
+                  </div>
+                {/if}
               </div>
-            </details>
+              {#if tokens.length && expanded}
+                <div class="token-list">
+                  {#each tokens as token (token.id)}
+                    <button class="holding token-row" disabled={busy}
+                      title={token.id} onclick={() => tokenDialog.open(i, token.id)}>
+                      <span class="token-icon" aria-hidden="true">
+                        {token.symbol.slice(0, 2).toUpperCase()}<Coin {n} size={13} />
+                      </span>
+                      <span class="asset">
+                        <b>{token.symbol}</b>
+                        {#if token.kind}
+                          <small>{token.kind} · #{token.id.split(':')[1]}{token.included ? ' · Included' : ''}</small>
+                        {:else}
+                          <small>{token.id.length > 16 ? token.id.slice(0, 6) + '…' + token.id.slice(-4) : token.id}</small>
+                        {/if}
+                        {#if status[i]?.[token.id]}<small class="failure">{status[i][token.id]}</small>{/if}
+                      </span>
+                      <span class="balance">{hidden ? '••••••' : token.balance === null ? 'Unavailable' : token.compact + ' ' + token.symbol}</span>
+                      {@render valuation(token)}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            {/each}
+          {/snippet}
+          {#if section.ids.length > 1}
+            {@const headingId = 'account-heading-' + section.ids[0]}
+            <div class="account-group" role="group" aria-labelledby={headingId}>
+              <h3 class="group-heading" id={headingId}>
+                {#if section.nearGroup}
+                  <span>NEAR Accounts<small>{section.ids.length} accounts</small></span>
+                {:else}
+                  <span>EVM Account
+                    <small>{section.ids.length} networks{#if !hidden} · <span class="evm-address">{shortAddress(accounts[section.ids[0]].address)}</span>{/if}</small>
+                  </span>
+                {/if}
+                {#if !hidden}<b>{money(section.total)}</b>{/if}
+              </h3>
+              {@render holdings()}
+            </div>
+          {:else}
+            {@render holdings()}
           {/if}
-          <button class="holding" disabled={busy} title="View details" onclick={() => showDetails(i)}>
-            <Coin {n} />
-            <span class="asset">
-              <b>{n.name}{accountLabels.has(i) ? ' · ' + accountLabels.get(i) : ''}</b>
-              {#if section.ids.length === 1 && failedReading(i)}<small class="failure">Update failed</small>{/if}
-            </span>
-            <span class="balance">
-              {hidden ? '••••••' : row.balance === null ? 'Unavailable' : row.compact + ' ' + n.symbol}
-            </span>
-            <span class="usd">
-              <span class="valuation">
-                <b>{hidden ? '••••••' : money(row.value)}</b>
-                {#if !hidden && row.changeUsd}
-                  <span class="movement {changeColor(row.changeUsd)}">({money(row.changeUsd)})</span>
-                {/if}
-              </span>
-              <small class="unit-price">
-                <span>{row.price ?? 'Unavailable'}</span>
-                {#if row.change}
-                  <span class="movement {changeColor(row.change)}">({row.change})</span>
-                {/if}
-              </small>
-            </span>
-          </button>
         {:else}
           {#if !wallet}<p>Create a wallet in this group. <button class="link" disabled={busy} onclick={() => startAdd(true)}>New wallet</button></p>
           {:else if !walletRows.length}<p>
@@ -1289,7 +1370,7 @@
         {#if path}<p>Receiving path · {path}</p>{/if}
         {#if stage === 'remove'}
           <p>
-            Remove this account and local readings for {affected
+            Remove this account, its tracked tokens and local readings for {affected
               .map((r) => chain(r.network).name)
               .join(', ')}. The wallet stays. Funds and other devices are unaffected.
           </p>
@@ -1373,6 +1454,10 @@
       >
     </form>
   </dialog>
+  {#if core}
+    <TokenDialog bind:this={tokenDialog} {core} {accounts} {portfolio} {chain} {online}
+      {progress} {status} bind:hidden {stamp} {money} {quantity} commit={commitToken} refresh={updateRows} />
+  {/if}
   <dialog bind:this={details} aria-label="Holding details" onclose={() => (detailIndex = -1)}>
     {#if detailIndex >= 0 && accounts[detailIndex]}
       {@const a = accounts[detailIndex]}
@@ -1389,6 +1474,10 @@
       </div>
       <p>{n.kind} · {n.scope}</p>
       {@render sources(n)}
+      {#if n.slug === 'hypercore'}
+        {#if status[detailIndex]?.spot}<p class="failure">Spot update failed.</p>{/if}
+        {#if status[detailIndex]?.earn}<p class="failure">Earn update failed.</p>{/if}
+      {/if}
       {#if row.implicit && !hidden}
         <p>
           FastNEAR receives the public key and up to eight candidate names to verify access and
@@ -1401,15 +1490,33 @@
       <dl>
         <dt>Balance</dt>
         <dd>{hidden ? '••••••' : quantity(row.balance)} {n.symbol} · {stamp(a.balance?.time)} {@render readingStatus(status[detailIndex]?.balance)}</dd>
+        {#if row.stake || (!a.stake?.balance && n.staking.length && (!n.stakeLink || a.stake))}
+          <dt>Staked{row.stake?.included ? ' · Included in balance' : ''}</dt>
+          <dd>{hidden ? '••••••' : row.stake ? quantity(row.stake.balance) + ' ' + n.symbol + ' · ' + money(row.stake.value) : 'Unavailable'}
+            · {stamp(a.stake?.balance?.time)} {@render readingStatus(status[detailIndex]?.stake)}</dd>
+        {/if}
         <dt>USD price</dt>
         <dd>{row.price ?? 'Unavailable'} · {stamp(a.price?.time)} {@render readingStatus(status[detailIndex]?.price)}</dd>
-        <dt>Estimated value</dt>
+        <dt>{row.stake ? 'Native balance value' : 'Estimated value'}</dt>
         <dd>{hidden ? '••••••' : money(row.value)}</dd>
         {#if a.path}<dt>Receiving path</dt>
           <dd>{a.path}</dd>{/if}
         <dt>Public address</dt>
         <dd><code>{hidden ? '••••••' : a.address}</code></dd>
       </dl>
+      {#if n.stakeLink && !hidden}
+        <details class="stake-link" open={!!a.stake}>
+          <summary>{a.stake ? 'Staking link' : 'Link staking'}</summary>
+          <p>Linking shares the public ID{['pol','ton','strk'].includes(n.slug) ? ' and account address' : ''} with {n.staking[0]} now and on future refreshes. Verify ownership and avoid counting the same stake twice.</p>
+          <label>{n.stakeLink}<input bind:value={stakeId} spellcheck="false" disabled={busy || !!progress} /></label>
+          {#if stakeError}<p class="failure">{stakeError}</p>{/if}
+          <div class="controls">
+            <button disabled={busy || !!progress || !online || !stakeId.trim() || stakeId.trim() === a.stake?.id}
+              onclick={() => setStakeLink(detailIndex, stakeId.trim())}>{a.stake ? 'Replace link' : 'Link and refresh'}</button>
+            {#if a.stake}<button disabled={busy || !!progress} onclick={() => setStakeLink(detailIndex, '')}>Unlink</button>{/if}
+          </div>
+        </details>
+      {/if}
       {#if hidden}<button class="secondary" onclick={() => (hidden = false)}>
           Show balances and address
         </button>
@@ -1424,6 +1531,12 @@
           updateRows([detailIndex]);
           details.close();
         }}><Icon name="refresh" size={16} /> Refresh account</button>
+        {#if n.tokens && !hidden}
+          <button disabled={busy || !!progress || !online} onclick={() => {
+            tokenDialog.open(detailIndex);
+            details.close();
+          }}><Icon name="plus" size={16} /> Add token</button>
+        {/if}
         <button disabled={busy} onclick={() => {
           details.close();
           reviewRemoval(detailIndex);

@@ -908,16 +908,41 @@ dialog form .primary {
   color: var(--sub);
   font-size: 16px;
 }
-.account-group summary {
-  color: var(--accent);
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 15px;
-  padding: 11px 0;
+.account-group {
+  --group-edge: color-mix(in srgb, var(--accent) 42%, var(--group-row));
+  --rule: color-mix(in srgb, var(--ink) 16%, transparent);
+  margin-block: 14px;
+  padding-inline: 10px;
+  border: 1px solid var(--group-edge);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--group-row) 65%, var(--bg));
 }
-.members button {
+.account-group > .holding:last-child,
+.account-group > .token-list:last-child .holding:last-child {
+  border-bottom: 0;
+}
+.group-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -10px;
+  padding: 10px 16px;
+  background: var(--group-header);
+  border-radius: 15px 15px 0 0;
+  border-bottom: 1px solid var(--group-edge);
+  font-size: 16px;
+  font-weight: 650;
   overflow-wrap: anywhere;
-  max-width: 100%;
+}
+.group-heading b {
+  max-width: 42vw;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.evm-address {
+  display: inline-block;
+  font: 12px var(--mnyala-mono);
 }
 .holding {
   width: 100%;
@@ -980,6 +1005,7 @@ dialog form .primary {
   .summary {
     padding: 12px;
   }
+  .group-heading { padding-inline: 10px; }
   .holdings .small {
     font-size: 14px;
     gap: 6px;
@@ -988,6 +1014,17 @@ dialog form .primary {
     grid-template-columns: 32px 1fr 1.45fr;
     gap: 0 8px;
     padding-inline: 0;
+  }
+  .native-row.long-address .asset {
+    grid-column: 2 / -1;
+    grid-row: 1;
+  }
+  .native-row.long-address > .usd {
+    grid-row: 2;
+  }
+  .native-row.long-address > .balance {
+    grid-column: 2;
+    grid-row: 2;
   }
   .holding .coin,
   .usd {
@@ -2145,4 +2182,106 @@ dialog form .primary {
   .help-keys {
     column-gap: 5px;
   }
+}
+
+.token-input {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--field);
+  font: 14px var(--mnyala-mono);
+}
+.native-row {
+  position: relative;
+  align-items: center;
+  font-weight: 600;
+}
+.native-details {
+  position: absolute;
+  inset: 0;
+}
+.token-toggle {
+  display: flex;
+  min-height: 36px;
+  margin: 0 0 -6px -4px;
+  padding-inline: 4px;
+  border-radius: 8px;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--token);
+}
+.token-toggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.token-row {
+  position: relative;
+  min-height: 56px;
+  font-size: 0.94rem;
+}
+.token-row::before,
+.token-row::after {
+  content: '';
+  position: absolute;
+  left: 21px;
+  top: 0;
+  height: 50%;
+  width: 12px;
+  border-left: 1px solid var(--rule);
+  pointer-events: none;
+}
+.token-row::before {
+  border-bottom: 1px solid var(--rule);
+  border-bottom-left-radius: 8px;
+}
+.token-row::after { top: 50%; }
+.token-row:last-child::after { display: none; }
+.token-icon {
+  position: relative;
+  grid-column: 1;
+  margin-left: 30px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--token);
+  background: color-mix(in srgb, var(--token) 12%, var(--bg));
+  font-size: 11px;
+  font-weight: 700;
+}
+.token-icon .coin {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+.token-row .asset { padding-left: 24px; color: var(--token); }
+.token-row .asset small { font-size: 12px; }
+@media (max-width: 700px) {
+  .token-toggle { margin-bottom: 0; }
+  .token-row::before, .token-row::after { left: 15px; width: 8px; }
+  .token-icon { grid-row: 1 / 3; margin-left: 22px; }
+  .token-row .asset, .token-row .balance { padding-left: 16px; }
+}
+
+.stake-line {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  gap: 4px 12px;
+  align-items: center;
+  font-weight: 400;
+}
+.stake-line .balance,
+.stake-line .valuation b,
+.stake-line .movement { font-weight: inherit; }
+.stake-link { padding-block: 12px; border-top: 1px solid var(--rule); }
+.stake-link summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 700px) {
+  .stake-line { grid-template-columns: 1fr 1.45fr; margin-top: 8px; gap: 0 8px; }
+  .stake-line .balance { grid-row: 2; }
+  .stake-line .usd { grid-column: 2; }
 }

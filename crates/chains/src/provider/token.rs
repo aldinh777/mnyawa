@@ -1,5 +1,7 @@
 //! Explicit, read-only contract and mint lookups. Never enumerate a wallet's assets.
-use super::{Client, INVALID, Lookup, Network, Quote, Result, hexnum, quote};
+#[cfg(not(target_arch = "wasm32"))]
+use super::Client;
+use super::{INVALID, Lookup, Network, Quote, Result, hexnum, quote};
 use crate::Kind;
 use num_bigint::BigUint;
 use serde_json::{Value, json};
@@ -15,10 +17,17 @@ pub struct TokenBalance {
     pub symbol: Option<String>,
 }
 
+struct VerifiedMint {
+    program: String,
+    decimals: u8,
+    ticker: Option<String>,
+}
+
 pub struct TokenReadings {
+    pub mint_decimals: Option<u8>,
     pub balance: Lookup<TokenBalance>,
     pub price: Result<(Quote, u64)>,
-    pub previous: Option<Quote>,
+    pub previous: Option<(Quote, u64)>,
     pub symbol: Option<String>,
 }
 
@@ -27,6 +36,13 @@ pub fn valid_symbol(s: &str) -> bool {
         && s.bytes().any(|b| b.is_ascii_alphanumeric())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-$".contains(&b))
+}
+
+fn alternate_rpc(error: &str) -> bool {
+    matches!(
+        error,
+        "Token RPC lookup failed" | "Network or browser access failed"
+    )
 }
 
 fn symbol(v: &Value) -> Option<String> {
@@ -78,6 +94,14 @@ impl Network {
         }
     }
 
+    /// Ordered RPCs shared by token lookups and the browser disclosure.
+    pub fn token_hosts(&self) -> Vec<&'static str> {
+        let (primary, backup) = self.token_providers();
+        let mut hosts = vec![primary];
+        hosts.extend(backup);
+        hosts
+    }
+
     pub fn token_id(&self, id: &str) -> Result<String> {
         if !self.supports_tokens()
             || !self.validate(id)
@@ -117,9 +141,10 @@ impl Network {
         owner: &str,
         id: &str,
         metadata: bool,
+        verified_mint: &mut Option<VerifiedMint>,
         request: &impl Fn(&str, Option<Value>) -> Result<Value>,
     ) -> Result<TokenBalance> {
-        let url = format!("https://{}", self.token_providers().0);
+        let url = format!("https://{}", self.host);
         let rpc = |method: &str, params: Value| {
             let mut v = request(
                 &url,
@@ -187,37 +212,78 @@ impl Network {
             }
             Kind::Solana => {
                 let config = json!({"commitment":"finalized","encoding":"jsonParsed"});
-                let mint = rpc("getAccountInfo", json!([id, config]))?;
-                let value = &mint["value"];
-                let program = value["owner"].as_str().ok_or(UNSUPPORTED)?;
-                let data = &value["data"]["parsed"];
-                let info = &data["info"];
-                if !matches!(program, SPL | TOKEN_2022)
-                    || data["type"] != "mint"
-                    || info["isInitialized"] != true
-                {
-                    return Err(UNSUPPORTED);
-                }
-                let decimals = u8::try_from(info["decimals"].as_u64().ok_or(UNSUPPORTED)?)
-                    .map_err(|_| UNSUPPORTED)?;
-                let mut ticker = None;
-                if let Some(extensions) = info.get("extensions") {
-                    for ext in extensions.as_array().ok_or(INVALID)? {
-                        match ext["extension"].as_str() {
-                            Some("tokenMetadata") if ext["state"]["mint"] == id => {
-                                ticker = symbol(&ext["state"]["symbol"])
+                // Keep the validated mint for this lookup if only the owner call needs a backup.
+                if verified_mint.is_none() {
+                    let mint = match rpc("getAccountInfo", json!([id, config])) {
+                        Err(e) if cfg!(target_arch = "wasm32") && alternate_rpc(e) => {
+                            let mut batch = rpc("getMultipleAccounts", json!([[id], config]))?;
+                            let rows = batch["value"]
+                                .as_array_mut()
+                                .filter(|a| a.len() == 1)
+                                .ok_or(INVALID)?;
+                            json!({"value":rows[0].take()})
+                        }
+                        result => result?,
+                    };
+                    let value = &mint["value"];
+                    let program = value["owner"].as_str().ok_or(UNSUPPORTED)?;
+                    let data = &value["data"]["parsed"];
+                    let info = &data["info"];
+                    if !matches!(program, SPL | TOKEN_2022)
+                        || data["type"] != "mint"
+                        || info["isInitialized"] != true
+                    {
+                        return Err(UNSUPPORTED);
+                    }
+                    let decimals = u8::try_from(info["decimals"].as_u64().ok_or(UNSUPPORTED)?)
+                        .map_err(|_| UNSUPPORTED)?;
+                    let mut ticker = None;
+                    if let Some(extensions) = info.get("extensions") {
+                        for ext in extensions.as_array().ok_or(INVALID)? {
+                            match ext["extension"].as_str() {
+                                Some("tokenMetadata") if ext["state"]["mint"] == id => {
+                                    ticker = symbol(&ext["state"]["symbol"])
+                                }
+                                Some(
+                                    "scaledUiAmount"
+                                    | "scaledUiAmountConfig"
+                                    | "interestBearingConfig"
+                                    | "confidentialTransferMint",
+                                ) => return Err("Unsupported token balance extension"),
+                                _ => {}
                             }
-                            Some(
-                                "scaledUiAmount"
-                                | "scaledUiAmountConfig"
-                                | "interestBearingConfig"
-                                | "confidentialTransferMint",
-                            ) => return Err("Unsupported token balance extension"),
-                            _ => {}
                         }
                     }
+                    *verified_mint = Some(VerifiedMint {
+                        program: program.into(),
+                        decimals,
+                        ticker,
+                    });
                 }
-                let list = rpc("getTokenAccountsByOwner", json!([owner,{"mint":id},config]))?;
+                let mint = verified_mint.as_ref().ok_or(INVALID)?;
+                let program = mint.program.clone();
+                let decimals = mint.decimals;
+                let ticker = mint.ticker.clone();
+                if !cfg!(target_arch = "wasm32") {
+                    *verified_mint = None;
+                }
+                let list = match rpc("getTokenAccountsByOwner", json!([owner,{"mint":id},config])) {
+                    Err(e)
+                        if cfg!(target_arch = "wasm32")
+                            && (alternate_rpc(e) || e == "Provider refused the request") =>
+                    {
+                        // Some public RPCs restrict owner lookups. Both token programs
+                        // start the account with the mint and the owner, in that order.
+                        rpc(
+                            "getProgramAccounts",
+                            json!([program,{
+                                "encoding":"jsonParsed","commitment":"finalized","withContext":true,
+                                "filters":[{"memcmp":{"offset":0,"bytes":id}},{"memcmp":{"offset":32,"bytes":owner}}]
+                            }]),
+                        )?
+                    }
+                    result => result?,
+                };
                 let mut units = 0u64;
                 let mut seen = BTreeSet::new();
                 for row in list["value"].as_array().ok_or(INVALID)? {
@@ -254,7 +320,7 @@ impl Network {
         }
     }
 
-    fn token_with(
+    pub fn token_with(
         &self,
         owner: &str,
         id: &str,
@@ -265,20 +331,44 @@ impl Network {
         if !self.validate(owner) {
             return Err("Invalid public address");
         }
-        let mut result = self.token_balance(owner, &id, preview, &request);
+        let mut verified_mint = None;
+        let mut hosts = self.token_hosts().into_iter();
+        let mut provider = Self {
+            host: hosts.next().ok_or(UNSUPPORTED)?,
+            ..*self
+        };
         let mut used_backup = false;
-        if let Err(e) = result
-            && !matches!(
-                e,
-                "Wrong network" | "Balance out of range" | "Unsupported token balance extension"
-            )
-            && let Some(host) = self.token_providers().1
-        {
-            let backup = Self { host, ..*self };
-            result = backup.token_balance(owner, &id, preview, &request);
+        let result = loop {
+            let result = provider.token_balance(owner, &id, preview, &mut verified_mint, &request);
+            if matches!(
+                result,
+                Ok(_)
+                    | Err("Wrong network"
+                        | "Balance out of range"
+                        | "Unsupported token balance extension")
+            ) {
+                break result;
+            }
+            let Some(host) = hosts.next() else {
+                break result;
+            };
+            provider.host = host;
             used_backup = true;
-        }
-        if preview && let Err(e) = result {
+        };
+        // An inaccessible owner query does not invalidate an already checked mint.
+        let mint_decimals = verified_mint.as_ref().map(|m| m.decimals);
+        if preview
+            && let Err(e) = result
+            && !(mint_decimals.is_some()
+                && (alternate_rpc(e)
+                    || matches!(
+                        e,
+                        "Provider refused the request"
+                            | "Rate limited"
+                            | "Provider timed out"
+                            | "Provider response too large"
+                    )))
+        {
             return Err(e);
         }
         let balance = Lookup {
@@ -296,8 +386,13 @@ impl Network {
                 .ok_or("No token quote")?
                 .take();
             if let Some(d) = entry.get("decimals")
-                && let Ok(b) = &balance.result
-                && *d != b.decimals
+                && let Some(decimals) = balance
+                    .result
+                    .as_ref()
+                    .ok()
+                    .map(|b| b.decimals)
+                    .or(mint_decimals)
+                && *d != decimals
             {
                 return Err(INVALID);
             }
@@ -314,9 +409,11 @@ impl Network {
             if v["timestamp"].as_u64()?.abs_diff(target) > 1800 {
                 return None;
             }
-            quote(&v["price"]).ok()
+            Some((quote(&v["price"]).ok()?, v["timestamp"].as_u64()?))
         });
+        let symbol = verified_mint.and_then(|m| m.ticker).or(symbol);
         Ok(TokenReadings {
+            mint_decimals,
             balance,
             price,
             previous,
@@ -325,6 +422,7 @@ impl Network {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     pub fn token(
         &self,

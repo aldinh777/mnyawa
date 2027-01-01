@@ -1,7 +1,9 @@
 //! Read-only native staking. Never use a provider-supplied URL.
 use super::*;
 use serde_json::Value;
-use std::{cell::RefCell, collections::BTreeSet};
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 mod evm;
 mod substrate;
 
@@ -44,8 +46,22 @@ impl Network {
     pub fn stake_in_balance(&self) -> bool {
         matches!(self.slug, "ada" | "dot")
     }
+
+    pub fn stake_with(
+        &self,
+        owner: &str,
+        id: &str,
+        snapshot: &Value,
+        request: impl Fn(&str, Option<Value>) -> Result<Value>,
+    ) -> Result<AtomicAmount> {
+        if !self.validate(owner) || !self.valid_stake_id(id) {
+            return Err("Invalid staking account or link");
+        }
+        stake(self, owner, id, snapshot, &request).map(AtomicAmount)
+    }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     pub fn portfolio_balance(
         &self,
@@ -72,11 +88,7 @@ impl Client {
                 self.request(&format!("https://{}/info", n.host), Some(body))
             })
         });
-        let stake = if n.validate(a) && n.valid_stake_id(id) {
-            stake(n, a, id, &snapshot, &|url, b| self.request(url, b)).map(AtomicAmount)
-        } else {
-            Err(INVALID)
-        };
+        let stake = n.stake_with(a, id, &snapshot, |url, b| self.request(url, b));
         (balance, stake, hyper)
     }
 }
@@ -220,7 +232,11 @@ fn stake(n: &Network, a: &str, id: &str, snapshot: &Value, request: &Request) ->
                     json!([PROGRAM,{"commitment":"finalized","encoding":"jsonParsed","filters":[{"dataSize":200},{"memcmp":{"offset":44,"bytes":a}}]}]),
                 )
             };
-            let v = fetch(n.host).or_else(|_| fetch(n.backup().ok_or(INVALID)?.host))?;
+            let v = n
+                .token_hosts()
+                .into_iter()
+                .find_map(|host| fetch(host).ok())
+                .ok_or(INVALID)?;
             let mut seen = BTreeSet::new();
             sum(&v, |r| {
                 let account = &r["account"];

@@ -49,29 +49,37 @@ async function request({ url, body }, signal) {
     size += value.length;
     if (size > 1048576) {
       await reader.cancel();
-      return 0;
+      return 413;
     }
     text += decoder.decode(value, { stream: true });
   }
 }
 
-export async function lookup(core, op, { network, address, time, backup }, send = request, signal) {
+export async function lookup(core, op, { network, address, time, backup, id, token, tokens, stake }, send = request, signal) {
   const replies = [];
+  const tokenRequest = op === 'token';
   for (;;) {
     signal?.throwIfAborted();
     const step = core(op, {
       network,
       time,
       backup,
-      address: ['balance', 'names'].includes(op) ? address : undefined,
+      id,
+      token,
+      stakeId: op === 'holdings' ? stake?.id : undefined,
+      tokens: op === 'hyper' || (op === 'holdings' && network === 'hypercore') ? tokens : undefined,
+      address: tokenRequest || ['balance', 'names', 'hyper', 'holdings'].includes(op) ? address : undefined,
       replies,
     });
+    if (step.splFailure && !step.token)
+      throw new Error(step.splFailure);
     if (!step.request) return step;
-    if (replies.length >= (op === 'names' ? 25 : 4)) throw new Error('Request limit reached');
+    if (replies.length >= (op === 'names' ? 25 : op === 'holdings' ? 22 : tokenRequest ? 10 : 4)) throw new Error('Request limit reached');
     try {
       replies.push(await send(step.request, signal));
-    } catch {
-      replies.push(0);
+    } catch (error) {
+      signal?.throwIfAborted();
+      replies.push(error?.name === 'TimeoutError' ? 408 : 0);
     }
   }
 }
@@ -115,6 +123,28 @@ export async function refreshRows(core, accounts, indices, progress, send, price
       const keys = priceMarket ? ['price'] : ['balance', 'price'];
       await Promise.all(
         keys.map(async (key) => {
+          if (key === 'balance') {
+            const result = await lookup(core, 'holdings', item, send, signal);
+            status.balance = result.balance
+              ? (result.balance.backup ? 'Primary failed · Backup OK' : 'Primary OK')
+              : item.balance ? 'Failed · Saved' : 'Failed';
+            if (result.balance) item.balance = result.balance;
+            if (result.stake) {
+              item.stake = result.stake;
+              status.stake = 'Updated';
+            } else if (result.stake === null) {
+              status.stake = item.stake?.balance ? 'Failed · Saved' : 'Failed';
+            }
+            if (item.network !== 'hypercore') return;
+            item.tokens = result.tokens;
+            for (const id of result.stalePrices) status[id] = 'Failed to update price · Saved';
+            for (const kind of result.failures) {
+              status[kind] = 'Failed';
+              for (const t of item.tokens.filter((t) => t.id.startsWith(kind + ':')))
+                status[t.id] = 'Failed · Saved';
+            }
+            return;
+          }
           const market = priceMarket?.(item.network);
           if (market && !quotes.has(market)) quotes.set(market, read(key, item));
           const result = await (market ? quotes.get(market) : read(key, item));
@@ -123,12 +153,35 @@ export async function refreshRows(core, accounts, indices, progress, send, price
         }),
       );
       signal?.throwIfAborted();
+      if (!priceMarket && item.network !== 'hypercore' && item.tokens?.length) {
+        item.tokens = item.tokens.slice();
+        for (const [j, token] of item.tokens.entries()) {
+          try {
+            const result = await lookup(core, 'token', {
+              network: item.network, address: item.address, id: token.id, token,
+            }, send, signal);
+            signal?.throwIfAborted();
+            item.tokens[j] = result.token;
+            if (result.balanceFailed || result.priceFailed)
+              status[token.id] = tokenFailure(result);
+          } catch (e) {
+            signal?.throwIfAborted();
+            status[token.id] = 'Failed · ' + e.message;
+          }
+        }
+      }
       next[i] = item;
       progress(i, status);
     }
   }
   await Promise.all([worker(), worker()]);
   return next;
+}
+
+export function tokenFailure({ balanceFailed, priceFailed }) {
+  if (balanceFailed && priceFailed) return 'Failed to update balance and price';
+  if (balanceFailed) return 'Failed to update balance';
+  return priceFailed ? 'Failed to update price' : '';
 }
 
 // A pending request must never roll back wallet edits or revive removed accounts.
@@ -140,6 +193,14 @@ export function mergeReadings(current, refreshed, indices, signal) {
     if (current[i]?.network !== network || current[i].address !== address)
       throw new Error('Accounts changed. Refresh again.');
     merged[i] = { ...current[i], balance, price };
+    if (refreshed[i].stake && (current[i].stake?.id ?? '') === refreshed[i].stake.id)
+      merged[i].stake = refreshed[i].stake;
+    if (network === 'hypercore') {
+      merged[i].tokens = refreshed[i].tokens;
+    } else if (current[i].tokens) {
+      const readings = new Map(refreshed[i].tokens?.map((t) => [t.id, t]));
+      merged[i].tokens = current[i].tokens.map((t) => readings.get(t.id) ?? t);
+    }
   }
   return merged;
 }

@@ -297,7 +297,7 @@ impl Target {
                     result: values.price,
                     used_backup: false,
                 },
-                previous: values.previous,
+                previous: values.previous.map(|(q, _)| q),
             });
         }
         std::thread::scope(|scope| {

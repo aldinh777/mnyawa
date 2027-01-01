@@ -142,7 +142,7 @@ impl Preview {
                 decimals: balance.decimals,
                 balance: snapshot(balance.units),
                 price,
-                previous: reading.previous,
+                previous: reading.previous.map(|(q, _)| q),
                 balance_status,
                 price_status,
             },
@@ -437,6 +437,7 @@ mod tests {
             a.address().into(),
             id.into(),
             TokenReadings {
+                mint_decimals: None,
                 balance: Lookup {
                     result: Ok(TokenBalance {
                         units,
@@ -446,7 +447,7 @@ mod tests {
                     used_backup: false,
                 },
                 price: Ok((Quote(USD), 123)),
-                previous: Some(Quote(USD / 2)),
+                previous: Some((Quote(USD / 2), 0)),
                 symbol: None,
             },
         )

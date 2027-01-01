@@ -910,3 +910,424 @@ test('avatar references follow inactive wallets independently of account and vau
   apply('delete', { target: 'wallet', subject, removeSeed: seedId });
   assert.equal(state.menu.avatars, undefined);
 });
+
+const contract = '0x' + 'cf'.repeat(20);
+function ercProvider(units = 2500000n, decimals = 6) {
+  return async ({ url, body }) => {
+    if (body === null) {
+      const previous = url.includes('historical');
+      return JSON.stringify({ coins: {
+        ['base:' + contract]: { price: previous ? 1 : 2, decimals, timestamp: previous ? now - 86400 : now },
+      } });
+    }
+    if (body.method === 'eth_chainId') return rpc('0x2105');
+    if (body.method !== 'eth_call') return 0;
+    const data = body.params[0].data;
+    if (data === '0x95d89b41') return rpc('0x' + '55534443'.padEnd(64, '0'));
+    return rpc('0x' + (data === '0x313ce567' ? decimals : units).toString(16).padStart(64, '0'));
+  };
+}
+
+test('ERC-20 preview verifies chain before disclosure and quotes only by contract', async () => {
+  const target = { ...item, id: '0x' + 'CF'.repeat(20) };
+  const sent = [];
+  await assert.rejects(lookup(core, 'token', target, async (request) => {
+    sent.push(request);
+    return rpc('0x1');
+  }), /Wrong network/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.method, 'eth_chainId');
+  assert.ok(!JSON.stringify(sent).includes(address));
+  const max = (1n << 256n) - 1n;
+  const provider = ercProvider(max);
+  const { token, row } = await lookup(core, 'token', target, (request) => {
+    sent.push(request);
+    return provider(request);
+  });
+  assert.equal(token.id, contract);
+  assert.equal(token.symbol, 'USDC');
+  assert.equal(token.balance.units, String(max));
+  assert.equal(row.balance.replace('.', ''), String(max));
+  assert.equal(row.change, '+100.00%');
+  const quotes = sent.filter((r) => !r.body);
+  assert.equal(quotes.length, 2);
+  for (const { url } of quotes) {
+    assert.ok(url.startsWith('https://coins.llama.fi/prices/') && url.endsWith('/base:' + contract));
+    assert.ok(!url.includes(address.slice(2)));
+  }
+  await assert.rejects(lookup(core, 'token', { ...item, id: contract, token }, ercProvider(1n, 7)), /decimals changed/);
+});
+
+test('legacy browser profile adds tokens, sorts by combined value and removes without orphaning', async () => {
+  const { token } = await lookup(core, 'token', { ...item, id: contract }, ercProvider());
+  const legacy = core('profile', { accounts: [item, { ...item, network: 'eth',
+    balance: { units: '1000000000000000000', time: now }, price: { units: '1000000000000', time: now },
+  }] });
+  const add = (account) => core('editToken', { account, token, action: 'add' });
+  const account = add(legacy.accounts[0]);
+  assert.throws(() => add(account), /already tracked/);
+  assert.throws(() => core('load', { accounts: [{ ...account, tokens: [token, token] }] }));
+  assert.throws(() => core('load', { accounts: [{ ...account, tokens: [{ ...token, symbol: '<script>' }] }] }));
+  const accounts = [{ ...account, tokensCollapsed: true }, legacy.accounts[1]];
+  const saved = bridge(wasm)('profile', { ...legacy, accounts });
+  assert.deepEqual(saved.accounts, accounts);
+  const p = core('portfolio', saved);
+  assert.equal(p.total, '$6.00');
+  assert.equal(p.count, 3);
+  assert.equal(p.priced, 2);
+  assert.deepEqual(p.sections, [[0, 1]]);
+  assert.deepEqual(p.subtotals, ['$6.00']);
+  assert.equal(p.rows[0].subtotal, '$5.00');
+  assert.equal(p.rows[0].value, null);
+  assert.equal(p.rows[0].tokens[0].balance, '2.500000');
+  assert.equal(core('editToken', { account, action: 'remove', id: contract }).tokens.length, 0);
+  assert.deepEqual(core('remove', { accounts, index: 1 }), []);
+  const states = [];
+  const failed = await refreshRows(core, accounts, [0], (_, s) => states.push(s), async () => 0);
+  assert.deepEqual(failed[0].tokens, [token]);
+  assert.match(states[0][contract], /Failed/);
+  const updated = await refreshRows(core, accounts, [0], () => {}, ercProvider(0n));
+  assert.equal(updated[0].tokens[0].balance.units, '0');
+  const merged = mergeReadings([{ ...account, tokens: [] }], updated, [0], new AbortController().signal);
+  assert.deepEqual(merged[0].tokens, []);
+});
+
+test('SPL and Token-2022 verify mint, reject unsupported extensions and allow missing prices', async () => {
+  const owner = '11111111111111111111111111111111';
+  const mint = 'So11111111111111111111111111111111111111112';
+  const target = { network: 'sol', address: owner, id: mint };
+  for (const program of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+    const info = { decimals: 9, isInitialized: true };
+    const entry = { mint, owner, state: 'initialized', tokenAmount: { amount: '9007199254740993', decimals: 9 } };
+    const calls = [];
+    const send = async ({ body }) => {
+      if (!body) return 0;
+      calls.push(body);
+      if (body.method === 'getAccountInfo')
+        return rpc({ value: { owner: program, data: { parsed: { type: 'mint', info } } } });
+      return rpc({ value: [{ pubkey: 'SysvarRent111111111111111111111111111111111',
+        account: { owner: program, data: { parsed: { type: 'account', info: entry } } } }] });
+    };
+    const result = await lookup(core, 'token', target, send);
+    assert.deepEqual(calls[1].params[1], { mint });
+    assert.equal(result.row.balance, '9007199.254740993');
+    assert.equal(result.row.value, null);
+    assert.equal(result.priceFailed, true);
+    entry.mint = owner;
+    await assert.rejects(lookup(core, 'token', target, send));
+    info.extensions = [{ extension: 'scaledUiAmount' }];
+    await assert.rejects(lookup(core, 'token', target, send), /Unsupported token balance extension/);
+  }
+});
+
+test('NEP-141 uses only the selected owner, final views and exact u128 amounts', async () => {
+  const account = { network: 'near', address: 'holder.near' };
+  const id = 'wrap.near';
+  const raw = ((1n << 128n) - 1n).toString();
+  const requests = [];
+  const provider = async (request) => {
+    requests.push(request);
+    if (!request.body) return JSON.stringify({ coins: {} });
+    const value = request.body.params.method_name === 'ft_metadata' ? { symbol: 'wNEAR', decimals: 24 } : raw;
+    return rpc({ result: [...Buffer.from(JSON.stringify(value))] });
+  };
+  await assert.rejects(lookup(core, 'token', { ...account, id: 'bad..near' }, provider), /Invalid NEAR/);
+  assert.equal(requests.length, 0);
+  const { token, row } = await lookup(core, 'token', { ...account, id }, provider);
+  assert.equal(token.balance.units, raw);
+  assert.equal(row.balance, '340282366920938.463463374607431768211455');
+  assert.equal(token.symbol, 'wNEAR');
+  assert.equal(requests.length, 3);
+  for (const { url, body } of requests.slice(0, 2)) {
+    assert.equal(url, 'https://free.rpc.fastnear.com');
+    assert.equal(body.params.finality, 'final');
+    assert.equal(body.params.account_id, id);
+  }
+  const args = JSON.parse(Buffer.from(requests[1].body.params.args_base64, 'base64'));
+  assert.deepEqual(args, { account_id: account.address });
+  assert.equal(requests[2].url, 'https://coins.llama.fi/prices/current/near:wrap.near');
+  const saved = core('editToken', { account, action: 'add', token });
+  const accounts = core('load', { accounts: [saved, { ...account, address: 'other.near' }] });
+  assert.equal(accounts[0].tokens[0].id, id);
+  assert.equal(accounts[1].tokens, undefined);
+  assert.throws(() => core('editToken', { account: saved, action: 'add', token }), /already tracked/);
+});
+
+test('SPL retries inaccessible methods with exact filters on MoltNode before falling back to Pocket', async () => {
+  const owner = '11111111111111111111111111111111';
+  const mint = 'So11111111111111111111111111111111111111112';
+  const target = { network: 'sol', address: owner, id: mint };
+  const program = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+  const mintData = { owner: program, data: { parsed: { type: 'mint', info: { isInitialized: true, decimals: 9 } } } };
+  const value = [{ pubkey: 'SysvarRent111111111111111111111111111111111',
+    account: { owner: program, data: { parsed: { type: 'account', info: {
+      state: 'initialized', mint, owner, tokenAmount: { decimals: 9, amount: '3456789123' },
+    } } } } }];
+  const requests = [];
+  const result = await lookup(core, 'token', target, async ({ url, body }) => {
+    if (!body) return 0;
+    requests.push({ url, ...body });
+    if (body.method === 'getAccountInfo') throw new TypeError('Blocked');
+    if (body.method === 'getMultipleAccounts') return rpc({ value: [mintData] });
+    if (body.method === 'getTokenAccountsByOwner') return JSON.stringify({
+      jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'Method unavailable' },
+    });
+    return rpc({ value });
+  });
+  assert.equal(result.row.balance, '3.456789123');
+  assert.deepEqual(requests.map((r) => r.method), ['getAccountInfo', 'getMultipleAccounts',
+    'getTokenAccountsByOwner', 'getProgramAccounts']);
+  const primary = 'https://moltnode.ag/solana';
+  assert.ok(requests.every((r) => r.url === primary));
+  const calls = [];
+  const recovered = await lookup(core, 'token', target, async ({ url, body }) => {
+    if (!body) return 0;
+    calls.push([url, body.method]);
+    if (body.method === 'getAccountInfo') return rpc({ value: mintData });
+    return url === primary ? 403 : rpc({ value });
+  });
+  assert.deepEqual(calls, [[primary, 'getAccountInfo'], [primary, 'getTokenAccountsByOwner'],
+    [primary, 'getProgramAccounts'], ['https://solana.api.pocket.network', 'getTokenAccountsByOwner']]);
+  assert.equal(recovered.row.balance, result.row.balance);
+  assert.deepEqual(requests[1].params[0], [mint]);
+  assert.equal(requests[3].params[0], program);
+  assert.deepEqual(requests[3].params[1].filters, [
+    { memcmp: { offset: 0, bytes: mint } }, { memcmp: { offset: 32, bytes: owner } },
+  ]);
+  await assert.rejects(lookup(core, 'token', target, async () => 0), /could not load the mint/);
+  const pending = await lookup(core, 'token', target, async ({ body }) =>
+    body?.method === 'getAccountInfo' ? rpc({ value: mintData }) : 0);
+  assert.equal(pending.row.balance, null);
+  assert.match(pending.splFailure, /could not read token accounts/);
+  await assert.rejects(lookup(core, 'token', target, async () => 429), /Rate limited/);
+});
+
+test('HyperCore refresh reuses HYPE, excludes overlapping Earn and reconciles partial results', async () => {
+  const account = { network: 'hypercore', address };
+  const responses = {
+    spotClearinghouseState: { portfolioMarginEnabled: true, balances: [
+      { coin: 'HYPE', token: 150, total: '2' }, { coin: 'USDC', token: 0, total: '10', supplied: '4' },
+    ] },
+    borrowLendUserState: { tokenToState: [
+      [0, { supply: { value: '4' } }], [150, { supply: { value: '1' } }],
+    ] },
+    spotMetaAndAssetCtxs: [{ tokens: [], universe: [] }, []],
+    allBorrowLendReserveStates: [[0, { oraclePx: '1' }], [150, { oraclePx: '2' }]],
+  };
+  responses.delegatorSummary = { delegated: '3.5' };
+  const calls = [];
+  const send = async ({ url, body }) => {
+    if (!body) return 0;
+    calls.push({ url, body });
+    return JSON.stringify(responses[body.type]) ?? 0;
+  };
+  const [next] = await refreshRows(core, [account], [0], () => {}, send);
+  assert.deepEqual(calls.map((r) => r.body.type), Object.keys(responses));
+  for (const [i, { url, body }] of calls.entries()) {
+    assert.equal(url, 'https://api.hyperliquid.xyz/info');
+    assert.equal(body.user, i < 2 || body.type === 'delegatorSummary' ? address : undefined);
+  }
+  assert.equal(next.balance.units, '200000000');
+  assert.deepEqual(next.tokens.map((t) => t.id), ['spot:0', 'earn:0', 'earn:150']);
+  assert.equal(next.tokens[1].included, true);
+  const accounts = mergeReadings([account], [next], [0], new AbortController().signal);
+  accounts[0].price = { units: '2000000000000', time: now };
+  const saved = core('profile', { accounts });
+  const p = core('portfolio', saved);
+  assert.equal(p.rows[0].stake.value, '$7.00');
+  assert.equal(p.total, '$23.00');
+  assert.equal(p.count, 4);
+  assert.equal(p.rows[0].subtotal, '$23.00');
+  assert.equal(p.rows[0].tokens[1].value, '$4.00');
+  assert.equal(p.rows[0].tokens[1].kind, 'Earn');
+  assert.throws(() => core('editToken', { account: next, action: 'remove', id: 'spot:0' }));
+  assert.throws(() => core('load', { accounts: [{ ...next, tokens: [{ ...next.tokens[0], id: 'spot:150' }] }] }));
+  const partial = async (type) => lookup(core, 'hyper', next,
+    (req) => req.body.type === type ? 0 : send(req));
+  const missingSpot = await partial('spotClearinghouseState');
+  assert.deepEqual(missingSpot.failures, ['spot']);
+  assert.equal(missingSpot.tokens[1].included, true);
+  const missingEarn = await partial('borrowLendUserState');
+  assert.deepEqual(missingEarn.failures, ['earn']);
+  assert.equal(missingEarn.tokens.length, 3);
+  const stale = await partial('allBorrowLendReserveStates');
+  assert.deepEqual(stale.stalePrices, ['spot:0', 'earn:0', 'earn:150']);
+  assert.equal(stale.tokens[0].price.previousDay, undefined);
+  assert.equal(stale.tokens[0].price.units, next.tokens[0].price.units);
+  responses.borrowLendUserState.tokenToState = [];
+  const cleared = await lookup(core, 'hyper', next, send);
+  assert.deepEqual(cleared.tokens.map((t) => t.id), ['spot:0']);
+  calls.length = 0;
+  await lookup(core, 'balance', account, send);
+  assert.deepEqual(calls.map((r) => r.body.type), ['spotClearinghouseState']);
+});
+
+test('SPL 403 tries filtered accounts and allows saving only a verified mint with an unknown balance', async () => {
+  const account = { network: 'sol', address: '11111111111111111111111111111111' };
+  const id = 'So11111111111111111111111111111111111111112';
+  const target = { ...account, id };
+  const sol = networks.find((n) => n.slug === 'sol');
+  assert.deepEqual(sol.balanceProviders, ['moltnode.ag/solana', 'solana.api.pocket.network']);
+  assert.deepEqual(sol.tokenProviders, sol.balanceProviders);
+  assert.ok(html.includes('https://moltnode.ag'));
+  assert.ok(!html.includes('solana-rpc.publicnode.com'));
+  assert.deepEqual(sol.staking, sol.tokenProviders);
+  assert.ok(!html.includes('api.mainnet-beta.solana.com'));
+  assert.ok(!wasm.includes('api.mainnet-beta.solana.com'));
+  assert.ok(html.includes('https://solana.api.pocket.network'));
+  assert.ok(!html.includes('solana.api.onfinality.io'));
+  const calls = [];
+  const denied = async ({ url, body }) => {
+    if (!body) return 0;
+    calls.push(url);
+    return 403;
+  };
+  await assert.rejects(lookup(core, 'token', target, denied),
+    /load the mint.*HTTP 403/);
+  assert.deepEqual(calls, sol.tokenProviders.map((host) => 'https://' + host));
+  const mint = rpc({ value: {
+    owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+    data: { parsed: { type: 'mint', info: { decimals: 9, isInitialized: true } } },
+  } });
+  const blocked = async ({ body }) => {
+    if (!body) return 0;
+    calls.push(body.method);
+    return body.method === 'getAccountInfo' ? mint : 403;
+  };
+  calls.length = 0;
+  const pending = await lookup(core, 'token', target, blocked);
+  assert.deepEqual(calls, ['getAccountInfo', ...sol.tokenProviders.flatMap(() =>
+    ['getTokenAccountsByOwner', 'getProgramAccounts'])]);
+  assert.match(pending.splFailure, /read token accounts.*HTTP 403/);
+  assert.equal(pending.token.balance, null);
+  assert.equal(pending.token.decimals, 9);
+  const unindexed = await lookup(core, 'token', target, async ({ body }) =>
+    !body ? 0 : body.method === 'getAccountInfo' ? mint :
+      JSON.stringify({ id: 1, jsonrpc: '2.0', error: { code: -32010, message: 'Index unavailable' } }));
+  assert.equal(unindexed.token.balance, null);
+  assert.equal(unindexed.balanceFailed, true);
+  const saved = core('editToken', { account, token: pending.token, action: 'add' });
+  const accounts = core('load', { accounts: [saved] });
+  const p = core('portfolio', { accounts });
+  assert.equal(p.count, 2);
+  assert.equal(p.rows[0].tokens[0].balance, null);
+  assert.equal(p.rows[0].tokens[0].value, null);
+  const recovered = await lookup(core, 'token', { ...target, token: saved.tokens[0] },
+    async (req) => req.body?.method === 'getProgramAccounts' ? rpc({ value: [] }) : blocked(req));
+  assert.equal(recovered.token.balance.units, '0');
+  const failed = await lookup(core, 'token', { ...target, token: recovered.token }, denied);
+  assert.equal(failed.balanceFailed, true);
+  assert.deepEqual(failed.token.balance, recovered.token.balance);
+  await assert.rejects(lookup(core, 'token', { ...account, id: 'invalid' }, denied), /Invalid token/);
+});
+
+test('staking exposes eleven automatic and six linked routes with browser access', () => {
+  const routes = networks.filter((n) => n.staking.length);
+  assert.deepEqual(routes.filter((n) => !n.stakeLink).map((n) => n.slug).sort(),
+    ['ada', 'bsc', 'dot', 'hypercore', 'inj', 'mon', 'near', 'sol', 'sui', 'tao', 'trx']);
+  assert.deepEqual(routes.filter((n) => n.stakeLink).map((n) => n.slug).sort(),
+    ['avax', 'eth', 'icp', 'pol', 'strk', 'ton']);
+  for (const n of routes)
+    for (const host of n.staking) assert.ok(html.includes(new URL('https://' + host).origin));
+  assert.throws(() => core('load', { accounts: [{ ...item, stake: { id: '123' } }] }));
+});
+
+test('NEAR reuses the liquid snapshot, preserves cached stake on failure and accepts zero', async () => {
+  const account = { network: 'near', address: 'fixture.near', price: { units: '2000000000000', time: now } };
+  const [legacy] = core('load', { accounts: [account] });
+  assert.equal(legacy.stake, undefined);
+  let calls = 0, pools = [{ pool_id: 'fixture.pool.near' }];
+  const provider = async ({ url, body }) => {
+    if (url.includes('api.fastnear.com')) {
+      calls++;
+      return JSON.stringify({ account_id: account.address, state: { balance: '1' }, pools });
+    }
+    if (!body) return 0;
+    assert.equal(body.params.method_name, 'get_account_staked_balance');
+    return rpc({ result: [...Buffer.from('"1500000000000000000000001"')] });
+  };
+  const [next] = await refreshRows(core, [legacy], [0], () => {}, provider);
+  assert.equal(calls, 1);
+  const saved = core('load', { accounts: [next] });
+  const portfolio = core('portfolio', { accounts: saved });
+  assert.equal(portfolio.rows[0].stake.balance, '1.500000000000000000000001');
+  assert.equal(portfolio.total, '$3.00');
+  let status;
+  pools = null;
+  const [failed] = await refreshRows(core, saved, [0], (_, s) => status = s, provider);
+  assert.equal(status.stake, 'Failed · Saved');
+  assert.deepEqual(failed.stake, next.stake);
+  pools = [];
+  const [zero] = await refreshRows(core, [failed], [0], () => {}, provider);
+  assert.equal(zero.stake.balance.units, '0');
+  assert.equal(core('portfolio', { accounts: [zero] }).rows[0].stake, undefined);
+  assert.equal(core('portfolio', { accounts: [zero] }).count, 1);
+});
+
+test('DOT delegated stake remains visible without duplicating value or change', () => {
+  const balance = { units: '10000000000', time: now };
+  const account = { network: 'dot', address: '1ADRXEpxCcHPze36zV1imej5DNcGZ8puqopyUhbppXyGuhP', balance,
+    price: { units: '2000000000000', time: now, previous: { units: '1000000000000', time: now - 86400 } } };
+  const before = core('portfolio', { accounts: [account] });
+  const p = core('portfolio', { accounts: [{ ...account, stake: { id: '', balance } }] });
+  assert.equal(p.rows[0].stake.included, true);
+  assert.equal(p.rows[0].stake.value, '$2.00');
+  assert.equal(p.total, '$2.00');
+  assert.deepEqual(p.change, before.change);
+});
+
+test('validator links require a valid public ID and matching withdrawals, unlink drops saved stake', async () => {
+  const account = { ...item, network: 'eth' };
+  const calls = [];
+  let match = true;
+  const send = async ({ url, body }) => {
+    if (body) return rpc(body.method === 'eth_chainId' ? '0x1' : '0x0');
+    calls.push(url);
+    return JSON.stringify({ data: { index: '42', status: 'active_ongoing', balance: '32000000000',
+      validator: { withdrawal_credentials: '0x01' + '00'.repeat(11) + (match ? address.slice(2) : '00'.repeat(20)) } } });
+  };
+  await lookup(core, 'holdings', account, send);
+  assert.equal(calls.length, 0);
+  assert.throws(() => core('stakeLink', { account, id: '../42' }));
+  const linked = core('stakeLink', { account, id: '42' });
+  const result = await lookup(core, 'holdings', linked, send);
+  assert.deepEqual(calls, ['https://ethereum-beacon-api.publicnode.com/eth/v1/beacon/states/finalized/validators/42']);
+  assert.equal(result.stake.balance.units, '32000000000000000000');
+  match = false;
+  assert.equal((await lookup(core, 'holdings', linked, send)).stake, null);
+  const saved = { ...linked, stake: result.stake };
+  const cleared = core('stakeLink', { account: saved, id: '' });
+  assert.equal(cleared.stake, undefined);
+  assert.equal(mergeReadings([cleared], [saved], [0], new AbortController().signal)[0].stake, undefined);
+});
+
+test('SOL and filtered staking independently fall back from MoltNode to Pocket', async () => {
+  const account = { network: 'sol', address: '11111111111111111111111111111111' };
+  const calls = [];
+  const result = await lookup(core, 'holdings', account, async ({ url, body }) => {
+    calls.push(url);
+    if (body.method === 'getBalance') return rpc({ value: 123 });
+    assert.equal(body.method, 'getProgramAccounts');
+    assert.deepEqual(body.params[1].filters[1].memcmp, { offset: 44, bytes: account.address });
+    return rpc([{ pubkey: 'SysvarRent111111111111111111111111111111111',
+      account: { owner: body.params[0], data: { parsed: { type: 'delegated', info: {
+        meta: { authorized: { withdrawer: account.address } },
+        stake: { delegation: { deactivationEpoch: '18446744073709551615', stake: '1250000000' } },
+      } } } } }]);
+  });
+  const pocket = 'https://solana.api.pocket.network';
+  const primary = 'https://moltnode.ag/solana';
+  assert.deepEqual(calls, [primary, primary]);
+  calls.length = 0;
+  const fallback = await lookup(core, 'holdings', account, async ({ url, body }) => {
+    calls.push([url, body.method]);
+    if (body.method === 'getBalance') return url === primary ? 503 : rpc({ value: 456 });
+    return JSON.stringify({ id: 1, jsonrpc: '2.0', error: { code: -32010, message: 'Index unavailable' } });
+  });
+  assert.deepEqual(calls, [[primary, 'getBalance'], [pocket, 'getBalance'], [primary, 'getProgramAccounts'],
+    [pocket, 'getProgramAccounts']]);
+  assert.equal(fallback.balance.units, '456');
+  assert.equal(fallback.stake, null);
+  assert.equal(result.balance.units, '123');
+  assert.equal(result.stake.balance.units, '1250000000');
+});

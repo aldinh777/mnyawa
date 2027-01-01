@@ -92,8 +92,7 @@ function checkHeader(screen, icon, label) {
   assert.ok(header.includes(label), label);
 }
 checkHeader(welcome, 'wallet', 'Wallet Setup');
-assert.doesNotMatch(welcome, /Test build/);
-assert.ok(welcome.includes('Test wallets only. Never use real recovery words or funds.'));
+assert.doesNotMatch(welcome, /Test build|Test wallets only|Never use real recovery words or funds/);
 checkHeader(body, 'eye-plus', 'Add Watch Only Wallet');
 assert.ok(!welcome.includes('core-loading'));
 assert.ok(!welcome.includes('Browser storage is unavailable'));
@@ -140,6 +139,9 @@ assert.match(returning, /class="wallet-avatar"/);
 assert.doesNotMatch(returning, /type="file"/);
 assert.doesNotMatch(tree, /disabled[^>]*aria-label="Delete group Empty/);
 assert.doesNotMatch(tree, /Reveal recovery phrase/);
+const renderAccounts = (accounts) => render(App, {
+  props: { ...setup, profile: core('profile', { accounts }) },
+}).body;
 for (const [units, color, usd, percent] of [
   ['2000000000000', 'gain', '+$1,500.00', '+100.00%'],
   ['500000000000', 'loss', '-$750.00', '-50.00%'],
@@ -156,6 +158,15 @@ for (const [units, color, usd, percent] of [
   assert.ok(screen.includes(usd + ' (' + percent + ')</span> 24h'));
   assert.ok(screen.includes('(' + usd + ')'));
   assert.ok(screen.includes('(' + percent + ')'));
+  const staked = renderAccounts([{
+    network: 'sol', address: '11111111111111111111111111111111',
+    stake: { id: '', balance: { units: '1500000000000', time: 86401 } },
+    price: priced.accounts[0].price,
+  }]);
+  const line = staked.match(/class="stake-line"[^]*?<\/div>/)[0];
+  assert.ok(line.includes(color === 'gain' ? '$3,000.00' : '$750.00'));
+  assert.ok(line.includes('class="movement ' + color + '">(' + usd + ')'));
+  assert.doesNotMatch(line, /unit-price|%/);
 }
 checkHeader(returning, 'eye', 'Watch Only Wallet');
 const portfolio = core('profile', {
@@ -169,13 +180,81 @@ const portfolio = core('profile', {
   })),
 });
 const holdings = render(App, { props: { ...setup, profile: portfolio } }).body;
+const tokenAccount = {
+  ...portfolio.accounts[0],
+  tokens: [{ id: '0x' + 'cf'.repeat(20), symbol: 'USDC', decimals: 6,
+    balance: { units: '2500000', time: 1 }, price: { units: '1000000000000', time: 1 } }],
+};
+function tokenScreen(tokensCollapsed, selected) {
+  const accounts = [{ ...tokenAccount, tokensCollapsed }, { ...portfolio.accounts[1], selected }];
+  return render(App, { props: { ...setup, profile: core('profile', { accounts }) } }).body;
+}
+const expandedTokens = tokenScreen(false, false);
+assert.match(expandedTokens, /class="token-toggle" aria-expanded="true"/);
+assert.match(expandedTokens, /class="holding token-row"[^]*?USDC[^]*?2.5 USDC[^]*?\$2.50/);
+assert.match(expandedTokens, /EVM Account[^]*?2 networks[^]*?0xababab…ababab[^]*?\$3.50/);
+assert.match(expandedTokens, /class="holding native-row">[^]*?class="native-details"[^]*?<\/button>[^]*?class="token-toggle"[^]*?<\/button>[^]*?<\/div>[^]*?class="token-list"/);
+assert.match(expandedTokens, /2\/3 priced/);
+assert.doesNotMatch(tokenScreen(true, false), /class="holding token-row"/);
+assert.equal(tokenScreen(false, true), expandedTokens);
+const grouped = renderAccounts(['ab', 'cd'].flatMap((byte) => ['eth', 'base'].map((network) => ({
+  network, address: '0x' + byte.repeat(20), balance: { units: '0', time: 1 },
+}))));
+const cards = grouped.split('<div class="account-group" role="group"').slice(1);
+assert.equal(cards.length, 2);
+for (const card of cards) {
+  assert.match(card, /aria-labelledby="(account-heading-\d+)">[^]*?<h3 class="group-heading" id="\1">/);
+  assert.equal(card.match(/class="holding native-row"/g)?.length, 2);
+}
+assert.equal(grouped.match(/0 ETH/g)?.length, 4);
+assert.doesNotMatch(grouped, /class="token-toggle"|class="controls members"/);
+const nearAddresses = ['first.near', 'second.near', 'ab'.repeat(32)];
+const near = renderAccounts(nearAddresses.map((address, i) => ({
+  network: 'near', address, selected: i === 1,
+})));
+assert.match(near, /class="account-group" role="group"[^]*?NEAR Accounts[^]*?3 accounts/);
+assert.doesNotMatch(near, /near-selector|Switch account|class="controls members"/);
+assert.equal(near.match(/class="native-details"/g)?.length, 3);
+for (const address of nearAddresses) {
+  assert.ok(near.includes('<b>' + address + '</b>'));
+  assert.ok(near.includes('aria-label="View ' + address + ' details"'));
+}
+const sol = renderAccounts([{
+  stake: { id: '', balance: { units: '1250000000', time: 100 } },
+  network: 'sol', address: '11111111111111111111111111111111',
+  tokens: [{ ...tokenAccount.tokens[0], id: 'So11111111111111111111111111111111111111112' }],
+}]);
+assert.match(sol, /class="stake-line"[^]*?Staked[^]*?1\.25 SOL/);
+assert.match(sol, /class="token-toggle" aria-expanded="true"[^>]*aria-label="Solana · 1 token"/);
+const zeroStake = renderAccounts([
+  { network: 'sol', address: '11111111111111111111111111111111', stake: { id: '', balance: { units: '0', time: 100 } } },
+  { network: 'eth', address: tokenAccount.address, stake: { id: '42', balance: { units: '0', time: 100 } } },
+]);
+assert.doesNotMatch(zeroStake, /class="stake-line"/);
+assert.equal(zeroStake.match(/class="native-details"/g)?.length, 2);
+const hyper = renderAccounts([{
+  network: 'hypercore', address: tokenAccount.address,
+  tokens: ['spot:0', 'earn:0'].map((id, i) => ({ ...tokenAccount.tokens[0], id, included: i === 1 })),
+}]);
+assert.match(hyper, /Hyperliquid · 2 positions/);
+assert.match(hyper, /Spot · #0[^]*?Earn · #0 · Included/);
+assert.match(hyper, /Public address for Spot and Earn/);
+const nep = renderAccounts([
+  { network: 'near', address: 'first.near', tokens: [{ ...tokenAccount.tokens[0], id: 'wrap.near', symbol: 'wNEAR' }] },
+  { network: 'near', address: 'second.near' },
+]);
+assert.match(nep, /first.near · 1 token/);
+assert.match(nep, /wNEAR[^]*?wrap.near/);
+assert.doesNotMatch(nep, /second.near · 1 token/);
 const { default: RefreshProviders } = await import('./src/RefreshProviders.svelte');
 for (const n of core('networks')) {
   const { body: card } = render(RefreshProviders, { props: { networks: [n] } });
   assert.equal(card.includes('Public address'), n.watch);
+  assert.equal(card.includes('Token price'), n.tokens);
+  if (n.tokens) assert.match(card, /Network and token ID[^]*?coins.llama.fi/);
   assert.ok(card.includes(n.symbol + ' only'));
-  const hosts = [...(n.watch ? [n.balanceProviders] : []), n.priceProviders];
-  assert.equal(card.match(/<dt>Backup<\/dt>/g)?.length ?? 0, hosts.filter(([, backup]) => backup).length);
+  const hosts = [...(n.watch ? [n.balanceProviders] : []), n.priceProviders, ...(n.tokens ? [n.tokenProviders] : [])];
+  assert.equal(card.match(/<dt>Backup<\/dt>/g)?.length ?? 0, hosts.flatMap((route) => route.slice(1)).filter(Boolean).length);
   for (const host of hosts.flat().filter(Boolean)) assert.ok(card.includes(host));
 }
 const providers = holdings.match(/<dialog class="provider-dialog"[^]*?<\/dialog>/)[0];
@@ -188,8 +267,10 @@ for (const slug of ['base', 'eth']) {
 }
 assert.doesNotMatch(providers, /0x[0-9a-f]{40}/);
 assert.match(holdings, /Partial total[\s\S]*?1\/3 priced/);
-assert.match(holdings, /<details class="account-group">/);
-assert.equal(holdings.match(/class="holding"/g)?.length, 2);
+assert.equal(holdings.match(/class="account-group"/g)?.length, 1);
+assert.doesNotMatch(holdings, /class="near-selector"/);
+assert.doesNotMatch(sol, /class="account-group"/);
+assert.equal(holdings.match(/class="holding native-row"/g)?.length, 3);
 assert.match(holdings, /aria-label="Search assets"[^>]*aria-expanded="false"/);
 assert.match(management(portfolio), /disabled[^>]*aria-label="Delete wallet/);
 assert.doesNotMatch(holdings, /Filter holdings|Refresh account|Delete account/);

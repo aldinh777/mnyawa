@@ -25,7 +25,7 @@ const bytes = await readFile('../../target/wasm32-unknown-unknown/browser/mnyawa
 const networks = bridge(bytes)('networks');
 const hosts = new Set(
   networks
-    .flatMap((n) => [n.balanceHosts, n.priceHosts])
+    .flatMap((n) => [n.balanceHosts, n.priceHosts, ...n.tokenProviders, ...n.staking])
     .flatMap((s) => s.replace(' on failure', '').split(' then '))
     .filter(Boolean)
     .map((h) => new URL('https://' + h).origin),

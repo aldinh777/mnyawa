@@ -1,11 +1,15 @@
 #![cfg(any(target_arch = "wasm32", test))]
 //! Watch-only browser bridge for profile edits and provider requests.
 //! Provider endpoints, exact values and validation stay in Rust.
+mod hyper;
 mod profile;
+mod staking;
+mod tokens;
+use mnyawa_chains::BigUint;
 use mnyawa_chains::{
     MarketChange, NETWORKS, Network, Quote, near, total_usd, usd_balance, usd_order,
 };
-use mnyawa_domain::{AtomicAmount, MAIN, WATCH_ONLY, compact_balance, valid_name};
+use mnyawa_domain::{MAIN, WATCH_ONLY, compact_balance, valid_name};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
@@ -29,7 +33,12 @@ fn address<'a>(n: &Network, v: &'a Value) -> Result<&'a str> {
 // This preserves the chain ID check before any address is sent.
 fn lookup(n: &Network, v: &Value, op: &str) -> Result<Value> {
     let replies = v["replies"].as_array().ok_or("Missing responses")?;
-    let limit = if op == "names" {
+    let limit = if op == "holdings" {
+        // Up to four balance calls and eighteen staking calls (Monad).
+        22
+    } else if op == "token" {
+        10
+    } else if op == "names" {
         1 + 3 * near::NAME_LIMIT
     } else {
         4
@@ -51,11 +60,17 @@ fn lookup(n: &Network, v: &Value, op: &str) -> Result<Value> {
             Some(Value::String(text)) if text.len() <= 1_048_576 => {
                 serde_json::from_str(text).map_err(|_| "Invalid response")
             }
+            Some(code) if code == 408 => Err("Provider timed out"),
+            Some(code) if code == 413 => Err("Provider response too large"),
+            Some(code) if code == 403 => Err("Provider refused the request"),
             Some(code) if code == 429 => Err("Rate limited"),
             _ => Err("Network or browser access failed"),
         }
     };
     let result = match op {
+        "holdings" => staking::lookup(n, v, send),
+        "hyper" => hyper::lookup(n, v, send),
+        "token" => tokens::lookup(n, v, send),
         "names" => near::lookup(n, address(n, v)?, send, || next.borrow().is_some()).map(|names| {
             let mut incomplete = names.incomplete;
             let mut matches = vec![];
@@ -119,18 +134,99 @@ fn location(v: &Value) -> Result<(&str, &str)> {
     Ok((name(&v["group"])?, name(&v["wallet"])?))
 }
 
+struct Position {
+    units: Option<BigUint>,
+    decimals: u8,
+    price: Option<u128>,
+    previous: Option<u128>,
+    included: bool,
+}
+
+impl Position {
+    fn new(units: Option<BigUint>, decimals: u8, p: &Value) -> Result<Self> {
+        let price = snapshot(p)?;
+        let previous = snapshot(&p["previous"])?.filter(|_| {
+            p["time"]
+                .as_u64()
+                .and_then(|t| t.checked_sub(86400))
+                .is_some_and(|target| {
+                    target.abs_diff(p["previous"]["time"].as_u64().unwrap_or_default()) <= 1800
+                })
+        });
+        Ok(Self {
+            units,
+            decimals,
+            price,
+            previous,
+            included: false,
+        })
+    }
+    fn counted(&self) -> Option<(BigUint, u8, Quote)> {
+        if self.included { None } else { self.holding() }
+    }
+    fn holding(&self) -> Option<(BigUint, u8, Quote)> {
+        Some((self.units.clone()?, self.decimals, Quote(self.price?)))
+    }
+    fn movement(&self) -> Option<(BigUint, u8, Quote, Quote)> {
+        let (amount, d, q) = self.holding()?;
+        let p = self
+            .previous
+            .or_else(|| (amount.bits() == 0).then_some(q.0))?;
+        Some((amount, d, q, Quote(p)))
+    }
+    fn row(&self) -> Value {
+        let d = usize::from(self.decimals);
+        let balance = self.units.as_ref().map(|b| {
+            let mut digits = format!("{b:0width$}", width = d + 1);
+            if d > 0 {
+                digits.insert(digits.len() - d, '.');
+            }
+            digits
+        });
+        let change = self.price.zip(self.previous).and_then(|(q, p)| {
+            if self.units.as_ref().is_some_and(|a| a.bits() > 0) {
+                MarketChange::holdings(self.movement().into_iter())
+            } else {
+                MarketChange::price(Quote(q), Quote(p))
+            }
+        });
+        let change_usd = change.as_ref().and_then(|c| {
+            if self.units.as_ref().is_some_and(|a| a.bits() == 0) {
+                Some("$0.00")
+            } else {
+                c.usd.as_deref()
+            }
+        });
+        json!({"compact":balance.as_deref().map(compact_balance),"balance":balance,
+            "change":change.as_ref().map(|c| &c.percent),"changeUsd":change_usd,
+            "price":self.price.map(|q| Quote(q).unit_price()),
+            "value":self.holding().map(|(b,d,q)|usd_balance(b,d,&q))})
+    }
+}
+
 fn dispatch(v: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     mnyawa_chains::BROWSER_TIME.set(v["now"].as_u64().ok_or("Missing time")?);
     let op = v["op"].as_str().ok_or("Missing action")?;
     if op == "networks" {
         return Ok(Value::Array(NETWORKS.iter().map(|n|json!({
-            "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":n.scope(),"watch":n.enabled(),"kind":n.account_type(),
+            "slug":n.slug,"name":n.name,"symbol":n.symbol,"scope":if n.slug=="hypercore" {"Spot HYPE, Spot tokens and Earn supplies"} else {n.scope()},"watch":n.enabled(),"kind":n.account_type(),
+            "staking":staking::providers(n),"stakeLink":n.stake_link().map(|(label,_)|label),
+            "tokens":n.supports_tokens(),"tokenProviders":n.token_hosts(),
             "market":n.market_id(),"balanceHosts":n.balance_hosts(),"priceHosts":n.price_host(),
             "balanceProviders":n.balance_providers(),"priceProviders":n.price_providers()
         })).collect()));
     }
-    if matches!(op, "price" | "balance" | "previous" | "names") {
+    if op == "stakeLink" {
+        return staking::link(v);
+    }
+    if op == "editToken" {
+        return tokens::edit(v);
+    }
+    if matches!(
+        op,
+        "holdings" | "hyper" | "token" | "price" | "balance" | "previous" | "names"
+    ) {
         return lookup(network(v)?, v, op);
     }
     let accounts = v["accounts"].as_array().ok_or("Invalid portfolio")?;
@@ -153,64 +249,76 @@ fn dispatch(v: &Value) -> Result<Value> {
         } else {
             i
         };
-        let units = snapshot(&a["balance"])?;
-        let balance = units.map(|b| AtomicAmount(b).display_units(n.decimals));
-        let price = snapshot(&a["price"])?;
-        let previous = snapshot(&a["price"]["previous"])?.filter(|_| {
-            a["price"]["time"]
-                .as_u64()
-                .and_then(|t| t.checked_sub(86400))
-                .is_some_and(|target| {
-                    target.abs_diff(a["price"]["previous"]["time"].as_u64().unwrap_or_default())
-                        <= 1800
-                })
-        });
-        let change = price.zip(previous).and_then(|(q, p)| match units {
-            Some(b) if b > 0 => MarketChange::holdings(std::iter::once((
-                AtomicAmount(b),
-                n.decimals,
-                Quote(q),
-                Quote(p),
-            ))),
-            // A missing or empty position still has a market price change.
-            _ => MarketChange::price(Quote(q), Quote(p)),
-        });
-        let change_usd = change.as_ref().and_then(|c| match units {
-            Some(0) => Some("$0.00"),
-            _ => c.usd.as_deref(),
-        });
-        let display_price = price.map(|q| Quote(q).unit_price());
-        let value = units
-            .zip(price)
-            .map(|(b, q)| usd_balance(AtomicAmount(b), n.decimals, &Quote(q)));
-        let holding = units
-            .zip(price)
-            .map(|(b, q)| (AtomicAmount(b), n.decimals, q));
-        order.push(holding);
+        let native = Position::new(
+            snapshot(&a["balance"])?.map(BigUint::from),
+            n.decimals,
+            &a["price"],
+        )?;
+        let tokens = tokens::saved(n, a)?;
+        let mut positions = vec![native];
+        for t in tokens {
+            positions.push(tokens::position(n, t)?);
+        }
+        let stake = staking::position(n, a)?;
+        if let Some(position) = stake {
+            positions.push(position);
+        }
         if op == "portfolio"
             && (v.get("group").is_none() || (v["group"] == group && v["wallet"] == wallet))
         {
-            count += 1;
+            count += positions.iter().filter(|p| !p.included).count();
             let key = if n.slug == "near" {
                 *near_groups.entry((group, wallet)).or_insert(i)
             } else {
                 account
             };
             groups.entry(key).or_default().push(i);
-            if let Some((amount, d, q)) = holding {
-                holdings.push((amount, d, Quote(q)));
-                if let Some(p) = previous.or_else(|| (amount.0 == 0).then_some(q)) {
-                    changes.push((amount, d, Quote(q), Quote(p)));
-                }
-            }
+            holdings.extend(positions.iter().filter_map(Position::counted));
+            changes.extend(
+                positions
+                    .iter()
+                    .filter(|p| !p.included)
+                    .filter_map(Position::movement),
+            );
         }
-        rows.push(
-            json!({"network":n.slug,"group":group,"wallet":wallet,"account":account,
-            "compact":balance.as_deref().map(compact_balance), "balance":balance,
-            "implicit":n.slug=="near" && near::implicit(addr),
-            "change":change.as_ref().map(|c| &c.percent),"changeUsd":change_usd,
-            "price":display_price,"value":value}),
-        );
+        let mut row = json!({"network":n.slug,"group":group,"wallet":wallet,"account":account,
+            "implicit":n.slug=="near" && near::implicit(addr)});
+        if op == "portfolio" {
+            let mut native = positions[0].row();
+            row.as_object_mut()
+                .unwrap()
+                .append(native.as_object_mut().unwrap());
+            if let Some(p) = positions.get(tokens.len() + 1) {
+                row["stake"] = p.row();
+                row["stake"]["included"] = json!(n.stake_in_balance());
+            }
+            row["subtotal"] = json!(total_usd(positions.iter().filter_map(Position::counted)));
+            row["tokens"] = Value::Array(
+                tokens
+                    .iter()
+                    .zip(&positions[1..])
+                    .map(|(t, p)| {
+                        let mut r = p.row();
+                        r["id"] = t["id"].clone();
+                        r["symbol"] = t["symbol"].clone();
+                        if n.slug == "hypercore" {
+                            r["kind"] =
+                                json!(
+                                    if t["id"].as_str().unwrap_or_default().starts_with("spot:") {
+                                        "Spot"
+                                    } else {
+                                        "Earn"
+                                    }
+                                );
+                            r["included"] = json!(p.included);
+                        }
+                        r
+                    })
+                    .collect(),
+            );
+        }
+        rows.push(row);
+        order.push(positions);
         if matches!(op, "profile" | "load" | "rename" | "remove") {
             let mut record = a.clone();
             record["group"] = json!(group);
@@ -229,21 +337,20 @@ fn dispatch(v: &Value) -> Result<Value> {
             } else {
                 None
             };
-            let entry = |&i: &usize| order[i].map(|(a, d, q)| (a, d, Quote(q)));
+            let entry = |&i: &usize| order[i].iter().filter_map(Position::counted);
             let mut sections: Vec<_> = groups.into_values().collect();
-            sections.sort_by_cached_key(|ids| {
-                std::cmp::Reverse(usd_order(ids.iter().filter_map(entry)))
-            });
+            sections
+                .sort_by_cached_key(|ids| std::cmp::Reverse(usd_order(ids.iter().flat_map(entry))));
             for ids in &mut sections {
-                ids.sort_by_cached_key(|i| std::cmp::Reverse(usd_order(entry(i).into_iter())));
+                ids.sort_by_cached_key(|i| std::cmp::Reverse(usd_order(entry(i))));
             }
             let subtotals: Vec<_> = sections
                 .iter()
-                .map(|ids| total_usd(ids.iter().filter_map(entry)))
+                .map(|ids| total_usd(ids.iter().flat_map(entry)))
                 .collect();
             Ok(json!({
                 "rows":rows, "sections":sections, "subtotals":subtotals,
-                "change":change, "total":total_usd(holdings.into_iter()), "priced":priced
+                "change":change, "total":total_usd(holdings.into_iter()), "priced":priced,"count":count
             }))
         }
         "rename" => {
